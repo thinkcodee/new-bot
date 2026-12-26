@@ -26,6 +26,7 @@ interface Props extends AbilitiesContextValue {
   onTab: (tab: PanelTab) => void
   onAbility: (ability: Ability) => void
   miniAppRuns: Run[] // of its mini apps that have been opened: how each is doing
+  onDeleteMiniApp: (app: MiniApp) => Promise<void>
   thumbUrl: (app: MiniApp) => string
   onToggleRoutine: (routineId: string, isEnabled: boolean) => void
   onOpenLibraryItem: (path: string) => void
@@ -65,6 +66,7 @@ export function BotPanel({
   onAbility,
   onFill,
   miniAppRuns,
+  onDeleteMiniApp,
   thumbUrl,
   onToggleRoutine,
   onOpenLibraryItem,
@@ -81,7 +83,7 @@ export function BotPanel({
         return (
           <>
             {!customTab && <PanelModels models={panel.models} entries={entries} />}
-            <FeedTab botId={bot.id} panel={panel} bots={bots} onToggleRoutine={onToggleRoutine} />
+            <FeedTab bot={bot} panel={panel} bots={bots} onToggleRoutine={onToggleRoutine} />
           </>
         )
       case 'abilities':
@@ -94,7 +96,14 @@ export function BotPanel({
         return customTab
       case 'library':
         return (
-          <LibraryTab panel={panel} runs={miniAppRuns} onOpen={onOpenLibraryItem} thumbUrl={thumbUrl} onFill={onFill} />
+          <LibraryTab
+            panel={panel}
+            runs={miniAppRuns}
+            onDeleteMiniApp={onDeleteMiniApp}
+            onOpen={onOpenLibraryItem}
+            thumbUrl={thumbUrl}
+            onFill={onFill}
+          />
         )
       default:
         return tab satisfies never
@@ -108,7 +117,7 @@ export function BotPanel({
       <aside aria-label={strings().bot.panel.details} className="h-full bg-canvas">
         <TaskLive
           key={live.id}
-          botId={bot.id}
+          bot={bot}
           task={live}
           tasks={panel.tasks}
           flow={panel.flows.find((flow) => flow.id === live.flowId)}

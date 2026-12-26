@@ -14,7 +14,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocalesTestValue);
       app.main();
       await tester.pumpAndSettle();
-      expect(find.text('New Bot'), findsOneWidget);
+      expect(find.text('NewBot'), findsOneWidget);
       await tap(tester, '这台手机');
       expect(find.text('本机 · 独立使用'), findsOneWidget);
       expect(find.text('电脑 A'), findsNothing);

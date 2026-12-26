@@ -5,6 +5,7 @@ import { MAIN_BOT, secretary } from '../shared/bot'
 import { type HarnessEvent, type McpConfigView, type AppBridge, type TaskView } from '../shared/bridge'
 import { BYTES_PER_MB, DEFAULT_LIMITS, type Limits, MESSAGE_MAX_CHARS } from '../shared/limits'
 import type { ModelServicesView } from '../shared/modelServices'
+import { strings } from '../shared/strings'
 import { TIMEZONE } from '../shared/timezone'
 import type { UsageView } from '../shared/usage'
 import { App } from './App'
@@ -144,7 +145,10 @@ const EMPTY_USAGE: UsageView = { today: 20_000, hour: 12, since: null, records: 
 const EMPTY_MCP: McpConfigView = { problem: null, servers: [] }
 
 const listeners = new Set<(e: HarnessEvent) => void>()
-const emit = (e: HarnessEvent) => act(() => listeners.forEach((listener) => listener(e)))
+const emit = (...events: HarnessEvent[]) =>
+  act(() => {
+    for (const event of events) listeners.forEach((listener) => listener(event))
+  })
 
 const CONNECTED: ModelServicesView = {
   accounts: [
@@ -222,7 +226,7 @@ function fakeBridge(hasModel = true): AppBridge {
     getDataDir: vi.fn(async () => '/Users/me/.new-bot/data'),
     openDataDir: vi.fn(async () => {}),
     moveDataDir: vi.fn(async () => {}),
-    exportData: vi.fn(async () => '/Users/me/Desktop/New Bot 备份 2026-11-18 2305'),
+    exportData: vi.fn(async () => '/Users/me/Desktop/NewBot 备份 2026-11-18 2305'),
     importData: vi.fn(async () => {}),
     getBackup: vi.fn(async () => ({
       localDir: '/Users/me/.new-bot/backups',
@@ -537,6 +541,35 @@ describe('App on a scripted bridge', () => {
     expect(screen.queryByLabelText('未读')).not.toBeInTheDocument()
   })
 
+  it('opens recovery on startup and on a missing key without blocking other settings', async () => {
+    vi.mocked(bridge.getModelServices).mockResolvedValue({ ...NOTHING_CONNECTED, credentialIssue: 'unreadable' })
+    const { settings, models } = strings()
+    const user = userEvent.setup()
+    renderApp()
+    const recovery = await screen.findByRole('dialog', { name: models.page.title })
+    expect(within(recovery).getByText(models.credentials.unreadable)).toBeInTheDocument()
+    expect(screen.queryByLabelText(models.account.apiKey)).toBeNull()
+    await user.click(within(recovery).getByRole('button', { name: settings.dialog.pages.general }))
+    expect(screen.getByRole('heading', { name: settings.general.title })).toBeInTheDocument()
+    await user.click(within(recovery).getByRole('button', { name: settings.dialog.close }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await emit({ kind: 'error', code: 'no-key', botId: 'chief', message: '401' })
+    expect(await screen.findByText(models.credentials.unreadable)).toBeInTheDocument()
+    expect(screen.queryByLabelText(models.account.apiKey)).toBeNull()
+    expect(bridge.getModelServices).toHaveBeenCalledOnce()
+  })
+
+  it('reports the disk issue even when the environment supplies a working model', async () => {
+    vi.mocked(bridge.getModelServices).mockResolvedValue({ ...CONNECTED, credentialIssue: 'unreadable' })
+    const { credentials, page } = strings().models
+    renderApp()
+    expect(await screen.findByText(credentials.unreadable)).toBeInTheDocument()
+    expect(screen.getByText(credentials.fallback)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'deepseek-flash' })).toBeNull()
+    expect(screen.queryByText(page.addAccount)).toBeNull()
+    expect(screen.queryByText('••••7890')).toBeNull()
+  })
+
   it('asks to connect DeepSeek when no model is set and passes the key to the main process', async () => {
     bridge = fakeBridge(false)
     const user = userEvent.setup()
@@ -691,7 +724,19 @@ describe('App on a scripted bridge', () => {
     await act(() => user.click(screen.getByRole('button', { name: '数据' })))
     expect(await screen.findByText('/Users/me/.new-bot/data')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '导出…' }))
-    expect(await screen.findByText('已导出到 /Users/me/Desktop/New Bot 备份 2026-11-18 2305')).toBeInTheDocument()
+    expect(await screen.findByText('已导出到 /Users/me/Desktop/NewBot 备份 2026-11-18 2305')).toBeInTheDocument()
+  })
+
+  it('links to the official website from the community page with just the short label', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await user.click(screen.getByRole('button', { name: '设置' }))
+    await user.click(screen.getByRole('button', { name: '社区与反馈' }))
+    const website = screen.getByRole('link', { name: 'NewBot 官网' })
+    expect(website).toHaveTextContent(/^官网$/)
+    expect(website).toHaveAttribute('href', 'https://newbot.app/')
+    expect(website).toHaveAttribute('target', '_blank')
+    expect(website).toHaveAttribute('rel', 'noreferrer')
   })
 
   it('enlarges the WeChat QR code and returns to the community page when closed', async () => {
@@ -723,7 +768,7 @@ describe('App on a scripted bridge', () => {
     const user = userEvent.setup()
     renderApp()
     await user.click(screen.getByRole('button', { name: '设置' }))
-    await user.click(screen.getByRole('button', { name: /^New Bot \d+\.\d+\.\d+(-[\w.]+)? · 更新记录$/ }))
+    await user.click(screen.getByRole('button', { name: /^NewBot \d+\.\d+\.\d+(-[\w.]+)? · 更新记录$/ }))
     expect(screen.getByRole('heading', { name: '更新记录' })).toBeInTheDocument()
     await user.click(screen.getAllByRole('button', { name: /^放大：/ })[0])
     expect(screen.getByRole('button', { name: '缩小' })).toBeInTheDocument()
@@ -909,6 +954,36 @@ describe('App on a scripted bridge', () => {
       },
     })
 
+  it('shows the executor from a delegated chat card through the live view and recent tasks', async () => {
+    const user = userEvent.setup()
+    const task: TaskView = { ...failedTask(), status: 'running', endedAt: null, requestedBy: 'chief', isRoutine: false }
+    const base = fakeBridge()
+    bridge = {
+      ...base,
+      panel: vi.fn(async (botId: string) => ({
+        ...(await base.panel(botId)),
+        tasks: botId === 'secretary' ? [task] : [],
+      })),
+    }
+    renderApp()
+    await emit({ kind: 'tasks', botId: 'secretary', tasks: [task] })
+    await showTaskCard(1, task)
+    const card = within(screen.getByTestId('messages')).getByRole('button', { name: '查看任务 整理反馈' })
+    expect(card.querySelector('[data-avatar-of]')).toHaveAttribute('data-avatar-of', 'secretary')
+    await user.click(card)
+    const live = await screen.findByRole('region', { name: task.title })
+    expect(live.querySelector('[data-avatar-of]')).toHaveAttribute('data-avatar-of', 'secretary')
+    await user.click(screen.getByRole('button', { name: '近况' }))
+    const running = await screen.findByRole('list', { name: '进行中' })
+    expect(running.querySelector('[data-avatar-of]')).toHaveAttribute('data-avatar-of', 'secretary')
+    await emit({ kind: 'tasks', botId: 'secretary', tasks: [{ ...task, status: 'done', endedAt: Date.now() }] })
+    const recent = await screen.findByRole('list', { name: '最近任务' })
+    const row = within(recent).getByRole('button', { name: '查看任务 整理反馈' })
+    expect(row.querySelector('[data-avatar-of]')).toHaveAttribute('data-avatar-of', 'secretary')
+    expect(row).toHaveTextContent('来自 小满')
+    expect(within(row).getByRole('img', { name: '完成' })).toBeInTheDocument()
+  })
+
   it.each(['running', 'waiting'] as const)('stops a %s task from its card during a reply', async (status) => {
     const user = userEvent.setup()
     renderApp()
@@ -1069,7 +1144,7 @@ describe('updates', () => {
   }
   const openReleaseNotes = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(screen.getByRole('button', { name: '设置' }))
-    await user.click(screen.getByRole('button', { name: /^New Bot \d+\.\d+\.\d+(-[\w.]+)? · / }))
+    await user.click(screen.getByRole('button', { name: /^NewBot \d+\.\d+\.\d+(-[\w.]+)? · / }))
   }
 
   it('offers a newer version found after launch, and downloads it only when asked', async () => {
@@ -1142,7 +1217,7 @@ describe('updates', () => {
     await waitFor(() => expect(screen.queryByRole('heading', { name: '发现新版本 9.0.0' })).not.toBeInTheDocument())
 
     await user.click(screen.getByRole('button', { name: '设置' }))
-    await user.click(screen.getByRole('button', { name: /^New Bot .* · 有新版本$/ }))
+    await user.click(screen.getByRole('button', { name: /^NewBot .* · 有新版本$/ }))
     expect(screen.getByRole('status')).toHaveTextContent('发现新版本 9.0.0（12月1日发布）')
     expect(screen.getByRole('button', { name: '立即更新' })).toBeInTheDocument()
   })
@@ -1521,6 +1596,107 @@ describe('replying to a message', () => {
     expect(screen.getByRole('textbox', { name: '跟 小满 说点什么' })).toBeInTheDocument()
   })
 
+  it('keeps a closed question recoverable when reopening fails', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await emit({
+      kind: 'entry',
+      botId: 'chief',
+      entry: {
+        ...stamp(1),
+        kind: 'tool',
+        name: 'ask_user',
+        output: { question: '怎么建？', answers: ['手动', '插件'] },
+      },
+    })
+    await emit({
+      kind: 'entry',
+      botId: 'chief',
+      entry: { ...stamp(2), kind: 'ask-ignored', ask: 1, isAutomatic: true },
+    })
+    vi.mocked(bridge.ignoreAsk).mockRejectedValueOnce(new Error('连接中断'))
+    await user.click(messages().getByRole('button', { name: /恢复选项/ }))
+    expect(await messages().findByText(/连接中断/)).toBeInTheDocument()
+    expect(messages().getByRole('button', { name: /恢复选项/ })).toBeInTheDocument()
+    expect(bridge.send).not.toHaveBeenCalled()
+  })
+
+  const ask = (seq: number, question: string, replaces: number[]) =>
+    emit({
+      kind: 'entry',
+      botId: 'chief',
+      entry: {
+        ...stamp(seq),
+        kind: 'tool',
+        name: 'ask_user',
+        output: { question, answers: ['好', '不行'], replaces },
+      },
+    })
+
+  it('keeps a draft for a replaced question until the user chooses where to send it', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await ask(1, '明天发吗？', [])
+    await user.click(messages().getByRole('button', { name: '回复「明天发吗？」' }))
+    const input = screen.getByRole('textbox', { name: '回复…' })
+    await user.type(input, '等我看过再发')
+    await ask(2, '周五发吗？', [1])
+    await user.type(input, '{enter}')
+    expect(bridge.send).not.toHaveBeenCalled()
+    expect(input).toHaveTextContent('等我看过再发')
+    expect(screen.getByText(/请取消回复或选择新问题/)).toBeInTheDocument()
+    await user.click(messages().getByRole('button', { name: '回复「周五发吗？」' }))
+    await user.type(input, '{enter}')
+    expect(bridge.send).toHaveBeenCalledWith('chief', '等我看过再发', [], 2, null)
+  })
+
+  const delayedReply = async () => {
+    const user = userEvent.setup()
+    const file = new File(['正文'], '清单.txt', { type: 'text/plain' })
+    const read = Promise.withResolvers<ArrayBuffer>()
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(read.promise)
+    vi.mocked(bridge.send).mockRejectedValueOnce(new Error('问题已关闭'))
+    renderApp()
+    await ask(1, '明天发吗？', [])
+    await user.click(messages().getByRole('button', { name: '回复「明天发吗？」' }))
+    await user.upload(screen.getByLabelText('选择附件'), file)
+    await user.type(screen.getByRole('textbox', { name: '回复…' }), '等我看过再发{enter}')
+    expect(bridge.send).not.toHaveBeenCalled()
+    return { user, finish: () => act(async () => read.resolve(new ArrayBuffer(2))) }
+  }
+
+  it('restores a refused reply and its file when the question changed during upload', async () => {
+    const { user, finish } = await delayedReply()
+    await ask(2, '周五发吗？', [1])
+    await finish()
+    expect(screen.getByRole('textbox', { name: '回复…' })).toHaveTextContent('等我看过再发')
+    expect(screen.getByRole('button', { name: '移除 清单.txt' })).toBeInTheDocument()
+    expect(bridge.send).toHaveBeenCalledTimes(1)
+    await user.click(messages().getByRole('button', { name: '回复「周五发吗？」' }))
+    await user.keyboard('{enter}')
+    expect(bridge.send).toHaveBeenLastCalledWith(
+      'chief',
+      '等我看过再发',
+      [expect.objectContaining({ name: '清单.txt' })],
+      2,
+      null,
+    )
+  })
+
+  it('lets the user recover a refused reply without losing the next draft', async () => {
+    const { user, finish } = await delayedReply()
+    const box = () => screen.getByRole('textbox', { name: '跟 小满 说点什么' })
+    await user.type(box(), '新的话题')
+    await finish()
+    expect(box()).toHaveTextContent('新的话题')
+    await user.click(screen.getByRole('button', { name: /切换草稿/ }))
+    expect(screen.getByRole('textbox', { name: '回复…' })).toHaveTextContent('等我看过再发')
+    expect(screen.getByRole('button', { name: '移除 清单.txt' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /切换草稿/ }))
+    expect(box()).toHaveTextContent('新的话题')
+    expect(bridge.send).toHaveBeenCalledTimes(1)
+  })
+
   it('drops the quote when it is cancelled, and keeps it to the chat it was picked in', async () => {
     const user = userEvent.setup()
     renderApp()
@@ -1807,6 +1983,25 @@ describe('the island at the top of the chat', () => {
     expect(screen.queryByRole('button', { name: '打开' })).not.toBeInTheDocument()
   })
 
+  it('keeps a task acknowledgement in its chat without popping up the island when both entries arrive together', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const botId = 'secretary'
+    const text = '任务已经开了，稍后给你结果。'
+    await emit(
+      {
+        kind: 'entry',
+        botId,
+        entry: { ...stamp(1), kind: 'tool', name: 'start_task', input: { title: '调研' }, output: { taskId: 't1' } },
+      },
+      { kind: 'entry', botId, entry: { ...stamp(2), kind: 'bot', text } },
+    )
+    expect(screen.queryByRole('button', { name: '稍后' })).not.toBeInTheDocument()
+    const pinned = screen.getByRole('group', { name: '置顶区' })
+    await user.click(within(pinned).getByRole('button', { name: /秘书Bot/ }))
+    expect(within(screen.getByTestId('messages')).getByText(text)).toBeInTheDocument()
+  })
+
   function routinePair(seq: number, kind: 'unchanged' | 'review' = 'unchanged') {
     const taskId = 'task-' + seq
     return [
@@ -2058,6 +2253,15 @@ describe('the island at the top of the chat', () => {
 })
 
 describe('App before the onboarding has run', () => {
+  it('leaves credential recovery to the onboarding step instead of opening settings over it', async () => {
+    vi.mocked(bridge.getModelServices).mockResolvedValue({ ...NOTHING_CONNECTED, credentialIssue: 'unreadable' })
+    render(<App bridge={bridge} needsOnboarding />)
+    await emit({ kind: 'error', code: 'no-key', botId: 'chief', message: '401' })
+    expect(bridge.getModelServices).toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(strings().onboarding.dialogLabel)
+    expect(screen.queryByText(strings().models.credentials.unreadable)).toBeNull()
+  })
+
   it('shows the onboarding first, saves nothing meanwhile and does not push the settings for the missing key', async () => {
     bridge = fakeBridge(false)
     render(<App bridge={bridge} needsOnboarding />)
@@ -2213,7 +2417,7 @@ describe('新手指引', () => {
       await user.click(pending)
       expect(bridge.openRepository).toHaveBeenCalledTimes(1)
       await act(async () => opened.resolve())
-      expect(screen.getByText('谢谢你来看看 New Bot！')).toBeInTheDocument()
+      expect(screen.getByText('谢谢你来看看 NewBot！')).toBeInTheDocument()
     })
 
     it('remembers the optional GitHub visit without counting it toward graduation', async () => {
@@ -2221,13 +2425,13 @@ describe('新手指引', () => {
       await user.click(guideTab())
       expect(guideTab()).toHaveTextContent('6/7')
       await user.click(screen.getByRole('link', { name: '去 GitHub' }))
-      expect(await screen.findByText('谢谢你来看看 New Bot！')).toBeInTheDocument()
+      expect(await screen.findByText('谢谢你来看看 NewBot！')).toBeInTheDocument()
       expect(guideTab()).toHaveTextContent('6/7')
 
       unmount()
       const reopened = renderDemoApp(bridge)
       await reopened.user.click(guideTab())
-      expect(screen.getByText('谢谢你来看看 New Bot！')).toBeInTheDocument()
+      expect(screen.getByText('谢谢你来看看 NewBot！')).toBeInTheDocument()
       expect(guideTab()).toHaveTextContent('6/7')
       expect(bridge.openRepository).toHaveBeenCalledTimes(1)
     })

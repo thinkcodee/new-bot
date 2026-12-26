@@ -6,14 +6,15 @@ import { newId } from '../shared/newId'
 import { strings } from '../shared/strings'
 import { runTurn } from './turn'
 import { describeError, NoKeyError } from './describeError'
-import { modelIdOf, type ModelObject } from './runModel'
+import type { RunModel } from './runModel'
 import type { Store } from './store'
 import type { TaskRunner } from './tasks'
 
 interface Options {
   store: Store
   emit: (event: HarnessEvent) => void
-  getModel: () => ModelObject | null
+  getModel: () => RunModel | null
+  cancelReview: (botId: string) => void
   tasks: TaskRunner
   limits: () => Limits
   busy: (id: string) => boolean
@@ -21,7 +22,17 @@ interface Options {
   schedule: (id: string, turn: Promise<void>) => void
 }
 
-export function createMobileSession({ store, emit, getModel, tasks, limits, busy, running, schedule }: Options) {
+export function createMobileSession({
+  store,
+  emit,
+  getModel,
+  cancelReview,
+  tasks,
+  limits,
+  busy,
+  running,
+  schedule,
+}: Options) {
   const replies = new Map<string, { runId: string; stop: AbortController; text: string }>()
   const rejected = () => new Error(strings().devices.mobile.mismatch)
   function progressOf(task: Task) {
@@ -109,7 +120,7 @@ export function createMobileSession({ store, emit, getModel, tasks, limits, busy
               .replace(/[\uD800-\uDBFF]$/, ''),
             brief: request.text,
           },
-          { grant, request },
+          { kind: 'handoff', grant, request },
         )
         return accepted(task.id)
       }
@@ -129,6 +140,7 @@ export function createMobileSession({ store, emit, getModel, tasks, limits, busy
       case 'ignore': {
         question(request)
         const entry = store.append(botId, { kind: 'ask-ignored', ask: request.seq })
+        cancelReview(botId)
         emit({ kind: 'entry', botId, entry })
         return accepted(String(entry.seq))
       }
@@ -152,6 +164,7 @@ export function createMobileSession({ store, emit, getModel, tasks, limits, busy
         store.mobile.accept(grant, request, runId, () =>
           entries.push(store.append(botId, { kind: 'user', text: request.text, quote })),
         )
+        cancelReview(botId)
         const active = { runId, stop: new AbortController(), text: '' }
         replies.set(botId, active)
         schedule(botId, respond(botId, main, active, quote))
@@ -165,7 +178,7 @@ export function createMobileSession({ store, emit, getModel, tasks, limits, busy
   }
   async function respond(
     botId: string,
-    main: ModelObject,
+    model: RunModel,
     active: { runId: string; stop: AbortController; text: string },
     quote?: Quote,
   ) {
@@ -180,7 +193,7 @@ export function createMobileSession({ store, emit, getModel, tasks, limits, busy
         botId,
         transcriptId: botId,
         runId,
-        model: { model: main, name: () => modelIdOf(main), fallbackFrom: () => undefined },
+        model,
         system: '你正在回复手机上的纯文字对话。不能执行操作。' + (quote ? '用户引用了：' + quote.text : ''),
         messages,
         tools: {},

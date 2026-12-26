@@ -1,15 +1,18 @@
 import type { Submission } from '../shared/mobileSession'
-import { guardedTools, type ActiveTask } from './guardedTools'
 import { setTimeout as delay } from 'node:timers/promises'
 import { experimental_createSteering, type Experimental_Steering } from 'ai'
-import { canControlTask, type HarnessEvent, isUnfinished, type TaskResult, type TaskView } from '../shared/bridge'
+import { canControlTask, type HarnessEvent, type TaskResult } from '../shared/bridge'
+import type { FollowUp } from '../shared/collaboration'
 import { type Limits, MESSAGE_MAX_CHARS } from '../shared/limits'
 import { strings } from '../shared/strings'
 import { newId } from '../shared/newId'
 import type { CliTools } from './cliTools'
 import type { CodingAgents } from './codingAgents'
 import { codingAgentTools } from './codingAgentTools'
+import { collaborationSource, notifyCollaboration } from './collaborationStore'
 import { describeError, NoKeyError } from './describeError'
+import { createFollowUps } from './followUps'
+import { type ActiveTask, guardedTools } from './guardedTools'
 import { historyTools } from './historyTools'
 import { libraryItems } from './library'
 import { type Mcp, serversOf } from './mcp'
@@ -23,6 +26,7 @@ import { type ModelChoices, type ModelObject, type RunModel, runModel } from './
 import type { Skills } from './skills'
 import { skillTaskTools } from './skillTools'
 import type { Store } from './store'
+import { RECENT_TASKS, taskViews } from './taskViews'
 import { clip } from './textWindow'
 import { runTurn } from './turn'
 import type { EntryInput, Task } from './types'
@@ -32,7 +36,6 @@ import type { Workspace } from './workspace'
 
 type Conclusion = Pick<TaskResult, 'text' | 'isClipped' | 'isUnchanged'>
 
-export const RECENT_TASKS = 20
 const TIMED_OUT = 'timed-out'
 
 interface TaskRunnerOptions {
@@ -52,6 +55,8 @@ interface TaskRunnerOptions {
   isOkrOn: () => boolean
 }
 
+type TaskOrigin = FollowUp | { kind: 'handoff'; grant: string; request: Submission }
+
 type NewTask = Pick<Task, 'botId' | 'requestedBy' | 'source' | 'title' | 'flowId' | 'miniAppId' | 'model'> & {
   brief: string
 }
@@ -64,6 +69,9 @@ export function createTaskRunner(options: TaskRunnerOptions) {
   let waiting: string[] = []
   const publish = (botId: string) => emit({ kind: 'tasks', botId, tasks: taskViews(store, botId) })
   const recorder = createTaskRecorder({ store, emit, publish })
+  const followUps = createFollowUps(store, emit, (item, brief) => {
+    start({ brief, title: item.title, requestedBy: item.from, botId: item.to, source: { kind: 'chat' } }, item)
+  })
   for (const result of store.pendingResults()) {
     const botId = store.task(result.taskId)?.requestedBy
     if (botId && store.get().bots[botId]) store.append(botId, result)
@@ -76,11 +84,13 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     if (result) store.append(task.requestedBy, result)
   }
 
-  function start({ brief, ...fields }: NewTask, mobile?: { grant: string; request: Submission }): Task {
+  function start({ brief, ...fields }: NewTask, origin?: TaskOrigin): Task {
     if (isClosing) throw new Error(strings().harness.tasks.quitting)
     const status = running.size < limits().runningTasks ? 'running' : 'waiting'
     const bot = store.get().bots[fields.botId]
     const flow = bot?.flows.find((candidate) => candidate.id === fields.flowId)
+    const mobile = origin?.kind === 'handoff' ? origin : undefined
+    const followUp = origin?.kind === 'follow-up' ? origin : undefined
     const model = mobile ? undefined : (fields.model ?? flow?.model ?? bot?.taskModel)
     const task: Task = {
       ...fields,
@@ -94,9 +104,11 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     function save() {
       store.saveTask(task)
       store.append(task.id, { kind: 'from-bot', from: task.requestedBy, text: brief })
+      if (followUp) followUps.claim(followUp, task.id)
     }
     if (mobile) store.mobile.accept(mobile.grant, mobile.request, task.id, save)
-    else save()
+    else store.transaction(save)
+    if (followUp) notifyCollaboration(emit, followUp)
     publish(task.botId)
     if (status === 'running') launch(task)
     else waiting = [...waiting, task.id]
@@ -211,7 +223,9 @@ export function createTaskRunner(options: TaskRunnerOptions) {
   }
 
   function saveStop(task: Task, failureReason?: string) {
-    store.saveTask({ ...task, status: failureReason ? 'failed' : 'stopped', endedAt: Date.now(), failureReason })
+    const stopped: Task = { ...task, status: failureReason ? 'failed' : 'stopped', endedAt: Date.now(), failureReason }
+    store.saveTask(stopped)
+    void followUps.checkFollowUps(stopped)
   }
 
   function endAborted(taskId: string, active: ActiveTask, run: RunModel | null) {
@@ -242,7 +256,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const bot = state.bots[task.botId]
     if (!bot) throw new Error(strings().harness.unknownBot(task.botId))
     const [first] = store.range(task.id, 1, 1)
-    const brief = first?.kind === 'from-bot' ? first.text : ''
+    const instruction = first?.kind === 'from-bot' ? first.text : ''
     if (task.mobileGrant) {
       const turn = await runTurn({
         store,
@@ -251,7 +265,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
         runId: task.id,
         model,
         system: '只处理用户确认的文字任务，直接返回文字结果。不能调用工具或执行其他操作。',
-        messages: [{ role: 'user', content: brief }],
+        messages: [{ role: 'user', content: instruction }],
         tools: {},
         steering,
         maxSteps: 1,
@@ -264,7 +278,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
         onEntry: (entry) => {
           if (entry.kind === 'bot') recorder.record(task.id, { kind: 'say', text: entry.text, isAgent: false })
         },
-        trace: { title: task.title, inputs: [brief], compaction: null },
+        trace: { title: task.title, inputs: [instruction], compaction: null },
         onTrace: (trace) => emit({ kind: 'trace', botId: task.botId, trace }),
       })
       return { ...turn, hasToolError: false }
@@ -278,6 +292,10 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     }
     const codingAgents = await options.codingAgents.found()
     const cliToolRules = await options.cliTools.rules()
+    const followUp = store.collaborations.byTask(task.id)
+    if (!store.get().bots[task.requestedBy]) throw new Error(strings().harness.unknownBot(task.requestedBy))
+    if (followUp && !collaborationSource(store, followUp)) throw new Error(strings().harness.followUps.sourceMissing)
+    const brief = instruction + (task.flowId ? followUps.flowNote(task.botId) : '')
     const from =
       task.source.kind === 'routine'
         ? `例行任务「${task.title}」到点了`
@@ -336,7 +354,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
             error: strings().harness.tasks.stopFailed,
           }),
         () => {
-          if (abortSignal.aborted) return false
+          if (abortSignal.aborted || (followUp && !collaborationSource(store, followUp))) return false
           const current = store.task(task.id)
           return current?.status === 'running' && !current.amendments?.some((change) => !change.isDelivered)
         },
@@ -368,6 +386,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     if (task?.status !== 'running') return
     const result = saveResult(task, status, conclusion, run)
     publish(task.botId)
+    void followUps.checkFollowUps({ ...task, status })
     if (!result) return
     if (!task.mobileGrant) return deliver(task.requestedBy, result)
     const entry = store.append(task.requestedBy, result)
@@ -403,6 +422,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
   function stopAll() {
     if (isClosing) return
     isClosing = true
+    followUps.stop()
     waiting = []
     recorder.stop()
     const pending = []
@@ -449,7 +469,17 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     for (const [id, { controller }] of running) if (!store.task(id)) controller.abort()
   }
 
-  return { start, startRoutine, amend, stop, stopDeleted, stopAll, startWaiting, process: recorder.process }
+  return {
+    checkFollowUps: followUps.checkFollowUps,
+    start,
+    startRoutine,
+    amend,
+    stop,
+    stopDeleted,
+    stopAll,
+    startWaiting,
+    process: recorder.process,
+  }
 }
 
 function steer(steering: Experimental_Steering, text: string, index: number) {
@@ -457,36 +487,6 @@ function steer(steering: Experimental_Steering, text: string, index: number) {
 }
 
 export type TaskRunner = ReturnType<typeof createTaskRunner>
-
-export function taskViews(store: Store, botId: string): TaskView[] {
-  const recent = store.tasksOf(botId, RECENT_TASKS)
-  if (recent.length < RECENT_TASKS || !recent.every(isUnfinished)) return recent.map(taskView)
-  return recent.concat(store.olderUnfinished(botId, RECENT_TASKS)).map(taskView)
-}
-
-export function taskView(task: Task): TaskView {
-  return {
-    id: task.id,
-    title: task.title,
-    status: task.status,
-    isStopRequested: task.isStopRequested,
-    statusText: task.isStopRequested && task.status === 'running' ? strings().task.now.stopping : task.statusText,
-    createdAt: task.createdAt,
-    startedAt: task.startedAt,
-    deadline: task.deadline,
-    heardAt: task.heardAt,
-    agent: task.agent,
-    continues: task.continues,
-    endedAt: task.endedAt ?? null,
-    requestedBy: task.requestedBy === task.botId ? null : task.requestedBy,
-    isRoutine: task.source.kind === 'routine',
-    flowId: task.flowId,
-    miniAppId: task.miniAppId,
-    model: task.model?.model,
-    failureReason: task.failureReason,
-    amendments: task.amendments,
-  }
-}
 
 function resultText(taskId: string, conclusion: { seq: number; text: string }, maxChars: number): Conclusion {
   const { text, seq } = conclusion

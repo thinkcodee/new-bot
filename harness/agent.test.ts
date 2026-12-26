@@ -29,6 +29,13 @@ const usage = {
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 }
 
+const reviewResult = (text: string) => ({
+  content: [{ type: 'text' as const, text }],
+  finishReason: { unified: 'stop' as const, raw: undefined },
+  usage,
+  warnings: [],
+})
+
 const NO_MCP: Mcp = { configured: () => [], toolbox: async () => ({ servers: [], tools: {} }) }
 const NO_CODING_AGENTS: CodingAgents = {
   installed: () => [],
@@ -501,20 +508,271 @@ describe('harness turn', () => {
     expect(events).toContainEqual({ kind: 'decisions', botId: 'chief', count: 0 })
   })
 
+  it('revises a decision twice without a quoted reply and matches a shared option only to the latest version', async () => {
+    const ask = (question: string, replaces: number[]) =>
+      step(undefined, [{ name: 'ask_user', input: { question, answers: ['按这个来', '再改'], replaces } }])
+    const model = new MockLanguageModelV4({
+      doStream: [
+        ask('修复后开 PR 吗？', []),
+        step(),
+        ask('直接合到 main 吗？', [2]),
+        step(),
+        ask('合到 1.0.3 分支吗？', [4]),
+        step(),
+        step('收到'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '改完怎么交付？')
+    await harness.send('chief', '不开 PR，重新给我选项')
+    await harness.send('chief', '分支不对，再改一下')
+    expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([6])
+    expect(events.findLast((event) => event.kind === 'decisions')).toEqual({
+      kind: 'decisions',
+      botId: 'chief',
+      count: 1,
+    })
+    expect(systemOf(model, 0)).toContain('replaces')
+    const note = JSON.stringify(model.doStreamCalls[4].prompt.at(-1))
+    expect(note).toContain('[4] 直接合到 main 吗？')
+    expect(note).not.toContain('开 PR')
+    await harness.send('chief', '按这个来')
+    expect(store.history('chief').findLast((entry) => entry.kind === 'user')).toMatchObject({
+      quote: { seq: 6, text: '合到 1.0.3 分支吗？' },
+    })
+    expect(store.decisionCount('chief')).toBe(0)
+    expect(model.doGenerateCalls).toHaveLength(0)
+  })
+
+  it('retires just the old choice when the user takes a different route and the bot only replies in text', async () => {
+    const question = 'worktree 想由 CC GUI 建但 MCP 没这接口，走哪条路？'
+    const answers = ['手动建', '继续用 git', '写插件']
+    const text = '你整理一下，我去开放一下这个入口，我应该怎么跟CCGUI客户端说呢？'
+    const model = new MockLanguageModelV4({
+      doStream: [step('可以这样向客户端提需求。'), step('收到。')],
+      doGenerate: reviewResult('[{"seq":3,"evidence":"我去开放一下这个入口"}]'),
+    })
+    const { store, harness } = setup(model)
+    store.append('chief', { kind: 'bot', text: '无关的早期记录' })
+    store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: '补日报吗？', answers: ['补', '不补'] },
+    })
+    store.append('chief', { kind: 'tool', name: 'ask_user', output: { question, answers } })
+    await harness.send('chief', text)
+
+    await vi.waitFor(() => expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([2]))
+    expect(model.doGenerateCalls).toHaveLength(1)
+    const review = model.doGenerateCalls[0]
+    expect(review.tools?.length ?? 0).toBe(0)
+    const data = JSON.stringify(review.prompt)
+    for (const item of [question, ...answers, text]) expect(data).toContain(item)
+    expect(data).not.toContain('无关的早期记录')
+    expect(store.history('chief').filter((entry) => entry.kind === 'user')).toEqual([
+      expect.objectContaining({ text, seq: 4 }),
+    ])
+    expect(store.history('chief')[3]).not.toHaveProperty('quote')
+    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'ask-ignored', ask: 3, isAutomatic: true })
+    expect(events.findLast((event) => event.kind === 'decisions')).toEqual({
+      kind: 'decisions',
+      botId: 'chief',
+      count: 1,
+    })
+    expect(store.usageRuns(0)).toMatchObject([{ botId: 'chief', input: 2, output: 2 }])
+    expect(() => harness.send('chief', '写插件', [], 3)).toThrow(strings().harness.askNotWaiting)
+    await harness.send('chief', '补')
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('自动收起')
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).not.toContain('用户忽略了')
+    expect(model.doGenerateCalls).toHaveLength(1)
+    harness.ignoreAsk('chief', 3, false)
+    expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([3])
+  })
+
+  it('reviews a shared option together with the words that identify its question in the same turn', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step('那就不补日报。')],
+      doGenerate: reviewResult('[{"seq":1,"evidence":"我说的是补日报"}]'),
+    })
+    const { store, harness } = setup(model)
+    for (const question of ['补日报吗？', '换方案吗？'])
+      store.append('chief', { kind: 'tool', name: 'ask_user', output: { question, answers: ['好', '不用'] } })
+    await Promise.all([harness.send('chief', '不用'), harness.send('chief', '我说的是补日报')])
+
+    await vi.waitFor(() => expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([2]))
+    expect(model.doGenerateCalls).toHaveLength(1)
+    expect(model.doGenerateCalls[0].prompt.at(-1)).toMatchObject({
+      content: [{ text: expect.stringContaining('"messages":["不用","我说的是补日报"]') }],
+    })
+    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'ask-ignored', ask: 1, isAutomatic: true })
+  })
+
+  it.each([
+    { unified: 'other' as const, raw: undefined, count: 0 },
+    { unified: 'other' as const, raw: 'unknown', count: 1 },
+    { unified: 'length' as const, raw: 'length', count: 1 },
+  ])(
+    'accepts a complete review with an omitted finish reason but not an explicit failure ($raw)',
+    async ({ unified, raw, count }) => {
+      const model = new MockLanguageModelV4({
+        doStream: [step('明早再发。')],
+        doGenerate: {
+          ...reviewResult('[{"seq":1,"evidence":"等明早一起发"}]'),
+          finishReason: { unified, raw },
+        },
+      })
+      const { store, harness } = setup(model)
+      store.append('chief', {
+        kind: 'tool',
+        name: 'ask_user',
+        output: { question: '什么时候发日报？', answers: ['现在发', '明早发'] },
+      })
+      await harness.send('chief', '日报等明早一起发吧')
+      await vi.waitFor(() => expect(store.usageRuns(0)[0]?.input).toBe(2))
+      expect(store.decisionCount('chief')).toBe(count)
+    },
+  )
+
+  it.each(['[]', 'invalid', '[{"seq":1,"evidence":"我自己来"}]', '[{"seq":2,"evidence":"为什么"}]'])(
+    'leaves a follow-up open unless the review identifies a pending question and actual user words (%s)',
+    async (response) => {
+      const model = new MockLanguageModelV4({
+        doStream: [step('因为接口不支持。')],
+        doGenerate: reviewResult(response),
+      })
+      const { store, harness } = setup(model)
+      store.append('chief', {
+        kind: 'tool',
+        name: 'ask_user',
+        output: { question: '怎么建？', answers: ['手动', '插件'] },
+      })
+      await harness.send('chief', '为什么不能直接建？')
+      await vi.waitFor(() => expect(store.usageRuns(0)[0]?.input).toBe(2))
+      expect(store.decisionCount('chief')).toBe(1)
+      expect(events.some(({ kind }) => kind === 'error')).toBe(false)
+    },
+  )
+
+  it('does not delay the reply or let a late review override a newer user action', async () => {
+    const wait = Promise.withResolvers<void>()
+    const model = new MockLanguageModelV4({
+      doStream: [step('好的。'), step('收到。')],
+      doGenerate: async () => {
+        await wait.promise
+        return reviewResult('[{"seq":1,"evidence":"我自己来"}]')
+      },
+    })
+    const { store, harness } = setup(model)
+    store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: '怎么建？', answers: ['手动', '插件'] },
+    })
+    await harness.send('chief', '我自己来')
+    await vi.waitFor(() => expect(model.doGenerateCalls).toHaveLength(1))
+    await harness.send('chief', '插件', [], 1)
+    wait.resolve()
+    expect(model.doGenerateCalls[0].abortSignal?.aborted).toBe(true)
+    expect(store.history('chief').some((entry) => entry.kind === 'ask-ignored')).toBe(false)
+  })
+
+  it('keeps the question open when the chat model cannot review it without sending it to another account', async () => {
+    const main = new MockLanguageModelV4({ doGenerate: reviewResult('[]') })
+    const chat = new MockLanguageModelV4({
+      modelId: KIMI.model,
+      doStream: [step('可以自己处理。')],
+      doGenerate: async () => {
+        throw new APICallError({ message: 'Unavailable', url: 'https://example.test', requestBodyValues: {} })
+      },
+    })
+    const { store, harness } = setup(main, undefined, undefined, choicesOf({ [KIMI.model]: chat }))
+    store.updateBot('chief', { model: KIMI })
+    store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: '怎么建？', answers: ['手动', '插件'] },
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await harness.send('chief', '我自己来')
+      await vi.waitFor(() => expect(log).toHaveBeenCalledOnce())
+      expect(main.doGenerateCalls).toHaveLength(0)
+      expect(store.decisionCount('chief')).toBe(1)
+      expect(events.some(({ kind }) => kind === 'error')).toBe(false)
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it('requires a replacement to name only open questions in this chat before retiring any of them', async () => {
+    const question = { question: '怎么交付？', answers: ['开 PR', '直接提交'] }
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step(undefined, [{ name: 'ask_user', input: { ...question, replaces: [1, 2] } }]),
+        step(undefined, [{ name: 'ask_user', input: { ...question, replaces: [1] } }]),
+        step(),
+      ],
+    })
+    const { store, harness } = setup(model)
+    store.append('chief', { kind: 'tool', name: 'ask_user', output: question })
+    store.append('chief', { kind: 'tool', name: 'ask_user', output: question })
+    harness.ignoreAsk('chief', 2, true)
+    await harness.send('chief', '再问一次')
+    expect(store.history('chief')[4]).toMatchObject({ output: { error: expect.stringContaining('replaces') } })
+    expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([6])
+  })
+
+  it('asks the model to distinguish an independent question from a revision when it omits replaces', async () => {
+    const question = { question: '补日报吗？', answers: ['补', '不补'] }
+    const model = new MockLanguageModelV4({
+      doGenerate: reviewResult('[]'),
+      doStream: [
+        step(undefined, [{ name: 'ask_user', input: question }]),
+        step(undefined, [{ name: 'ask_user', input: { ...question, replaces: [] } }]),
+        step(),
+      ],
+    })
+    const { store, harness } = setup(model)
+    store.append('chief', { kind: 'tool', name: 'ask_user', output: { question: '订票吗？', answers: ['订', '不订'] } })
+    await harness.send('chief', '日报呢？')
+    expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([1, 4])
+    expect(toolOutputs(store, 'ask_user')[1]).toContain('replaces')
+  })
+
+  it('refuses a late click on a superseded question without delivering an answer to the bot', () => {
+    const { store, harness } = setup(null)
+    const question = { question: '合入 main？', answers: ['同意', '取消'] }
+    store.append('chief', { kind: 'tool', name: 'ask_user', output: question })
+    store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { ...question, question: '合入 1.0.3？', replaces: [1] },
+    })
+    expect(() => harness.send('chief', '同意', [], 1)).toThrow(strings().harness.askNotWaiting)
+    expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([2])
+  })
+
   it('quotes a typed answer matching exactly one pending question and leaves the rest open', async () => {
-    const { store, harness } = setup(new MockLanguageModelV4({ doStream: [step('收到'), step('收到'), step('收到')] }))
+    const model = new MockLanguageModelV4({
+      doStream: [step('收到'), step('收到'), step('收到')],
+      doGenerate: reviewResult('[]'),
+    })
+    const { store, harness } = setup(model)
     for (const [question, option] of [
       ['补日报吗？', '补日报'],
       ['换方案吗？', '换方案'],
     ])
       store.append('chief', { kind: 'tool', name: 'ask_user', output: { question, answers: [option, '不用'] } })
     await harness.send('chief', '明天几点开会？')
+    await vi.waitFor(() => expect(store.usageRuns(0)[0]?.input).toBe(2))
     await harness.send('chief', '不用')
+    await vi.waitFor(() => expect(store.usageRuns(0).map(({ input }) => input)).toEqual([2, 2]))
     expect(store.decisionCount('chief')).toBe(2)
     await harness.send('chief', ' 换方案 ')
     const reply = store.history('chief').findLast((entry) => entry.kind === 'user')
     expect(reply).toMatchObject({ quote: { seq: 2, text: '换方案吗？' } })
     expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([1])
+    expect(model.doGenerateCalls).toHaveLength(2)
   })
 
   it('recovers a duty card from a text-only draft without ever showing the unsupported claim', async () => {
@@ -1570,7 +1828,10 @@ describe('background tasks', () => {
         },
       },
     }))
-  const startTask = (title: string, brief = `做${title}`) => ({ name: 'start_task', input: { title, brief } })
+  const startTask = (title: string, brief = `做${title}`, botId = 'chief') => ({
+    name: 'start_task',
+    input: { title, brief, botId },
+  })
   const taskCalls = (model: MockLanguageModelV4) => model.doStreamCalls.filter((call) => isTaskCall(call.prompt))
   const chatCalls = (model: MockLanguageModelV4) => model.doStreamCalls.filter((call) => !isTaskCall(call.prompt))
   const kinds = (store: Store) => store.history('chief').map((entry) => entry.kind)
@@ -1590,7 +1851,7 @@ describe('background tasks', () => {
     expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text: '开了任务，做完告诉你。' })
     expect(store.tasksOf('chief', 10)).toMatchObject([{ title: '日报', status: 'running' }])
     const card = store.history('chief').find((entry) => entry.kind === 'tool')
-    expect(card).toMatchObject({ name: 'start_task', input: { title: '日报' } })
+    expect(card).toMatchObject({ name: 'start_task', input: { title: '日报', botId: 'chief' } })
     expect(events).toContainEqual({ kind: 'entry', botId: 'chief', entry: card })
     task.open()
     await reported(store)
@@ -1838,16 +2099,13 @@ describe('background tasks', () => {
     expect(store.task(running.id)?.amendments).toEqual([{ text, isDelivered: true }])
   })
 
+  const weeklyOnKimi = { name: 'start_task', input: { title: '周报', brief: '写周报', botId: 'chief', model: KIMI } }
+
   it('blocks an obsolete launch after model validation and prevents the withdrawal turn from starting it again', async () => {
     const validation = Promise.withResolvers<string[]>()
     const listModels = vi.fn(() => validation.promise)
     const model = scriptedModel({
-      chat: [
-        now(undefined, [{ name: 'start_task', input: { title: '周报', brief: '写周报', model: KIMI } }]),
-        now('等新要求。'),
-        now(undefined, [startTask('周报')]),
-        now('不做了。'),
-      ],
+      chat: [now(undefined, [weeklyOnKimi]), now('等新要求。'), now(undefined, [startTask('周报')]), now('不做了。')],
       task: [now('完成')],
     })
     const { store, harness } = setup(model, () => ({}), NO_MCP, { ...choicesOf(), listModels })
@@ -1868,7 +2126,7 @@ describe('background tasks', () => {
     const model = scriptedModel({
       chat: [
         now(undefined, [startTask('周报')]),
-        now(undefined, [{ name: 'start_task', input: { title: '周报', brief: '写周报', model: KIMI } }]),
+        now(undefined, [weeklyOnKimi]),
         now('停了。'),
         now(undefined, [startTask('周报')]),
         now('按新要求重做。'),
@@ -1893,7 +2151,7 @@ describe('background tasks', () => {
     const validation = Promise.withResolvers<string[]>()
     const listModels = vi.fn(() => validation.promise)
     const model = scriptedModel({
-      chat: [now(undefined, [{ name: 'start_task', input: { title: '周报', brief: '写周报', model: KIMI } }])],
+      chat: [now(undefined, [weeklyOnKimi])],
       task: [now('完成')],
     })
     const { store, harness } = setup(model, () => ({}), NO_MCP, { ...choicesOf(), listModels })
@@ -2030,7 +2288,9 @@ describe('background tasks', () => {
     const model = scriptedModel({
       chat: [
         now(undefined, [startTask('原任务')]),
-        now(undefined, [{ name: 'start_task', input: { title: '重复任务', brief: '再做一遍', model: KIMI } }]),
+        now(undefined, [
+          { name: 'start_task', input: { title: '重复任务', brief: '再做一遍', botId: 'chief', model: KIMI } },
+        ]),
         now('不再重开。'),
       ],
       task: [now(undefined, [{ name: 'run_command', input: { command: 'echo ready' } }])],
@@ -2250,7 +2510,17 @@ describe('background tasks', () => {
     expect(names).toEqual(
       expect.arrayContaining(['fetch_url', 'write_file', 'edit_file', 'run_command', 'read_history', 'set_status']),
     )
-    for (const name of ['remember', 'create_bot', 'start_task', 'stop_task', 'create_routine', 'ask_bot'])
+    for (const name of [
+      'remember',
+      'create_bot',
+      'start_task',
+      'stop_task',
+      'create_routine',
+      'ask_bot',
+      'save_flow',
+      'request_flow_change',
+      'request_follow_up',
+    ])
       expect(names).not.toContain(name)
   })
 
@@ -2703,7 +2973,10 @@ describe('background tasks', () => {
   })
 
   it('keeps MCP away from a new bot: its chat never mentions it and its tasks get none of its tools', async () => {
-    const model = scriptedModel({ chat: [now(undefined, [startTask('查资料')]), now('开了。')], task: [] })
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('查资料', '查一下资料', 'secretary')]), now('开了。')],
+      task: [],
+    })
     const { store, harness } = setup(model, undefined, twoServers().mcp)
     await harness.send('secretary', '查一下资料')
     await vi.waitFor(() => expect(store.tasksOf('secretary', 10)).toMatchObject([{ status: 'done' }]))
@@ -2717,7 +2990,7 @@ describe('background tasks', () => {
     const model = scriptedModel(script)
     const { store, harness } = setup(model, undefined, twoServers().mcp)
     await harness.send('chief', '让秘书能用浏览器')
-    script.chat.push(now(undefined, [startTask('点按钮')]), now('开了。'))
+    script.chat.push(now(undefined, [startTask('点按钮', '点一下按钮', 'secretary')]), now('开了。'))
     await harness.send('secretary', '帮我点一下按钮')
     await vi.waitFor(() => expect(store.tasksOf('secretary', 10)).toMatchObject([{ status: 'done' }]))
     expect(toolNames(taskCalls(model)[0]).filter((name) => name.includes('__'))).toEqual(['browser__click'])
@@ -2742,7 +3015,10 @@ describe('background tasks', () => {
   })
 
   it('lets a bot saved before servers were handed out keep using every MCP server', async () => {
-    const model = scriptedModel({ chat: [now(undefined, [startTask('点按钮')]), now('开了。')], task: [] })
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('点按钮', '点一下按钮', 'secretary')]), now('开了。')],
+      task: [],
+    })
     const { store, harness } = setup(model, undefined, twoServers().mcp)
     store.updateBot('secretary', { mcpServers: undefined })
     await harness.send('secretary', '帮我点一下按钮')
@@ -2810,6 +3086,37 @@ describe('background tasks', () => {
     await reported(store)
     const first = chatCalls(model)[0].prompt.slice(0, -1)
     expect(chatCalls(model)[2].prompt.slice(0, first.length)).toEqual(first)
+  })
+
+  it.each([{}, { bot_id: 'secretary' }, { botID: 'secretary' }, { botId: '' }, { botId: '   ' }])(
+    'does not start a task without an explicit botId (%j)',
+    async (target) => {
+      const input = { title: '查日程', brief: '让秘书查明天的日程', ...target }
+      const model = scriptedModel({ chat: [now(undefined, [{ name: 'start_task', input }])], task: [] })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '让秘书查明天的日程')
+      expect(store.tasksRequestedBy('chief', 10)).toEqual([])
+      expect(taskCalls(model)).toHaveLength(0)
+      expect(toolOutputs(store, 'start_task')).toEqual([expect.stringContaining('必须填写 botId')])
+    },
+  )
+
+  it('starts only the delegated task when the model corrects a missing botId', async () => {
+    const input = { title: '查日程', brief: '查明天的日程' }
+    const model = scriptedModel({
+      chat: [
+        now(undefined, [{ name: 'start_task', input }]),
+        now(undefined, [{ name: 'start_task', input: { ...input, botId: 'secretary' } }]),
+        now('交给秘书了。'),
+      ],
+      task: [now('明天 10 点开会')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '让秘书查明天的日程')
+    await reported(store)
+    const feedback = chatCalls(model)[1].prompt.filter((message) => message.role === 'tool')
+    expect(JSON.stringify(feedback)).toContain('必须填写 botId')
+    expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ botId: 'secretary', requestedBy: 'chief' }])
   })
 
   it('refuses to start a task as a bot that does not exist', async () => {
@@ -3151,7 +3458,10 @@ describe('background tasks', () => {
   })
 
   it('runs a task by one of its flows, which the task follows step by step', async () => {
-    const byFlow = { name: 'start_task', input: { title: '发版说明', brief: '整理 v0.9 的发版说明', flowId: 'f1' } }
+    const byFlow = {
+      name: 'start_task',
+      input: { title: '发版说明', brief: '整理 v0.9 的发版说明', botId: 'chief', flowId: 'f1' },
+    }
     const model = scriptedModel({ chat: [now(undefined, [byFlow]), now('开了。')], task: [now('草稿写好了')] })
     const { store, harness } = setup(model)
     withFlow(store)
@@ -3167,21 +3477,18 @@ describe('background tasks', () => {
     expect(views.at(-1)).toMatchObject({ title: '发版说明', flowId: 'f1' })
   })
 
-  it('refuses a task by a flow run as another bot, saying to leave the bot out', async () => {
-    const asOther = {
-      name: 'start_task',
-      input: { title: '发版说明', brief: '整理', botId: 'secretary', flowId: 'f1' },
-    }
-    const model = scriptedModel({ chat: [now(undefined, [asOther])], task: [] })
+  it.each([{ flowId: 'f1' }, { miniAppId: 'a1' }])('requires the owner as botId when passing %j', async (resource) => {
+    const input = { title: '发版说明', brief: '整理', botId: 'secretary', ...resource }
+    const model = scriptedModel({ chat: [now(undefined, [{ name: 'start_task', input }])], task: [] })
     const { store, harness } = setup(model)
     withFlow(store)
-    await harness.send('chief', '让秘书按发版流程做')
-    expect(toolOutputs(store, 'start_task')).toEqual([expect.stringContaining('不要填 botId')])
-    expect(store.tasksOf('secretary', 10)).toEqual([])
+    await harness.send('chief', '让秘书整理发版说明')
+    expect(toolOutputs(store, 'start_task')).toEqual([expect.stringContaining('botId 必须是「chief」')])
+    expect(store.tasksRequestedBy('chief', 10)).toEqual([])
   })
 
   it('runs a task without a flow when the flow id is left empty', async () => {
-    const empty = { name: 'start_task', input: { title: '周报', brief: '写周报', flowId: '' } }
+    const empty = { name: 'start_task', input: { title: '周报', brief: '写周报', botId: 'chief', flowId: '' } }
     const model = scriptedModel({ chat: [now(undefined, [empty]), now('开了。')], task: [now('周报')] })
     const { store, harness } = setup(model)
     await harness.send('chief', '写周报')
@@ -3191,7 +3498,10 @@ describe('background tasks', () => {
   })
 
   it('refuses a task by a flow its bot does not have', async () => {
-    const byFlow = { name: 'start_task', input: { title: '周报', brief: '写周报', flowId: 'f-missing' } }
+    const byFlow = {
+      name: 'start_task',
+      input: { title: '周报', brief: '写周报', botId: 'chief', flowId: 'f-missing' },
+    }
     const model = scriptedModel({ chat: [now(undefined, [byFlow])], task: [] })
     const { store, harness } = setup(model)
     await harness.send('chief', '按周报流程写')
@@ -3210,7 +3520,7 @@ describe('background tasks', () => {
     expect(JSON.stringify(taskCalls(model)[0].prompt[0])).toContain('按流程「发版说明」做')
   })
 
-  const onKimi = { name: 'start_task', input: { title: '巡检', brief: '看五个仓库', model: KIMI } }
+  const onKimi = { name: 'start_task', input: { title: '巡检', brief: '看五个仓库', botId: 'chief', model: KIMI } }
 
   it('runs a task on the model the bot names, and tells the chat which one it ran on', async () => {
     const model = scriptedModel({ chat: [now(undefined, [onKimi]), now('开了。')], task: [] })
@@ -3240,7 +3550,10 @@ describe('background tasks', () => {
   })
 
   it('runs a task by a flow on the model set for that flow', async () => {
-    const byFlow = { name: 'start_task', input: { title: '发版说明', brief: '写 0.8 的', flowId: 'f1' } }
+    const byFlow = {
+      name: 'start_task',
+      input: { title: '发版说明', brief: '写 0.8 的', botId: 'chief', flowId: 'f1' },
+    }
     const model = scriptedModel({ chat: [now(undefined, [byFlow]), now('开了。')], task: [] })
     const { store, harness } = setup(model, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimiModel([step('草稿')]) }))
     await harness.setBotModel('chief', 'tasks', { ...KIMI, model: 'kimi-k2-turbo' })
@@ -3285,7 +3598,7 @@ describe('background tasks', () => {
 
   it('switches the model its tasks run on when asked, telling the panel, and runs tasks naming none there', async () => {
     const toKimi = { name: 'set_model', input: { target: 'tasks', model: KIMI } }
-    const patrol = { name: 'start_task', input: { title: '巡检', brief: '看五个仓库' } }
+    const patrol = startTask('巡检', '看五个仓库')
     const model = scriptedModel({
       chat: [now(undefined, [toKimi]), now('改好了。'), now(undefined, [patrol]), now('开了。')],
       task: [],
@@ -3945,8 +4258,83 @@ describe('phone sessions', () => {
     store.close()
   })
 
+  it('cancels a pending desktop question review when the phone sends a newer message', async () => {
+    const wait = Promise.withResolvers<void>()
+    const model = new MockLanguageModelV4({
+      doStream: [step('OK'), step('Ready')],
+      doGenerate: async () => {
+        await wait.promise
+        return reviewResult('[{"seq":1,"evidence":"Later"}]')
+      },
+    })
+    const { store, harness } = setup(model)
+    store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: 'When?', answers: ['Now', 'Tomorrow'] },
+    })
+    await harness.send('chief', 'Later')
+    await vi.waitFor(() => expect(model.doGenerateCalls).toHaveLength(1))
+    harness.mobile.act(phone, request)
+    wait.resolve()
+    await vi.waitFor(() => expect(harness.mobile.thread('chief').reply).toBeNull())
+    expect(model.doGenerateCalls[0].abortSignal?.aborted).toBe(true)
+    expect(harness.mobile.thread('chief').questions).toHaveLength(1)
+    store.close()
+  })
+
   const submission = { ...request, kind: 'handoff' } as const
   const lookup = { kind: 'lookup', botId: 'chief', operation: request.operation } as const
+  it('keeps a retried phone handoff separate from a desktop follow-up queued for the same bot', async () => {
+    const { store, harness } = setup(null, () => ({ runningTasks: 0 }))
+    const text = 'Check the release'
+    const source = store.append('secretary', { kind: 'user', text })
+    store.collaborations.save({
+      id: 'check',
+      kind: 'follow-up',
+      from: 'secretary',
+      to: 'chief',
+      sourceSeq: source.seq,
+      createdAt: 1,
+      updatedAt: 1,
+      title: 'Release',
+      request: text,
+      condition: { kind: 'time', at: 1 },
+      status: 'waiting',
+    })
+    const receipt = harness.mobile.act(phone, submission)
+    if (receipt.kind !== 'accepted') throw new Error('Missing handoff receipt')
+    await harness.checkFollowUps()
+    expect(harness.mobile.act(phone, submission)).toEqual(receipt)
+    await harness.checkFollowUps()
+    const tasks = store.unfinishedTasks()
+    expect(tasks).toHaveLength(2)
+    const desktop = tasks.find((task) => task.requestedBy === 'secretary')
+    if (!desktop) throw new Error('Missing desktop follow-up')
+    expect(desktop.mobileGrant).toBeUndefined()
+    expect(store.collaborations.get('check')).toMatchObject({ status: 'running', taskId: desktop.id })
+    expect(store.collaborations.byTask(receipt.ref)).toBeUndefined()
+    expect(harness.mobile.act(phone, lookup)).toMatchObject({ task: { id: receipt.ref, status: 'waiting' } })
+    store.close()
+  })
+
+  it('rejects a stale phone answer after the desktop replaces the question', () => {
+    const { store, harness } = setup(new MockLanguageModelV4({ doStream: [] }))
+    const original = { question: 'Publish?', answers: ['Yes', 'No'] }
+    const old = store.append('chief', { kind: 'tool', name: 'ask_user', output: original })
+    const revised = store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: 'Publish tomorrow?', answers: original.answers, replaces: [old.seq] },
+    })
+    expect(harness.mobile.thread('chief').questions.map((question) => question.seq)).toEqual([revised.seq])
+    expect(() =>
+      harness.mobile.act(phone, { ...request, kind: 'answer', text: 'Yes', seq: old.seq, at: old.at }),
+    ).toThrow(strings().devices.mobile.mismatch)
+    expect(store.mobile.lookup(phone, request.operation)).toBeUndefined()
+    store.close()
+  })
+
   it('persists a single handoff, returns the same receipt after updates and keeps the result on the original grant', async () => {
     const model = new MockLanguageModelV4({ doStream: async () => step('One conclusion') })
     const { store, harness } = setup(model)
@@ -4030,5 +4418,481 @@ describe('phone sessions', () => {
     expect(() => harness.mobile.act(phone, { kind: 'stopTask', botId: 'chief', taskId: 'other' })).toThrow()
     expect(store.decisionCount('chief')).toBe(0)
     store.close()
+  })
+})
+
+describe('collaboration', () => {
+  const message = '以后发版后都由秘书关单并清理 worktree，同时更新双方流程'
+  const own = { id: 'f2', steps: ['改标签，秘书负责关单和清理'], notes: [] }
+  const proposal = {
+    name: 'request_flow_change',
+    input: { botId: 'secretary', flowName: '发版说明', request: '发版后关单并清理 worktree', own },
+  }
+  const draft = { id: 'f1', steps: [...RELEASE_FLOW.steps, '关单，确认合入后清理 worktree'], notes: RELEASE_FLOW.notes }
+  function pair() {
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [proposal]), step('请确认。')],
+      doGenerate: reviewResult(JSON.stringify(draft)),
+    })
+    const { store, harness } = setup(model)
+    store.updateBot('secretary', { flows: [RELEASE_FLOW] })
+    store.updateBot('chief', { flows: [{ ...RELEASE_FLOW, id: 'f2', name: '跟进问题', steps: ['自己关单'] }] })
+    return { store, harness, model }
+  }
+  it('keeps both flows unchanged until the requester approves a verified transfer', async () => {
+    const { store, harness } = pair()
+    await harness.send('chief', message)
+    const [card] = store.collaborations.list('chief')
+    expect(card).toMatchObject({
+      kind: 'flow-change',
+      status: 'pending',
+      sourceSeq: 1,
+      to: 'secretary',
+      after: { steps: draft.steps },
+    })
+    expect(store.get().bots.secretary.flows).toEqual([RELEASE_FLOW])
+    expect(store.get().bots.chief.flows[0].steps).toEqual(['自己关单'])
+    expect(
+      events.some(
+        (event) => event.kind === 'entry' && event.entry.kind === 'tool' && event.entry.name === proposal.name,
+      ),
+    ).toBe(false)
+    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text: expect.stringContaining('电脑') })
+    expect(() => harness.answerCollaboration('secretary', card.id, true, 'pending')).toThrow()
+    harness.answerCollaboration('chief', card.id, true, 'pending')
+    expect(store.readBotFlows('secretary')[0].steps).toEqual(draft.steps)
+    expect(store.readBotFlows('chief')[0].steps).toEqual(own.steps)
+    expect(store.collaborations.list('secretary')[0].status).toBe('applied')
+    expect(() => harness.answerCollaboration('chief', card.id, true, 'pending')).toThrow()
+  })
+
+  it('does not substitute a one-off task or a unilateral save for an explicit transfer', async () => {
+    const task = { name: 'start_task', input: { botId: 'secretary', title: '交接', brief: '未发布就只回复状态' } }
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step(undefined, [task, { name: 'save_flow', input: { ...RELEASE_FLOW, steps: ['交给秘书'] } }]),
+        step('已交接。'),
+        step('已交接。'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    withFlow(store)
+    store.updateBot('secretary', { name: 'CCGUI 发版专员' })
+    await harness.send(
+      'chief',
+      '流程也要更新一下，后续发版后由CCGUI发版专员关单。把关单和清理 Worktree 交给CCGUI专员去做。',
+    )
+    expect(store.tasksOf('secretary', 10)).toEqual([])
+    expect(store.get().bots.chief.flows).toEqual([RELEASE_FLOW])
+    expect(store.history('chief').some((entry) => entry.kind === 'bot' && entry.text === '已交接。')).toBe(false)
+    expect(events.some((event) => event.kind === 'error')).toBe(true)
+  })
+
+  it('rejects a different recipient before sending any user text to its model', async () => {
+    const { store, harness, model } = pair()
+    store.syncRoster([
+      { id: 'chief', name: 'CEO' },
+      { id: 'secretary', name: '秘书' },
+      { id: 'publisher', name: '发版助理' },
+    ])
+    await harness.send('chief', '以后每次发版由发版助理关单，更新双方流程')
+    expect(model.doGenerateCalls).toHaveLength(0)
+    expect(store.collaborations.list()).toEqual([])
+  })
+
+  it('rolls back the recipient when the sender changed its flow during approval', async () => {
+    const { store, harness } = pair()
+    await harness.send('chief', message)
+    const [card] = store.collaborations.list()
+    store.updateBot('chief', { flows: [{ ...store.get().bots.chief.flows[0], updatedAt: 2 }] })
+    expect(() => harness.answerCollaboration('chief', card.id, true, 'pending')).toThrow()
+    expect(store.readBotFlows('secretary')).toEqual([RELEASE_FLOW])
+    expect(store.get().bots.secretary.flows).toEqual([RELEASE_FLOW])
+    expect(store.collaborations.get(card.id)?.status).toBe('failed')
+    expect(events.filter((event) => event.kind === 'flows')).toEqual([])
+  })
+
+  it('invalidates pending approvals when the user deletes the original request', async () => {
+    const { store, harness } = pair()
+    await harness.send('chief', message)
+    const [card] = store.collaborations.list()
+    harness.deleteMessages('chief', [card.sourceSeq])
+    expect(() => harness.answerCollaboration('chief', card.id, true, 'pending')).toThrow()
+    expect(store.collaborations.get(card.id)?.status).toBe('failed')
+    expect(store.readBotFlows('secretary')).toEqual([RELEASE_FLOW])
+  })
+
+  const follow = {
+    name: 'request_follow_up',
+    input: {
+      botId: 'secretary',
+      title: '发版收尾',
+      condition: { kind: 'github-release', repository: 'org/New-Bot', tag: 'v1.0.3' },
+      request: '核对 #47',
+    },
+  }
+
+  it('deduplicates repeated dispatches without losing different actions for the same release', async () => {
+    const other = { ...follow, input: { ...follow.input, request: '核对 #48' } }
+    const model = new MockLanguageModelV4({ doStream: [step(undefined, [follow, follow, other]), step('请确认')] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '等 org/New-Bot v1.0.3 发布后让秘书核对 #47、#48')
+    expect(
+      store.collaborations
+        .list()
+        .map((item) => item.request)
+        .sort(),
+    ).toEqual(['核对 #47', '核对 #48'])
+    expect(store.collaborations.list().every((item) => item.status === 'pending')).toBe(true)
+    expect(store.tasksOf('secretary', 10)).toEqual([])
+  })
+
+  it('preserves an approved future action on restart and lets only the initiator cancel it', async () => {
+    const later = { ...follow, input: { ...follow.input, condition: { kind: 'time', at: Date.now() + 60_000 } } }
+    const model = new MockLanguageModelV4({ doStream: [step(undefined, [later]), step('请确认')] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '一分钟后让秘书核对 #47')
+    const [card] = store.collaborations.list()
+    harness.answerCollaboration('chief', card.id, true, 'pending')
+    store.close()
+    const restored = setup(null)
+    expect(restored.store.collaborations.get(card.id)?.status).toBe('waiting')
+    expect(() => restored.harness.answerCollaboration('chief', card.id, false, 'pending')).toThrow()
+    expect(() => restored.harness.answerCollaboration('secretary', card.id, false, 'waiting')).toThrow()
+    restored.harness.answerCollaboration('chief', card.id, false, 'waiting')
+    expect(restored.store.collaborations.get(card.id)?.status).toBe('cancelled')
+  })
+
+  it('keeps a returned task in review until the requester checks its actual result', async () => {
+    const after = { ...follow, input: { ...follow.input, condition: { kind: 'task', taskId: 't1' } } }
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [after]), step('只查了状态，未处理。'), step('请核实。')],
+    })
+    const { store, harness } = setup(model)
+    store.saveTask({
+      id: 't1',
+      botId: 'chief',
+      requestedBy: 'chief',
+      source: { kind: 'chat' },
+      title: '核对版本',
+      status: 'done',
+      statusText: '',
+      createdAt: 1,
+    })
+    await harness.send('chief', '等任务完成后让秘书核对 #47')
+    const [card] = store.collaborations.list()
+    harness.answerCollaboration('chief', card.id, true, 'pending')
+    await vi.waitFor(() =>
+      expect(store.collaborations.get(card.id)).toMatchObject({ status: 'review', result: '只查了状态，未处理。' }),
+    )
+    harness.deleteMessages('chief', [card.sourceSeq])
+    expect(store.collaborations.get(card.id)).toMatchObject({ status: 'review', isSourceDeleted: true })
+    expect(() => harness.answerCollaboration('chief', card.id, true, 'pending')).toThrow()
+    harness.answerCollaboration('chief', card.id, false, 'review')
+    expect(store.collaborations.get(card.id)?.status).toBe('failed')
+    expect(store.tasksOf('secretary', 10)).toHaveLength(1)
+  })
+
+  it('requires both proposals when the user explicitly asks for both flows', async () => {
+    const one = {
+      name: proposal.name,
+      input: { botId: 'secretary', flowName: '发版说明', request: proposal.input.request },
+    }
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [one]), step('好了'), step('好了')],
+      doGenerate: reviewResult(JSON.stringify(draft)),
+    })
+    const { store, harness } = setup(model)
+    store.updateBot('secretary', { flows: [RELEASE_FLOW] })
+    withFlow(store)
+    await harness.send('chief', message)
+    expect(store.collaborations.list()).toEqual([])
+  })
+
+  it('disallows substituting a routine, another version or a timer for the requested release', async () => {
+    const routine = {
+      name: 'create_routine',
+      input: { name: '巡检', prompt: '查发版', cron: '0 * * * *', timezone: 'Asia/Shanghai' },
+    }
+    const later = { ...follow, input: { ...follow.input, condition: { kind: 'time', at: Date.now() + 60_000 } } }
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [routine, later, follow]), step('好了'), step('好了')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '等 v1.0.4 正式发布后让秘书核对 #47')
+    expect(store.get().bots.chief.routines).toEqual([])
+    expect(store.collaborations.list()).toEqual([])
+  })
+
+  it('can request a flow and a specific follow-up across separate tool steps', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [proposal]), step(undefined, [follow]), step('请确认')],
+      doGenerate: reviewResult(JSON.stringify(draft)),
+    })
+    const { store, harness } = setup(model)
+    store.updateBot('secretary', { flows: [RELEASE_FLOW] })
+    store.updateBot('chief', { flows: [{ ...RELEASE_FLOW, id: 'f2', name: '跟进问题', steps: ['自己关单'] }] })
+    await harness.send('chief', message + '。另等 org/New-Bot v1.0.3 正式发布后让秘书核对 #47。')
+    expect(
+      store.collaborations
+        .list()
+        .map((item) => item.kind)
+        .sort(),
+    ).toEqual(['flow-change', 'follow-up'])
+    expect(store.collaborations.list().every((item) => item.status === 'pending')).toBe(true)
+  })
+})
+
+describe('collaboration requests and clarifications', () => {
+  const releaseRequest = '等 example/project 正式发布 v1.0.3 后，让发版助理核对 #47'
+  const dispatch = { name: 'start_task', input: { botId: 'secretary', title: '核对工单', brief: '核对 #47' } }
+  const askRepository = { name: 'ask_user', input: { question: '对应哪个仓库？', answers: ['org/repo', 'org/other'] } }
+  const release = (repository: string, tag = 'v1.0.3') => ({
+    name: 'request_follow_up',
+    input: {
+      botId: 'secretary',
+      title: '核对工单',
+      request: '核对 #47',
+      condition: { kind: 'github-release', repository, tag },
+    },
+  })
+
+  it('does not dispatch an immediate task for the Chinese README example', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [dispatch]), step('请确认'), step('已核对'), step('已收到')],
+    })
+    const { store, harness } = setup(model)
+    store.updateBot('secretary', { name: '发版助理' })
+    await harness.send('chief', releaseRequest)
+    await vi.waitFor(() => expect(store.unfinishedTasks()).toHaveLength(0))
+    expect(store.tasksOf('secretary', 5)).toEqual([])
+  })
+
+  it.each([releaseRequest, '等 example/project 正式发布后，让发版助理核对 #47', '等任务完成后，让发版助理核对 #47'])(
+    'rejects a timer in place of the requested condition in %s',
+    async (request) => {
+      const timer = {
+        name: 'request_follow_up',
+        input: {
+          botId: 'secretary',
+          title: '核对工单',
+          request: '核对 #47',
+          condition: { kind: 'time', at: Date.now() + 60_000 },
+        },
+      }
+      const model = new MockLanguageModelV4({ doStream: [step(undefined, [timer]), step('请确认'), step('请确认')] })
+      const { store, harness } = setup(model)
+      store.updateBot('secretary', { name: '发版助理' })
+      await harness.send('chief', request)
+      expect(store.collaborations.list().some((item) => item.status === 'pending')).toBe(false)
+    },
+  )
+
+  it('keeps the repository and collects the missing version before scheduling', async () => {
+    const askVersion = { name: 'ask_user', input: { question: '等哪个版本？', answers: ['v1.0.3', 'v1.0.4'] } }
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [askVersion]), step(undefined, [release('example/project')]), step('请确认')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '等 example/project 正式发布后，让秘书核对 #47')
+    await harness.send('chief', 'v1.0.3')
+    expect(store.collaborations.list()).toMatchObject([
+      { sourceSeq: 1, status: 'pending', condition: { repository: 'example/project', tag: 'v1.0.3' } },
+    ])
+  })
+
+  it('asks for the missing repository before proposing a release follow-up', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [release('org/repo')]), step(undefined, [askRepository]), step('请确认')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '等 v1.0.3 发布后让秘书核对 #47、#48')
+    expect(store.collaborations.list()).toEqual([])
+    expect(store.decisions('chief')).toHaveLength(1)
+  })
+
+  it('uses the project and tag in the condition instead of those in a separate check', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [release('example/project')]), step('请确认'), step('请核对')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '现在先检查 example/old v1.0.2，等 example/project 正式发布 v1.0.3 后让秘书核对 #47')
+    expect(store.collaborations.list()).toMatchObject([{ condition: { repository: 'example/project', tag: 'v1.0.3' } }])
+  })
+
+  it('does not treat a task to edit release notes as a release condition', async () => {
+    const follow = {
+      name: 'request_follow_up',
+      input: {
+        botId: 'chief',
+        title: '更新发布说明',
+        request: '给 v1.0.3 发布说明加一项',
+        condition: { kind: 'task', taskId: 't1' },
+      },
+    }
+    const model = new MockLanguageModelV4({ doStream: [step(undefined, [follow]), step('请确认'), step('请核对')] })
+    const { store, harness } = setup(model)
+    store.saveTask({
+      id: 't1',
+      botId: 'chief',
+      requestedBy: 'chief',
+      source: { kind: 'chat' },
+      title: '前置任务',
+      status: 'done',
+      statusText: '',
+      createdAt: 1,
+    })
+    await harness.send('chief', '等前置任务完成后，帮我去给 v1.0.3 发布说明加一项')
+    expect(store.collaborations.list()).toMatchObject([{ condition: { kind: 'task', taskId: 't1' } }])
+  })
+
+  it.each(['org/repo', 'org/repo，具体几点发布？'])(
+    'keeps the release condition when the user answers a repository clarification with %s',
+    async (answer) => {
+      const model = new MockLanguageModelV4({
+        doStream: [
+          step(undefined, [askRepository]),
+          step(undefined, [dispatch]),
+          step('请确认'),
+          step('已核对'),
+          step('已收到'),
+        ],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '等 v1.0.3 正式发布后让秘书核对 #47')
+      const [question] = store.decisions('chief')
+      await harness.send('chief', answer, [], question.seq)
+      await vi.waitFor(() => expect(store.unfinishedTasks()).toHaveLength(0))
+      expect(store.tasksOf('secretary', 5)).toEqual([])
+    },
+  )
+
+  it.each([release('org/other'), release('org/repo', 'v1.0.2')])(
+    'requires both the original tag and the repository selected on the next turn',
+    async (wrong) => {
+      const model = new MockLanguageModelV4({
+        doStream: [step(undefined, [askRepository]), step(undefined, [wrong]), step('请核对'), step('请核对')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '等 v1.0.3 正式发布后让秘书核对 #47')
+      await harness.send('chief', 'org/repo')
+      expect(store.collaborations.list()).toEqual([])
+    },
+  )
+
+  it.each([1, 3])('invalidates the request if the user deletes source message %i', async (seq) => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [askRepository]), step(undefined, [release('org/repo')]), step('请确认')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '等 v1.0.3 正式发布后让秘书核对 #47')
+    await harness.send('chief', 'org/repo')
+    const [item] = store.collaborations.list()
+    expect(item).toMatchObject({ sourceSeq: 1, status: 'pending' })
+    harness.deleteMessages('chief', [seq])
+    expect(store.collaborations.get(item.id)?.status).toBe('failed')
+  })
+
+  it('does not treat a reply to a deleted request as a fresh authorization', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [askRepository]), step(undefined, [release('org/repo')]), step('请确认')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '等 v1.0.3 正式发布后让秘书核对 #47')
+    harness.deleteMessages('chief', [1])
+    await harness.send('chief', 'org/repo')
+    expect(store.collaborations.list()).toEqual([])
+  })
+
+  it('keeps both flow changes mandatory after asking for the recipient', async () => {
+    const ask = { name: 'ask_user', input: { question: '交给哪位 Bot？', answers: ['秘书', '暂不指定'] } }
+    const change = {
+      name: 'request_flow_change',
+      input: { botId: 'secretary', flowName: RELEASE_FLOW.name, request: '每次发版核实订单' },
+    }
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [ask]), step(undefined, [change]), step('请确认'), step('请确认')],
+    })
+    const { store, harness } = setup(model)
+    store.updateBot('secretary', { flows: [RELEASE_FLOW] })
+    await harness.send('chief', '以后每次发版都由另一位 Bot 核实订单，更新双方流程')
+    expect(model.doStreamCalls).toHaveLength(1)
+    await harness.send('chief', '秘书')
+    expect(store.range('chief', 1)).toContainEqual(
+      expect.objectContaining({ name: 'request_flow_change', output: { error: expect.stringContaining('own') } }),
+    )
+    expect(store.collaborations.list()).toEqual([])
+    expect(model.doGenerateCalls).toHaveLength(0)
+  })
+
+  it('accepts cancellation of a clarification without allowing dispatch or a follow-up', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step(undefined, [askRepository]),
+        step(undefined, [dispatch, release('org/repo')]),
+        step('已取消。'),
+        step('已取消。'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '等 v1.0.3 正式发布后让秘书核对 #47')
+    const [question] = store.decisions('chief')
+    await harness.send('chief', '不用了，取消吧', [], question.seq)
+    expect(store.preview('chief').reply).toBe('已取消。')
+    expect(store.collaborations.list()).toEqual([])
+    expect(store.tasksOf('secretary', 5)).toEqual([])
+  })
+
+  it('retains the requested recipient while clarifying a flow name', async () => {
+    const ask = { name: 'ask_user', input: { question: '哪个流程？', answers: ['发版说明', '周报'] } }
+    const change = {
+      name: 'request_flow_change',
+      input: { botId: 'secretary', flowName: RELEASE_FLOW.name, request: '列出所有修复内容后生成公告' },
+    }
+    const draft = { id: RELEASE_FLOW.id, steps: [...RELEASE_FLOW.steps, '生成公告'], notes: RELEASE_FLOW.notes }
+    const model = new MockLanguageModelV4({
+      doStream: [step(undefined, [ask]), step(undefined, [change]), step('请确认'), step('请确认')],
+      doGenerate: reviewResult(JSON.stringify(draft)),
+    })
+    const { store, harness } = setup(model)
+    store.updateBot('secretary', { flows: [RELEASE_FLOW] })
+    await harness.send('chief', '更新秘书的流程，在列出所有修复内容后生成公告')
+    const [question] = store.decisions('chief')
+    await harness.send('chief', RELEASE_FLOW.name, [], question.seq)
+    expect(store.collaborations.list()).toMatchObject([{ status: 'pending', to: 'secretary' }])
+  })
+
+  it.each([
+    ['秘书', '发版秘书', '@发版秘书'],
+    ['发版秘书', '发版秘书', '@发版秘书'],
+    ['CC GUI', 'ＣＣＧＵＩ', 'ccgui'],
+    ['CC GUI', 'ＣＣＧＵＩ', '@ＣＣＧＵＩ'],
+  ])(
+    'does not send the user message to %s when %s is present and the user wrote %s',
+    async (otherName, name, mention) => {
+      const change = {
+        name: 'request_flow_change',
+        input: { botId: 'secretary', flowName: RELEASE_FLOW.name, request: '每次发版后核对' },
+      }
+      const other = new MockLanguageModelV4({ modelId: 'kimi-k2', doGenerate: reviewResult('null') })
+      const model = new MockLanguageModelV4({ doStream: [step(undefined, [change]), step('请核对'), step('请核对')] })
+      const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf({ 'kimi-k2': other }))
+      store.syncRoster([
+        { id: 'chief', name: 'CEO' },
+        { id: 'secretary', name: otherName },
+        { id: 'publisher', name },
+      ])
+      store.updateBot('secretary', { flows: [RELEASE_FLOW], model: KIMI })
+      store.updateBot('publisher', { flows: [RELEASE_FLOW] })
+      await harness.send('chief', `以后每次发版由 ${mention} 负责核对，更新流程。`)
+      expect(other.doGenerateCalls).toHaveLength(0)
+    },
+  )
+
+  it('allows a normal summary when the release is in the past', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('这是反馈摘要。'), step('这是反馈摘要。')] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '请总结昨天 v1.0.2 发布后收到的用户反馈')
+    expect(store.preview('chief').reply).toBe('这是反馈摘要。')
   })
 })

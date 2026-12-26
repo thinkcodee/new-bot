@@ -19,6 +19,7 @@ import { lanAddresses } from './lanAddresses'
 import { createLanAccess, type LanAccess } from './lanAccess'
 import { imageResponse, miniAppResponse, pdfResponse } from './libraryResponses'
 
+const FOLLOW_UP_TICK_MS = 30_000
 const DEV_URL = process.env.VITE_DEV_SERVER_URL
 const ATTACHMENT_SCHEME = 'new-bot-attachment' // preload.ts builds the URLs
 const MINI_APP_SCHEME = 'new-bot-app' // preload.ts builds the URLs
@@ -108,6 +109,10 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
   serveAttachments(core.workspace)
   serveMiniApps(store, core.workspace)
   scheduleRoutines(store, emit, core.harness.startRoutine)
+  const checkFollowUps = () => void core.harness.checkFollowUps()
+  checkFollowUps()
+  const followUpTimer = setInterval(checkFollowUps, FOLLOW_UP_TICK_MS)
+  app.once('will-quit', () => clearInterval(followUpTimer))
   lan = access
   app.on('will-quit', shutdown.onQuit)
   void access.start()

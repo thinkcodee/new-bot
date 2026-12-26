@@ -29,7 +29,7 @@ void main() {
       });
       app.main();
       await tester.pumpAndSettle();
-      final title = tester.renderObject<RenderParagraph>(find.text('New Bot'));
+      final title = tester.renderObject<RenderParagraph>(find.text('NewBot'));
       expect(title.didExceedMaxLines, isFalse);
       final device = tester.renderObject<RenderParagraph>(
         find.text('This phone'),
