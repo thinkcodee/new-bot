@@ -83,8 +83,9 @@ final class Handoffs extends ChangeNotifier {
     String operation,
     String origin,
     Target target,
-    String text,
-  ) async {
+    String text, {
+    int? anchor,
+  }) async {
     if (_working.contains(operation)) return;
     if (!targets.contains(target) ||
         _find(target)?.acting != false ||
@@ -92,7 +93,10 @@ final class Handoffs extends ChangeNotifier {
         text.length > 2000) {
       throw Problem.invalid;
     }
-    if (!_store.insert(operation, origin, target, text)) return;
+    if (!_store.insert(operation, origin, target, text, anchor: anchor)) {
+      if (forBot(origin).any((row) => row.operation == operation)) return;
+      throw Problem.invalid;
+    }
     final item = forBot(origin).firstWhere((row) => row.operation == operation);
     await _run(item, 'handoff');
   }

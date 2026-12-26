@@ -129,7 +129,11 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Main bot').first);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), 'Private draft');
-      await tester.tap(find.bySemanticsLabel('Send task to computer'));
+      await tester.tap(find.bySemanticsLabel('More actions'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Send task to computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send task to computer'));
       await tester.pumpAndSettle();
       expect(host.actions, isEmpty);
       await tester.tap(find.textContaining('Mac ·').last);

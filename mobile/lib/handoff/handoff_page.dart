@@ -1,8 +1,12 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:new_bot_mobile/pairing/task_detail.dart';
+import 'package:new_bot_mobile/chat/reading.dart';
+import 'package:new_bot_mobile/chat/materials.dart';
+import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/handoff/handoffs.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
-import 'package:new_bot_mobile/pairing/remote_chat.dart';
+
 import 'package:new_bot_mobile/storage/phone_store.dart';
 import 'package:new_bot_mobile/theme.dart';
 
@@ -12,6 +16,7 @@ void openHandoff(
   String origin,
   String text, {
   bool repeat = false,
+  int? anchor,
 }) {
   Navigator.of(context).push(
     CupertinoPageRoute<void>(
@@ -20,6 +25,7 @@ void openHandoff(
         origin: origin,
         text: text,
         repeat: repeat,
+        anchor: anchor,
       ),
     ),
   );
@@ -31,11 +37,13 @@ class _Confirmation extends StatefulWidget {
     required this.origin,
     required this.text,
     required this.repeat,
+    required this.anchor,
   });
   final Handoffs service;
   final String origin;
   final String text;
   final bool repeat;
+  final int? anchor;
   @override
   State<_Confirmation> createState() => _ConfirmationState();
 }
@@ -57,7 +65,13 @@ class _ConfirmationState extends State<_Confirmation> {
     if (sending) return;
     setState(() => sending = true);
     try {
-      await widget.service.submit(operation, widget.origin, target, input.text);
+      await widget.service.submit(
+        operation,
+        widget.origin,
+        target,
+        input.text,
+        anchor: widget.anchor,
+      );
       if (mounted) Navigator.pop(context);
     } on Exception {
       if (mounted) {
@@ -200,6 +214,9 @@ class HandoffCard extends StatelessWidget {
           if (item.task case final task?)
             TaskProgress(
               task: task,
+              onOpen: link != null && link.can("history")
+                  ? () => openTask(context, link, item.target.bot, task.id)
+                  : null,
               onStop: canStop && !missing
                   ? () async {
                       if (await confirmStop(context) && context.mounted) {
@@ -208,6 +225,23 @@ class HandoffCard extends StatelessWidget {
                     }
                   : null,
             ),
+          if (item.task?.result case final result?)
+            if (PhoneScope.of(context) case final local?)
+              CupertinoButton(
+                onPressed: () async {
+                  final selected = await revise(
+                    context,
+                    strings.quote,
+                    result,
+                    help: local.recipient(item.origin) ?? strings.localModel,
+                    action: strings.useDraft,
+                  );
+                  if (selected != null) {
+                    appendDraft(local, item.origin, selected);
+                  }
+                },
+                child: Text(strings.quote),
+              ),
           if (missing && item.task == null && available)
             CupertinoButton(
               onPressed: () => _retry(context),

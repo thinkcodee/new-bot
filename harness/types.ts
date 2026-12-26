@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ReportWork } from '../shared/mobileSession'
 import { NewBot } from '../shared/bot'
 import { type Entry, TaskAmendment, TaskStatus } from '../shared/bridge'
 import { Duty, dutyOf } from '../shared/duty'
@@ -65,6 +66,8 @@ export type HarnessState = z.infer<typeof HarnessState>
 
 export const Task = z.object({
   mobileGrant: z.uuid().optional(),
+  mobileReport: ReportWork.optional(),
+  mobileEvidence: z.string().max(32000).optional(),
   mobileRecipient: z.string().optional(),
   id: z.string(),
   botId: z.string(),

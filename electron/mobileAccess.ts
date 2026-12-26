@@ -1,4 +1,5 @@
-import type { MobileSession, MobileAction, Permissions } from '../shared/mobileSession'
+import { isExtra, Permissions } from '../shared/mobileSession'
+import type { MobileSession, MobileAction } from '../shared/mobileSession'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 import { z } from 'zod'
@@ -21,6 +22,7 @@ interface Pending {
   phone: string
   code: string
   canChoose: boolean
+  canWork: boolean
   canHandoff: boolean
   recipient: ReturnType<Options['recipient']>
   response: ServerResponse
@@ -52,12 +54,19 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
             phone: pending.phone,
             canChoose: pending.canChoose,
             canHandoff: pending.canHandoff,
+            ...(pending.canWork && { canWork: true }),
             recipient: pending.recipient?.label ?? null,
           }
         : null,
       phones: identity()
         .phones()
-        .map(({ id, phone, botIds }) => ({ id, phone, botIds, isOnline: streams.has(id) })),
+        .map(({ id, phone, botIds, permissions }) => ({
+          id,
+          phone,
+          botIds,
+          ...(permissions && { permissions }),
+          isOnline: streams.has(id),
+        })),
       bots: bots(),
     }
   }
@@ -100,6 +109,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       recipient: recipient(),
       canChoose: request.versions.includes(2),
       canHandoff: request.versions.includes(3),
+      canWork: request.versions.includes(4),
       response,
     }
     response.setTimeout(INVITE_MS + 1000)
@@ -127,6 +137,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     if (
       !approval ||
       (approval.permissions?.length && (!pending.canChoose || approval.botIds.length > 8)) ||
+      (approval.permissions?.some(isExtra) && !pending.canWork) ||
       (approval.permissions?.includes('handoff') && !pending.canHandoff) ||
       (sends && (!destination || destination.id !== recipient()?.id)) ||
       approval.code !== code ||
@@ -154,6 +165,19 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     reply(response, { kind: 'grant', token, protocol: 1, botNames: 1 })
     emit()
   }
+  function restrict(value: unknown, requested: unknown) {
+    const id = z.uuid().parse(value)
+    const permissions = Permissions.parse(requested)
+    const phones = identity().phones()
+    const previous = phones.find((phone) => phone.id === id)
+    if (!previous || permissions.some((item) => !previous.permissions?.includes(item)))
+      throw new Error(strings().devices.mobile.mismatch)
+    identity().update(phones.map((phone) => (phone.id === id ? { ...phone, permissions } : phone)))
+    const stream = streams.get(id)
+    streams.delete(id)
+    stream?.end()
+    emit()
+  }
   function revoke(value: unknown) {
     const id = z.uuid().parse(value)
     identity().update(
@@ -177,6 +201,12 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       !permissions.includes('read') ||
       !allows(permissions, request) ||
       ('text' in request && (!phone.recipient || phone.recipient !== recipient()?.id)) ||
+      (request.kind === 'handoff' &&
+        request.origin !== undefined &&
+        (!permissions.includes('team') ||
+          !phone.botIds.includes(request.origin) ||
+          !bots().some((bot) => bot.id === request.origin))) ||
+      (request.kind === 'weekly' && (!phone.recipient || phone.recipient !== recipient()?.id)) ||
       !phone.botIds.includes(request.botId) ||
       !bots().some((bot) => bot.id === request.botId)
     )
@@ -199,8 +229,10 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       return reply(response, { kind: 'removed' })
     }
     const { id, botIds, recipient: approved } = phone
-    const protocol = versions.includes(3) ? 3 : 2
-    const permissions = (phone.permissions ?? []).filter((item) => protocol === 3 || item !== 'handoff')
+    const protocol = versions.includes(4) ? 4 : versions.includes(3) ? 3 : 2
+    const permissions = (phone.permissions ?? []).filter(
+      (item) => protocol === 4 || (!isExtra(item) && (protocol === 3 || item !== 'handoff')),
+    )
     const modern = versions.includes(2)
     streams.get(id)?.end()
     streams.set(id, response)
@@ -210,7 +242,12 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     function refresh() {
       if (streams.get(id) !== response || response.destroyed) return
       const visible = bots().filter((bot) => botIds.includes(bot.id))
-      const threads = modern && permissions.includes('read') ? visible.map((bot) => session.thread(bot.id)) : []
+      const threads =
+        modern && permissions.includes('read')
+          ? visible.map((bot) =>
+              session.thread(bot.id, protocol === 4 && permissions.includes('history') ? id : undefined),
+            )
+          : []
       const current = approved ? recipient() : null
       const target = current && current.id === approved ? current.label : null
       const text = JSON.stringify([visible, threads, target])
@@ -228,7 +265,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
               permissions,
               bots: visible,
               threads,
-              ...(protocol === 3 && { recipient: target }),
+              ...(protocol >= 3 && { recipient: target }),
             }
           : { kind: 'bots', seq, protocol: 1, botNames: 1, bots: visible },
       )
@@ -305,6 +342,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     invite: issue,
     answer,
     revoke,
+    restrict,
     close,
     setEnabled,
     certificate: () => certificate,
@@ -320,14 +358,54 @@ function reply(response: ServerResponse, frame: MobileFrame) {
 
 function allows(permissions: Permissions, action: MobileAction) {
   switch (action.kind) {
-    case 'lookup':
+    case 'inspect': {
+      const section = action.section
+      if (section === 'source')
+        return permissions.includes('history') && permissions.includes('materials') && permissions.includes('core')
+      if (section === 'task' || section === 'tasks' || section === 'message' || section === 'questions')
+        return permissions.includes('history')
+      if (section === 'file' || section === 'app' || section === 'versions') return permissions.includes('materials')
+      return permissions.includes(section)
+    }
+    case 'amend':
+      return permissions.includes('amend')
+    case 'weekly':
+      return (
+        permissions.includes('routines') &&
+        permissions.includes('core') &&
+        permissions.includes('materials') &&
+        permissions.includes('reports') &&
+        permissions.includes('handoff')
+      )
+    case 'toggle':
+      return permissions.includes('routines')
     case 'handoff':
+      return (
+        permissions.includes('handoff') &&
+        (!action.work ||
+          (permissions.includes('reports') &&
+            (!action.work.search || permissions.includes('web')) &&
+            permissions.includes('core') &&
+            (!action.work.files.length || permissions.includes('materials'))))
+      )
+    case 'lookup':
       return permissions.includes('handoff')
+    case 'restore':
+      return permissions.includes('decide') && permissions.includes('history')
     case 'ignore':
       return permissions.includes('decide')
     case 'answer':
-      return permissions.includes('decide') && permissions.includes('send')
+      return (
+        permissions.includes('decide') &&
+        permissions.includes('send') &&
+        (!action.free || permissions.includes('history'))
+      )
     case 'send':
+      return (
+        permissions.includes('send') &&
+        (!(action.historical || action.taskQuote) || permissions.includes('history')) &&
+        (!action.useDuty || permissions.includes('core'))
+      )
     case 'stopReply':
     case 'stopTask':
       return permissions.includes(action.kind)

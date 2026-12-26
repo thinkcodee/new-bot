@@ -4284,6 +4284,107 @@ describe('phone sessions', () => {
   })
 
   const submission = { ...request, kind: 'handoff' } as const
+  it('restores an ignored question once and refuses to revive a replaced one', () => {
+    const { store, harness } = setup(null)
+    const old = store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: 'Continue?', answers: ['Now', 'Tomorrow'] },
+    })
+    const restore = { kind: 'restore', seq: old.seq, at: old.at, botId: 'chief' } as const
+    const ignore = { ...restore, kind: 'ignore' } as const
+    harness.mobile.act(phone, ignore)
+    expect(harness.mobile.act(phone, { kind: 'inspect', section: 'questions', botId: 'chief' })).toMatchObject({
+      items: [{ kind: 'ignored' }],
+    })
+    harness.mobile.act(phone, restore)
+    expect(store.decisionCount('chief')).toBe(1)
+    expect(() => harness.mobile.act(phone, restore)).toThrow()
+    harness.mobile.act(phone, ignore)
+    store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: 'New?', answers: ['Now', 'Later'], replaces: [old.seq] },
+    })
+    expect(() => harness.mobile.act(phone, restore)).toThrow()
+    store.close()
+  })
+
+  it('returns only the authorized mini app data and never a page or linked file', () => {
+    const { store, harness } = setup(null)
+    store.updateBot('chief', {
+      miniApps: [
+        {
+          id: 'summary',
+          name: 'Test',
+          color: 'sky',
+          icon: 'table',
+          versions: [{ version: 1, change: 'First', at: 1 }],
+          dataAt: 2,
+        },
+      ],
+    })
+    const workspace = createWorkspace(path.join(dir, 'library'))
+    const file = workspace.write('apps/summary/data.json', '{"result":34}')
+    workspace.write('apps/summary/v1.html', '<script>private()</script>')
+    const view = { kind: 'inspect', section: 'app', id: 'summary', botId: 'chief' } as const
+    const page = harness.mobile.act(phone, view)
+    expect(JSON.stringify(page)).toContain('34')
+    expect(JSON.stringify(page)).not.toContain('script')
+    expect(() => harness.mobile.act(phone, { ...view, botId: 'secretary' })).toThrow()
+    fs.linkSync(workspace.resolve(file), path.join(dir, 'duplicate'))
+    expect(() => harness.mobile.act(phone, view)).toThrow()
+    store.close()
+  })
+
+  it('pages earlier messages and builds one scoped report from selected material with no tools', async () => {
+    const model = new MockLanguageModelV4({ doStream: async () => step('Final report') })
+    const { store, harness } = setup(model)
+    for (let index = 1; index <= 100; index++) store.append('chief', { kind: 'user', text: 'item ' + index })
+    const found = harness.mobile.act(phone, { kind: 'inspect', section: 'history', botId: 'chief', query: 'item 1' })
+    expect(found).toMatchObject({
+      kind: 'page',
+      items: expect.arrayContaining([expect.objectContaining({ body: 'item 1' })]),
+    })
+    const workspace = createWorkspace(path.join(dir, 'library'))
+    workspace.write('notes.md', 'Selected text')
+    store.append('chief', { kind: 'file-edit', path: 'notes.md', content: 'Original text' })
+    store.append('chief', { kind: 'file-edit', path: 'notes.md', content: 'Selected text' })
+    const files = harness.mobile.act(phone, { kind: 'inspect', section: 'materials', botId: 'chief' })
+    if (files.kind !== 'page') throw new Error('Missing page')
+    const work = { files: [files.items[0].id] }
+    const versions = { kind: 'inspect', section: 'versions', botId: 'chief', id: files.items[0].id } as const
+    expect(harness.mobile.act(phone, versions)).toMatchObject({ items: [{ body: 'Original text' }] })
+    expect(() => harness.mobile.act(phone, { ...versions, botId: 'secretary' })).toThrow()
+    expect(() => harness.mobile.act(phone, { ...submission, botId: 'secretary', work })).toThrow()
+    const receipt = harness.mobile.act(phone, { ...submission, work })
+    if (receipt.kind !== 'accepted') throw new Error('Missing receipt')
+    await vi.waitFor(() => expect(store.task(receipt.ref)?.status).toBe('done'))
+    expect(model.doStreamCalls[0].tools ?? []).toHaveLength(0)
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).toContain('Selected text')
+    expect(harness.mobile.act(phone, { ...submission, work })).toEqual(receipt)
+    expect(workspace.read(receipt.ref + '.md', 0, DEFAULT_LIMITS)).toContain('Final report')
+    expect(store.libraryWrites('chief').filter((row) => row.file === receipt.ref + '.md')).toHaveLength(1)
+    const repeat = { kind: 'weekly', taskId: receipt.ref, botId: 'chief', day: 5, hour: 17, minute: 0 } as const
+    const schedule = harness.mobile.act(phone, repeat)
+    if (schedule.kind !== 'page') throw new Error('Missing schedule')
+    expect(schedule.items[0].body.split('\n')).toHaveLength(3)
+    expect(() => harness.mobile.act(phone, { ...repeat, version: 'stale' })).toThrow()
+    const version = schedule.items[0].id
+    const created = harness.mobile.act(phone, { ...repeat, version })
+    expect(created.kind).toBe('accepted')
+    expect(() => harness.mobile.act(phone, { ...repeat, version })).toThrow()
+    const list = harness.mobile.act(phone, { kind: 'inspect', section: 'routines', botId: 'chief' })
+    if (list.kind !== 'page') throw new Error('Missing routine')
+    const toggle = { kind: 'toggle', botId: 'chief', id: list.items[0].id, enabled: false } as const
+    harness.mobile.act(phone, toggle)
+    expect(store.get().bots.chief.routines[0].isEnabled).toBe(false)
+    expect(() => harness.mobile.act(phone, { ...toggle, enabled: true })).toThrow()
+    workspace.write('notes.md', 'Changed document')
+    expect(() => harness.mobile.act(phone, versions)).toThrow()
+    expect(() => harness.mobile.act(phone, { ...submission, work, operation: 'b'.repeat(32) })).toThrow()
+    store.close()
+  })
   const lookup = { kind: 'lookup', botId: 'chief', operation: request.operation } as const
   it('keeps a retried phone handoff separate from a desktop follow-up queued for the same bot', async () => {
     const { store, harness } = setup(null, () => ({ runningTasks: 0 }))
@@ -4315,6 +4416,28 @@ describe('phone sessions', () => {
     expect(store.collaborations.get('check')).toMatchObject({ status: 'running', taskId: desktop.id })
     expect(store.collaborations.byTask(receipt.ref)).toBeUndefined()
     expect(harness.mobile.act(phone, lookup)).toMatchObject({ task: { id: receipt.ref, status: 'waiting' } })
+    store.close()
+  })
+
+  it('presents only grant-owned team jobs to both participants, without loading unrelated history', async () => {
+    const model = new MockLanguageModelV4({ doStream: async () => step('Agreed') })
+    const { store, harness } = setup(model)
+    store.append('chief', { kind: 'user', text: 'unshared source history' })
+    const receipt = harness.mobile.act(phone, {
+      ...submission,
+      botId: 'secretary',
+      origin: 'chief',
+      work: { files: [] },
+    })
+    if (receipt.kind !== 'accepted') throw new Error('Missing receipt')
+    await vi.waitFor(() => expect(store.task(receipt.ref)?.status).toBe('done'))
+    for (const botId of ['chief', 'secretary']) {
+      const inspect = { kind: 'inspect', botId, section: 'tasks' } as const
+      expect(harness.mobile.act(phone, inspect)).toMatchObject({ items: [{ id: receipt.ref }] })
+      expect(harness.mobile.act('other', inspect)).toMatchObject({ items: [] })
+      expect(() => harness.mobile.act('other', { ...inspect, section: 'task', id: receipt.ref })).toThrow()
+    }
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).not.toContain('unshared source history')
     store.close()
   })
 

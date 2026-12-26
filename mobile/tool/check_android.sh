@@ -14,8 +14,10 @@ if echo "$info" | grep 'application-debuggable'; then
 fi
 permissions=$(echo "$info" | awk -F"'" '/^uses-permission/ {print $2}')
 echo "$permissions" | grep -Fx 'android.permission.INTERNET'
+echo "$permissions" | grep -Fx 'android.permission.RECORD_AUDIO'
 if echo "$permissions" | grep -Fxv \
     -e android.permission.INTERNET \
+    -e android.permission.RECORD_AUDIO \
     -e android.permission.ACCESS_NETWORK_STATE \
     -e com.google.android.apps.aicore.service.BIND_SERVICE \
     -e com.nengyongbot.dev.new_bot_mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; then

@@ -13,12 +13,14 @@ class DeviceMenu extends StatelessWidget {
     required this.current,
     required this.onChanged,
     required this.child,
+    this.activity,
   });
 
   final List<Device> devices;
   final Device current;
   final ValueChanged<Device> onChanged;
   final Widget child;
+  final VoidCallback? activity;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -41,8 +43,12 @@ class DeviceMenu extends StatelessWidget {
       barrierLabel: Strings.of(context).back,
       barrierColor: overlayColor,
       transitionDuration: menuDuration,
-      pageBuilder: (context, animation, secondary) =>
-          _DeviceChoices(devices: devices, current: current, top: top),
+      pageBuilder: (context, animation, secondary) => _DeviceChoices(
+        devices: devices,
+        current: current,
+        top: top,
+        activity: activity,
+      ),
       transitionBuilder: (context, animation, secondary, child) {
         final eased = animation.drive(CurveTween(curve: menuCurve));
         return FadeTransition(
@@ -68,11 +74,13 @@ class _DeviceChoices extends StatelessWidget {
     required this.devices,
     required this.current,
     required this.top,
+    this.activity,
   });
 
   final List<Device> devices;
   final Device current;
   final double top;
+  final VoidCallback? activity;
 
   @override
   Widget build(BuildContext context) {
@@ -100,6 +108,14 @@ class _DeviceChoices extends StatelessWidget {
                 shrinkWrap: true,
                 padding: const EdgeInsets.all(8),
                 children: [
+                  if (activity != null)
+                    CupertinoButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        activity!();
+                      },
+                      child: Text(Strings.of(context).allDevices),
+                    ),
                   for (final device in devices)
                     ListenableBuilder(
                       listenable: device,

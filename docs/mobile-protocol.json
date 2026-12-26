@@ -195,6 +195,22 @@
       ]
     }
   },
+  {
+    "valid": true,
+    "frame": {
+      "kind": "page",
+      "items": [{ "kind": "file", "id": "doc", "title": "Doc", "body": "Notes" }],
+      "next": null
+    }
+  },
+  {
+    "valid": false,
+    "frame": {
+      "kind": "page",
+      "items": [{ "kind": "file", "id": "doc", "title": "Doc", "body": "Notes", "script": "!" }],
+      "next": null
+    }
+  },
   { "valid": true, "frame": { "kind": "accepted", "ref": "1" } },
   { "valid": false, "frame": { "kind": "accepted", "ref": "" } }
 ]

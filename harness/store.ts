@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { type Bot, MAIN_BOT_ID, type NewBot } from '../shared/bot'
 import { Entry, type Preview, type ReportReview, TaskResult, UserInput } from '../shared/bridge'
-import { chatOffer, checkDutyVersion, pendingDecisions } from '../shared/decisions'
+import { chatOffer, checkDutyVersion, pendingDecisions, restorableQuestions } from '../shared/decisions'
 import { dutyOf } from '../shared/duty'
 import { strings } from '../shared/strings'
 import { SidebarState } from '../shared/sidebar'
@@ -319,6 +319,7 @@ export function createStore(file: string) {
         .flatMap((row) => parseRows(Entry, [row]).map((entry) => ({ transcriptId: String(row.transcript_id), entry }))),
     /** The asks in a chat still waiting on the user, read from only the entries that tell. */
     decisions: decisionsOf,
+    restorableQuestions: (botId: string) => restorableQuestions(decisionEntries(botId), Date.now()),
     chatOffer: (botId: string, offerId: string) => chatOffer(decisionEntries(botId), offerId, Date.now()),
     decisionCount: (botId: string) => decisionsOf(botId).length,
     /** Takes back the user ignoring the ask at askSeq: the records saying so are hidden from every read, so it waits again. */

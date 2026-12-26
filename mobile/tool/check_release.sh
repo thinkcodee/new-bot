@@ -21,7 +21,7 @@ case "${2:-standard}" in
   *) echo "Choose standard or offline for the second argument." >&2; exit 1 ;;
 esac
 plutil -lint "$app/Info.plist"
-for key in NSCameraUsageDescription NSLocalNetworkUsageDescription; do
+for key in NSCameraUsageDescription NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
   for locale in en zh-Hans; do
     expected=$(plutil -extract "$key" raw -o - "ios/Flutter/permissions/$locale.lproj/InfoPlist.strings")
     actual=$(plutil -extract "$key" raw -o - "$app/$locale.lproj/InfoPlist.strings")

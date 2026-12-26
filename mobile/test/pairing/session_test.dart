@@ -28,6 +28,87 @@ Snapshot update(String grant, String text, [int sequence = 0]) => Snapshot(
 );
 
 void main() {
+  test(
+    'Queued drafts merge for one bot and never auto-resume after disconnection',
+    () async {
+      final store = PhoneStore.open(':memory:');
+      addTearDown(store.close);
+      final transport = TestTransport();
+      final link = ComputerLink(transport, store: store);
+      addTearDown(link.dispose);
+      await link.pair(invite);
+      final feed = transport.feeds.single;
+      Snapshot busy(int seq) {
+        final snapshot = update('one', 'First', seq);
+        final threads = snapshot.session!.threads;
+        threads['chief'] = (
+          messages: [],
+          tasks: [],
+          questions: [],
+          reply: (id: 'run', text: '...'),
+        );
+        return snapshot;
+      }
+
+      feed.add(busy(0));
+      await Future<void>.delayed(Duration.zero);
+      link.edit('chief', 'one');
+      link.enqueue('chief');
+      link.edit('chief', 'two');
+      link.enqueue('chief');
+      expect(transport.actions, isEmpty);
+      expect(link.queued('chief'), 'one\ntwo');
+      feed.add(update('one', 'done', 1));
+      final reading = link.act({'kind': 'lookup', 'botId': 'chief'});
+      await reading;
+      await Future<void>.delayed(Duration.zero);
+      expect(transport.actions.last['text'], 'one\ntwo');
+      expect(link.queued('chief'), isEmpty);
+      feed.add(busy(2));
+      await Future<void>.delayed(Duration.zero);
+      link.edit('chief', 'three');
+      link.enqueue('chief');
+      link.pause();
+      link.resume();
+      transport.feeds.last.add(update('one', 'done'));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        transport.actions.where((row) => row['kind'] == 'send'),
+        hasLength(1),
+      );
+      link.cancelQueue('chief');
+      expect(link.computer?.thread(Bot.chief).draft, 'three');
+    },
+  );
+
+  test('Remote unread position survives opening a new link but never crosses grants', () async {
+    final store = PhoneStore.open(':memory:');
+    addTearDown(store.close);
+    Future<ComputerLink> refresh(String grant, int seq) async {
+      final transport = TestTransport();
+      final link = ComputerLink(transport, store: store);
+      addTearDown(link.dispose);
+      await link.pair(invite);
+      final frame = update(grant, 'New');
+      frame.session!.threads['chief']!.messages[0] = (
+        id: seq.toString(),
+        sequence: seq,
+        text: 'New',
+        isUser: false,
+      );
+      transport.feeds.single.add(frame);
+      await Future<void>.delayed(Duration.zero);
+      return link;
+    }
+
+    final first = await refresh('one', 1);
+    first.openChat(Bot.chief);
+    first.pause();
+    final next = await refresh('one', 2);
+    expect(next.computer?.unread, 1);
+    expect((await refresh('two', 2)).computer?.unread, 0);
+  });
+
   testWidgets('Stopping uses the selected computer and requires confirmation', (
     tester,
   ) async {

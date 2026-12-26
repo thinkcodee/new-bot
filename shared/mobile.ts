@@ -1,4 +1,4 @@
-import { Accepted, Receipt, Permissions, SharedThread } from './mobileSession'
+import { MobilePage, isExtra, Accepted, Receipt, Permissions, SharedThread } from './mobileSession'
 import { z } from 'zod'
 import { BotId, BOT_NAME_MAX } from './bot'
 
@@ -31,12 +31,13 @@ export const MobilePair = MobileRequest.extend({
 })
 const ProtocolOne = { protocol: z.literal(1), botNames: z.literal(1) }
 export const MobileFrame = z.discriminatedUnion('kind', [
+  MobilePage,
   Accepted,
   Receipt,
   z
     .strictObject({
       kind: z.literal('session'),
-      protocol: z.literal([2, 3]),
+      protocol: z.literal([2, 3, 4]),
       seq: z.int().nonnegative(),
       grant: z.uuid(),
       recipient: z.string().min(1).max(512).nullable().optional(),
@@ -45,7 +46,9 @@ export const MobileFrame = z.discriminatedUnion('kind', [
       threads: z.array(SharedThread).max(8),
     })
     .refine(({ bots, threads, permissions, protocol, recipient }) => {
-      if ((protocol === 3) !== (recipient !== undefined)) return false
+      if (protocol < 4 && threads.some((thread) => thread.profile)) return false
+      if (protocol < 4 && permissions.some(isExtra)) return false
+      if (protocol >= 3 !== (recipient !== undefined)) return false
       if (protocol === 2 && permissions.includes('handoff')) return false
       const ids = new Set(bots.map((bot) => bot.id))
       if (ids.size !== bots.length) return false
@@ -94,8 +97,15 @@ export const MobileGrant = z.strictObject({
 export interface MobileView {
   isOn: boolean
   invitation: string | null
-  pending: { id: string; phone: string; canChoose?: boolean; canHandoff?: boolean; recipient?: string | null } | null
-  phones: { id: string; phone: string; botIds: string[]; isOnline: boolean }[]
+  pending: {
+    id: string
+    phone: string
+    canChoose?: boolean
+    canHandoff?: boolean
+    canWork?: boolean
+    recipient?: string | null
+  } | null
+  phones: { id: string; phone: string; botIds: string[]; permissions?: Permissions; isOnline: boolean }[]
   bots: PublicBot[]
 }
 export interface MobileBridge {
@@ -104,6 +114,7 @@ export interface MobileBridge {
   invite: () => Promise<void>
   cancel: () => Promise<void>
   answer: (requestId: string, approval: z.infer<typeof MobileApproval> | null) => Promise<void>
+  restrict: (phoneId: string, permissions: Permissions) => Promise<void>
   revoke: (phoneId: string) => Promise<void>
   subscribe: (listener: (view: MobileView) => void) => () => void
 }

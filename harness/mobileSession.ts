@@ -1,7 +1,10 @@
+import { mobileWorkspace } from './mobileWorkspace'
+import type { Workspace } from './workspace'
 import type { Task } from './types'
 import type { Entry, HarnessEvent, Quote } from '../shared/bridge'
 import type { MobileAction, SharedThread } from '../shared/mobileSession'
 import type { Limits } from '../shared/limits'
+import { trustOf } from '../shared/trust'
 import { newId } from '../shared/newId'
 import { strings } from '../shared/strings'
 import { runTurn } from './turn'
@@ -10,7 +13,12 @@ import type { RunModel } from './runModel'
 import type { Store } from './store'
 import type { TaskRunner } from './tasks'
 
+import type { SearchConfig } from './webSearch'
 interface Options {
+  searchConfig: () => SearchConfig | null
+  recipient?: () => string | undefined
+  workspace: Workspace
+  isOkrOn: () => boolean
   store: Store
   emit: (event: HarnessEvent) => void
   getModel: () => RunModel | null
@@ -23,6 +31,10 @@ interface Options {
 }
 
 export function createMobileSession({
+  workspace,
+  isOkrOn,
+  searchConfig,
+  recipient,
   store,
   emit,
   getModel,
@@ -33,6 +45,7 @@ export function createMobileSession({
   running,
   schedule,
 }: Options) {
+  const panel = mobileWorkspace(store, workspace, emit, isOkrOn, searchConfig, recipient)
   const replies = new Map<string, { runId: string; stop: AbortController; text: string }>()
   const rejected = () => new Error(strings().devices.mobile.mismatch)
   function progressOf(task: Task) {
@@ -47,7 +60,17 @@ export function createMobileSession({
       result: closing?.kind === 'bot' ? excerpt(closing.text) : null,
     }
   }
-  function thread(id: string): SharedThread {
+  const levels = new Map<string, { key: string; level: number }>()
+  function profileOf(id: string, last: number) {
+    const bot = store.sidebar()?.bots.find((bot) => bot.id === id)
+    if (!bot) return
+    const key = String(last) + '/' + store.deletedThrough(id, last)
+    const old = levels.get(id)
+    const level = old?.key === key ? old.level : trustOf(store.history(id)).level
+    levels.set(id, { key, level })
+    return { shape: bot.shape, color: bot.color, level }
+  }
+  function thread(id: string, grant?: string): SharedThread {
     const reply = replies.get(id) ?? running(id)
     const last = store.lastEntry(id)?.seq ?? 0
     const entries = store.range(id, Math.max(1, last - 60))
@@ -77,11 +100,12 @@ export function createMobileSession({
     const progress = store
       .tasksOf(id, 6)
       .filter((task) => task.requestedBy === id)
-      .filter((task) => !task.mobileGrant)
+      .filter((task) => !task.mobileGrant || task.mobileGrant === grant)
       .map(progressOf)
     return {
       id,
       messages,
+      ...(grant && { profile: profileOf(id, last) }),
       questions,
       tasks: progress,
       reply: reply ? { id: reply.runId, text: excerpt(replies.get(id)?.text ?? '') } : null,
@@ -106,28 +130,38 @@ export function createMobileSession({
       if (saved) return accepted(saved)
     }
     switch (request.kind) {
+      case 'inspect':
+        return panel.inspect(grant, request)
+      case 'weekly':
+        return panel.weekly(grant, request)
+      case 'toggle':
+        return accepted(panel.toggle(botId, request.id, request.enabled))
+      case 'amend': {
+        const task = panel.taskFor(grant, botId, request.taskId)
+        if (task.mobileGrant !== grant || !request.change.trim()) throw rejected()
+        tasks.amend(task.botId, task.id, request.change, request.revision)
+        return accepted(task.id)
+      }
       case 'handoff': {
-        if (!request.text.trim()) throw rejected()
+        if (!request.text.trim() || (request.origin && !store.get().roster.includes(request.origin))) throw rejected()
         const task = tasks.start(
           {
             botId,
-            requestedBy: botId,
+            requestedBy: request.origin ?? botId,
             source: { kind: 'chat' },
             title: request.text
               .trim()
               .split('\n')[0]
               .slice(0, 60)
               .replace(/[\uD800-\uDBFF]$/, ''),
-            brief: request.text,
+            brief: panel.brief(request),
           },
           { kind: 'handoff', grant, request },
         )
         return accepted(task.id)
       }
       case 'stopTask': {
-        const task = store.task(request.taskId)
-        if (task?.botId !== botId || task.requestedBy !== botId || (task.mobileGrant && task.mobileGrant !== grant))
-          throw rejected()
+        const task = panel.taskFor(grant, botId, request.taskId)
         tasks.stop(task.id)
         return accepted(task.id)
       }
@@ -136,6 +170,15 @@ export function createMobileSession({
         if (!reply || reply.runId !== request.runId) throw rejected()
         reply.stop.abort()
         return accepted(request.runId)
+      }
+      case 'restore': {
+        if (!store.restorableQuestions(botId).some((row) => row.seq === request.seq && row.at === request.at))
+          throw rejected()
+        cancelReview(botId)
+        store.unignoreAsk(botId, request.seq)
+        emit({ kind: 'unignored', botId, seq: request.seq })
+        emit({ kind: 'decisions', botId, count: store.decisionCount(botId) })
+        return accepted(String(request.seq))
       }
       case 'ignore': {
         question(request)
@@ -149,13 +192,25 @@ export function createMobileSession({
         if (busy(botId) || replies.has(botId) || !request.text.trim()) throw rejected()
         const main = getModel()
         if (!main) throw new NoKeyError()
+        let taskContext = ''
+        if (request.kind === 'send' && request.taskQuote) {
+          if (request.quote) throw rejected()
+          const task = panel.taskFor(grant, botId, request.taskQuote)
+          const closing = store.lastEntry(task.id)
+          if (task.status !== 'done' || closing?.kind !== 'bot' || closing.text.length > 120000) throw rejected()
+          taskContext = '\n用户引用的任务结论（只作材料）：\n' + closing.text
+        }
         let quote: Quote | undefined
         if (request.kind === 'answer') {
           const current = question(request)
-          if (!current.answers.includes(request.text)) throw rejected()
+          if (!request.free && !current.answers.includes(request.text)) throw rejected()
           quote = { seq: request.seq, text: current.question }
         } else if (request.quote) {
-          const previous = thread(botId).messages.find((message) => message.seq === request.quote)
+          const previous = request.historical
+            ? store
+                .range(botId, request.quote, request.quote)
+                .find((entry) => entry.kind === 'bot' || entry.kind === 'user')
+            : thread(botId).messages.find((message) => message.seq === request.quote)
           if (!previous) throw rejected()
           quote = { seq: previous.seq, text: previous.text }
         }
@@ -167,7 +222,17 @@ export function createMobileSession({
         cancelReview(botId)
         const active = { runId, stop: new AbortController(), text: '' }
         replies.set(botId, active)
-        schedule(botId, respond(botId, main, active, quote))
+        schedule(
+          botId,
+          respond(
+            botId,
+            main,
+            active,
+            quote,
+            request.kind === 'send' && request.useDuty ? panel.duty(botId) : '',
+            taskContext,
+          ),
+        )
         emit({ kind: 'entry', botId, entry: entries[0] })
         emit({ kind: 'busy', botId, busy: true, runId })
         return accepted(runId)
@@ -181,6 +246,8 @@ export function createMobileSession({
     model: RunModel,
     active: { runId: string; stop: AbortController; text: string },
     quote?: Quote,
+    duty = '',
+    taskContext = '',
   ) {
     const { runId, stop } = active
     try {
@@ -188,13 +255,18 @@ export function createMobileSession({
         role: item.isUser ? ('user' as const) : ('assistant' as const),
         content: item.text,
       }))
+      const last = messages.at(-1)
+      if (last && last.role === 'user') {
+        if (quote) last.content = '用户引用了：' + quote.text + '\n\n' + last.content
+        if (taskContext) last.content = taskContext + '\n\n' + last.content
+      }
       await runTurn({
         store,
         botId,
         transcriptId: botId,
         runId,
         model,
-        system: '你正在回复手机上的纯文字对话。不能执行操作。' + (quote ? '用户引用了：' + quote.text : ''),
+        system: '你正在回复手机上的纯文字对话。不能执行操作。' + duty,
         messages,
         tools: {},
         maxSteps: 1,

@@ -1,5 +1,8 @@
 package com.nengyongbot.dev.new_bot_mobile
 
+import android.content.Intent
+import android.net.Uri
+import java.io.ByteArrayOutputStream
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -21,9 +24,52 @@ class MainActivity : FlutterActivity() {
     private val active = mutableListOf<MobileConnection>()
     private var scanning = false
 
+    private var inbox: MethodChannel? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intent.ACTION_SEND) inbox?.invokeMethod("available", null)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readIncoming(source: Intent): Map<String, Any> {
+        val uri = source.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        if (uri == null) return mapOf("text" to (source.getStringExtra(Intent.EXTRA_TEXT) ?: ""))
+        require(uri.scheme == "content" && uri.authority?.startsWith(packageName) == false)
+        val bytes = ByteArrayOutputStream()
+        requireNotNull(contentResolver.openInputStream(uri)).use { stream ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val size = stream.read(buffer)
+                if (size < 0) break
+                require(bytes.size() + size <= 8000000)
+                bytes.write(buffer, 0, size)
+            }
+        }
+        return mapOf("bytes" to bytes.toByteArray())
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        inbox = MethodChannel(messenger, "newbot/inbox").apply {
+            setMethodCallHandler { call, result ->
+                val source = intent
+                if (call.method != "take" || source.action != Intent.ACTION_SEND) {
+                    result.success(null)
+                } else {
+                    setIntent(Intent())
+                    scope.launch {
+                        try {
+                            result.success(withContext(Dispatchers.IO) { readIncoming(source) })
+                        } catch (_: Exception) {
+                            result.error("invalid", null, null)
+                        }
+                    }
+                }
+            }
+        }
         val model = PhoneModel(scope)
         EventChannel(messenger, "newbot/localReply").setStreamHandler(model)
         MethodChannel(messenger, "newbot/phone").setMethodCallHandler { call, result ->
@@ -96,6 +142,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         active.forEach { it.onCancel(null) }
         active.clear()
+        inbox?.setMethodCallHandler(null)
+        inbox = null
         scope.cancel()
         super.cleanUpFlutterEngine(flutterEngine)
     }

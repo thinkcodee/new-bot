@@ -12,6 +12,7 @@ const bridge: AppBridge = {
           invite: () => ipcRenderer.invoke('app:mobileInvite'),
           cancel: () => ipcRenderer.invoke('app:mobileCancel'),
           answer: (requestId, approval) => ipcRenderer.invoke('app:mobileAnswer', requestId, approval),
+          restrict: (id, permissions) => ipcRenderer.invoke('app:mobileRestrict', id, permissions),
           revoke: (id) => ipcRenderer.invoke('app:mobileRevoke', id),
           subscribe: (callback) => {
             const listener = (_event: IpcRendererEvent, view: MobileView) => callback(view)

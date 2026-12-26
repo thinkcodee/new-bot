@@ -14,6 +14,7 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    Incoming.shared.register(engineBridge.applicationRegistrar.messenger())
     model.register(engineBridge.applicationRegistrar.messenger())
     pairing.register(engineBridge.applicationRegistrar.messenger())
   }

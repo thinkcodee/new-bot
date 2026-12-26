@@ -6,12 +6,81 @@ const Operation = z.string().regex(/^[a-f0-9]{32}$/)
 const Sequence = z.int().positive()
 const Text = z.string().min(1).max(2000)
 const Ref = z.string().min(1).max(100)
+export const extraPermissions = ['history', 'core', 'materials', 'amend', 'routines', 'reports', 'web', 'team'] as const
+export const isExtra = (name: string) => extraPermissions.some((item) => item === name)
+const DocumentId = z.string().min(1).max(256)
+export const MobilePage = z.strictObject({
+  kind: z.literal('page'),
+  next: Sequence.nullable(),
+  items: z
+    .array(
+      z.strictObject({
+        kind: Ref,
+        id: DocumentId,
+        title: z.string().max(2000),
+        body: z.string().max(120000),
+      }),
+    )
+    .max(200),
+})
+export type MobilePage = z.infer<typeof MobilePage>
 export const Permissions = z
-  .array(z.enum(['read', 'send', 'stopReply', 'stopTask', 'decide', 'handoff']))
+  .array(z.enum(['read', 'send', 'stopReply', 'stopTask', 'decide', 'handoff', ...extraPermissions]))
   .refine((values) => new Set(values).size === values.length && (!values.length || values.includes('read')))
 export type Permissions = z.infer<typeof Permissions>
+export const ReportWork = z.strictObject({
+  files: z.array(DocumentId).max(4),
+  flow: DocumentId.optional(),
+  search: z.strictObject({ query: z.string().trim().min(1).max(200), destination: DocumentId }).optional(),
+})
 export const MobileAction = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('handoff'), botId: BotId, operation: Operation, text: Text }),
+  z.strictObject({
+    kind: z.literal('inspect'),
+    botId: BotId,
+    section: z.enum([
+      'history',
+      'core',
+      'materials',
+      'routines',
+      'tasks',
+      'questions',
+      'source',
+      'web',
+      'file',
+      'app',
+      'versions',
+      'task',
+      'message',
+    ]),
+    before: Sequence.optional(),
+    query: z.string().max(200).optional(),
+    id: DocumentId.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('amend'),
+    botId: BotId,
+    taskId: Ref,
+    revision: z.int().nonnegative(),
+    change: Text,
+  }),
+  z.strictObject({
+    kind: z.literal('weekly'),
+    botId: BotId,
+    taskId: Ref,
+    day: z.int().min(0).max(6),
+    hour: z.int().min(0).max(23),
+    minute: z.int().min(0).max(59),
+    version: DocumentId.optional(),
+  }),
+  z.strictObject({ kind: z.literal('toggle'), botId: BotId, id: DocumentId, enabled: z.boolean() }),
+  z.strictObject({
+    kind: z.literal('handoff'),
+    botId: BotId,
+    operation: Operation,
+    text: Text,
+    origin: BotId.optional(),
+    work: ReportWork.optional(),
+  }),
   z.strictObject({ kind: z.literal('lookup'), botId: BotId, operation: Operation }),
   z.strictObject({
     kind: z.literal('send'),
@@ -19,12 +88,17 @@ export const MobileAction = z.discriminatedUnion('kind', [
     operation: Operation,
     text: Text,
     quote: Sequence.optional(),
+    taskQuote: Ref.optional(),
+    historical: z.literal(true).optional(),
+    useDuty: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal('stopReply'), botId: BotId, runId: Ref }),
   z.strictObject({ kind: z.literal('stopTask'), botId: BotId, taskId: Ref }),
+  z.strictObject({ kind: z.literal('restore'), botId: BotId, seq: Sequence, at: Sequence }),
   z.strictObject({ kind: z.literal('ignore'), botId: BotId, seq: Sequence, at: Sequence }),
   z.strictObject({
     kind: z.literal('answer'),
+    free: z.literal(true).optional(),
     botId: BotId,
     operation: Operation,
     seq: Sequence,
@@ -48,6 +122,9 @@ export type Submission = Extract<MobileAction, { kind: 'handoff' }>
 const Question = z.strictObject({ seq: Sequence, at: Sequence, text: Text, answers: z.array(Text).min(1).max(4) })
 export const SharedThread = z.strictObject({
   id: BotId,
+  profile: z
+    .strictObject({ color: z.string().regex(/^#[0-9a-fA-F]{6}$/), shape: Ref, level: z.int().min(1).max(99) })
+    .optional(),
   messages: z
     .array(Message)
     .max(16)
@@ -58,6 +135,6 @@ export const SharedThread = z.strictObject({
 })
 export type SharedThread = z.infer<typeof SharedThread>
 export interface MobileSession {
-  thread: (botId: string) => SharedThread
-  act: (grant: string, action: MobileAction) => z.infer<typeof Accepted> | z.infer<typeof Receipt>
+  thread: (botId: string, grant?: string) => SharedThread
+  act: (grant: string, action: MobileAction) => z.infer<typeof Accepted> | z.infer<typeof Receipt> | MobilePage
 }

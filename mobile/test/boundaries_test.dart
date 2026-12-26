@@ -39,6 +39,21 @@ void main() {
 }
 
 bool allowed(String source, String uri) {
+  const platform = {
+    'runtime/online.dart': {
+      'dart:io',
+      'package:flutter_secure_storage/flutter_secure_storage.dart',
+    },
+    'chat/materials.dart': {
+      'package:file_selector/file_selector.dart',
+      'package:image_picker/image_picker.dart',
+      'package:pdfrx/pdfrx.dart',
+      'package:share_plus/share_plus.dart',
+      'package:speech_to_text/speech_to_text.dart',
+    },
+    'chat/reading.dart': {'package:markdown/markdown.dart'},
+  };
+  if (platform[source]?.contains(uri) == true) return true;
   if (source == 'storage/phone_store.dart' &&
       (uri == 'dart:io' || uri == 'package:sqlite3/sqlite3.dart')) {
     return true;

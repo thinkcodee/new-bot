@@ -11,14 +11,17 @@ class LocalComposer extends StatelessWidget {
     required this.runtime,
     required this.bot,
     required this.status,
+    required this.more,
   });
   final PhoneRuntime runtime;
   final Bot bot;
   final String? status;
+  final VoidCallback more;
 
   static String? notice(PhoneRuntime runtime, Bot bot, Strings strings) {
     final failure = runtime.failureBot == bot.id ? runtime.failure : null;
     return switch (failure) {
+      LocalFailure.cloud => strings.cloudError,
       LocalFailure.permission => strings.localDisabled,
       LocalFailure.unavailable => strings.localUnavailable,
       LocalFailure.tooLong => strings.localLong,
@@ -34,6 +37,15 @@ class LocalComposer extends StatelessWidget {
     final thread = runtime.phone.thread(bot);
     final running = runtime.active == bot.id;
     return DraftField(
+      leading: CupertinoButton(
+        padding: EdgeInsets.zero,
+        onPressed: more,
+        child: Icon(
+          CupertinoIcons.plus_circle,
+          size: 28,
+          semanticLabel: strings.moreActions,
+        ),
+      ),
       thread: thread,
       botName: bot.label(strings),
       onChanged: (text) => runtime.edit(bot.id, text),
@@ -49,16 +61,17 @@ class LocalComposer extends StatelessWidget {
             ),
           )
         else ...[
-          CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: runtime.active == null
-                ? () => runtime.send(bot.id, task: true)
-                : null,
-            child: Icon(
-              CupertinoIcons.checkmark_rectangle,
-              semanticLabel: strings.shortTask,
+          if (runtime.ready(bot.id))
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: runtime.active == null
+                  ? () => runtime.send(bot.id, task: true)
+                  : null,
+              child: Icon(
+                CupertinoIcons.checkmark_rectangle,
+                semanticLabel: strings.shortTask,
+              ),
             ),
-          ),
           CupertinoButton(
             padding: EdgeInsets.zero,
             onPressed: runtime.active == null

@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:new_bot_mobile/devices/bot_avatar.dart';
+import 'package:new_bot_mobile/devices/device.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/phone_model.dart';
@@ -116,6 +118,11 @@ class EditBot extends StatefulWidget {
 }
 
 class _EditBotState extends State<EditBot> {
+  late int style =
+      int.tryParse(
+        widget.runtime.store.option('style/${widget.profile?.id}') ?? '',
+      ) ??
+      0;
   late final name = TextEditingController(text: widget.initialName);
   late final duty = TextEditingController(text: widget.profile?.duty);
   late final memory = TextEditingController(text: widget.profile?.memory);
@@ -135,6 +142,7 @@ class _EditBotState extends State<EditBot> {
         name.text.trim(),
         duty.text.trim(),
         memory.text.trim(),
+        style: style,
       );
       Navigator.pop(context);
     } on Exception {
@@ -163,6 +171,47 @@ class _EditBotState extends State<EditBot> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            if (widget.profile?.id != 'chief')
+              Wrap(
+                spacing: 10,
+                children: [
+                  for (var index = 0; index < 5; index++)
+                    CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      onPressed: () => setState(() => style = index),
+                      child: Column(
+                        children: [
+                          BotAvatar(Bot('sample', '', index), size: 42),
+                          Icon(
+                            index == style
+                                ? CupertinoIcons.checkmark_circle_fill
+                                : CupertinoIcons.circle,
+                            size: 16,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            if (widget.profile == null)
+              Wrap(
+                children: [
+                  for (final entry in {
+                    strings.meetingTemplate: strings.todos,
+                    strings.writingTemplate: strings.rewrite,
+                    strings.assistantTemplate: strings.summary,
+                  }.entries)
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      onPressed: () {
+                        name.text = entry.key;
+                        duty.text = entry.value;
+                      },
+                      child: Text(entry.key, style: Font.preview),
+                    ),
+                ],
+              ),
+            const SizedBox(height: 12),
             for (final entry in {
               name: strings.botName,
               duty: strings.duty,

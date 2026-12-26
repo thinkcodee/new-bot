@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -18,10 +20,19 @@ class BotAvatar extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    size: Size.square(size),
-    painter: _BotPainter(bot, CupertinoTheme.brightnessOf(context)),
-  );
+  Widget build(BuildContext context) => bot.photo?.isNotEmpty == true
+      ? ClipOval(
+          child: Image.memory(
+            base64Decode(bot.photo!),
+            height: size,
+            width: size,
+            fit: BoxFit.cover,
+          ),
+        )
+      : CustomPaint(
+          size: Size.square(size),
+          painter: _BotPainter(bot, CupertinoTheme.brightnessOf(context)),
+        );
 }
 
 class _BotPainter extends CustomPainter {
@@ -35,13 +46,21 @@ class _BotPainter extends CustomPainter {
     canvas.scale(size.width / 100);
     final isChief = bot.id == Bot.chief.id;
     final body = Paint()
-      ..color = switch (bot.id) {
-        'chief' =>
-          brightness == Brightness.dark
-              ? const Color(0xff515159)
-              : const Color(0xff1e1e22),
-        _ => const Color(0xfff0468c),
-      };
+      ..color = bot.color == null
+          ? switch (bot.id) {
+              'chief' =>
+                brightness == Brightness.dark
+                    ? const Color(0xff515159)
+                    : const Color(0xff1e1e22),
+              _ => const [
+                Color(0xfff0468c),
+                Color(0xff427fef),
+                Color(0xff00ad88),
+                Color(0xff9659ee),
+                Color(0xffff9535),
+              ][bot.style % 5],
+            }
+          : Color(bot.color!);
     final feet = Paint()
       ..color = brightness == Brightness.dark
           ? const Color(0xffaaaaaf)
@@ -59,6 +78,13 @@ class _BotPainter extends CustomPainter {
           body,
         );
         _crown(canvas);
+      case _ when bot.style % 3 == 1:
+        canvas.drawCircle(const Offset(50, 51), 39, body);
+      case _ when bot.style % 3 == 2:
+        canvas.drawRRect(
+          RRect.fromLTRBR(8, 17, 92, 87, const Radius.circular(24)),
+          body,
+        );
       default:
         for (final center in const [
           Offset(34, 36),

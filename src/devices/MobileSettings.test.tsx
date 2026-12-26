@@ -21,6 +21,7 @@ it('requires a code and a deliberate per-bot choice on the computer', async () =
     setEnabled: vi.fn(),
     cancel: vi.fn(),
     invite: vi.fn(),
+    restrict: vi.fn(),
     revoke: vi.fn(),
     subscribe: () => () => {},
   }

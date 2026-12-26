@@ -46,6 +46,7 @@ interface HarnessOptions {
   store: Store
   workspace: Workspace
   recipient?: () => string | undefined
+  canRepeat?: (grant: string, botId: string) => boolean
   getModel: () => ModelObject | null // the main model; null = none chosen yet
   models: ModelChoices
   searchConfig: () => SearchConfig | null
@@ -300,6 +301,10 @@ export function createHarness(options: HarnessOptions) {
   }
 
   const mobile = createMobileSession({
+    workspace,
+    isOkrOn: options.isOkrOn,
+    searchConfig: options.searchConfig,
+    recipient: options.recipient,
     store,
     emit,
     getModel: () => {

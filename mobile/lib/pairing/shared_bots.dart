@@ -1,4 +1,5 @@
 import 'package:new_bot_mobile/devices/device.dart';
+import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/pairing/remote_chat.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -63,8 +64,8 @@ class SharedBots extends StatelessWidget {
   Future<void> _chat(BuildContext context, String id, String name) async {
     final device = link.computer;
     if (device == null) return;
-    final bot = Bot(id, name);
-    final thread = device.thread(bot)..open();
+    final bot = link.bot(id);
+    final thread = link.openChat(bot);
     final next = await Navigator.of(context).push(
       CupertinoPageRoute<Device>(
         builder: (_) =>
@@ -196,11 +197,7 @@ class SharedBots extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      CupertinoIcons.person_crop_circle,
-                      size: 30,
-                      color: soft,
-                    ),
+                    BotAvatar(link.bot(bot.key), size: 44),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
@@ -213,8 +210,15 @@ class SharedBots extends StatelessWidget {
                     if (link.computer?.thread(Bot(bot.key, bot.value)).unread
                         case final count? when count > 0)
                       Text(strings.unread(count)),
-                    if (readable)
-                      const Icon(CupertinoIcons.chevron_forward, size: 16),
+                    if (link.session?.threads[bot.key] case final thread?)
+                      Text(
+                        thread.questions.isNotEmpty
+                            ? strings.waitingForYou
+                            : thread.tasks.any((job) => job.status == 'running')
+                            ? strings.remoteRunning
+                            : '',
+                        style: Font.detail,
+                      ),
                   ],
                 ),
               ),

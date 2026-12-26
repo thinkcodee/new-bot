@@ -1,9 +1,10 @@
 import 'package:new_bot_mobile/pairing/session.dart';
+import 'package:new_bot_mobile/devices/device.dart';
 
 import 'dart:convert';
 
 const request = {
-  'versions': [3, 2, 1],
+  'versions': [4, 3, 2, 1],
   'capability': 'botNames',
 };
 const _invalid = FormatException('Invalid mobile protocol');
@@ -85,6 +86,14 @@ class Grant extends Frame {
 
 class Removed extends Frame {}
 
+typedef PanelItem = ({String id, String kind, String title, String body});
+
+class PanelPage extends Frame {
+  PanelPage(this.items, this.next);
+  final List<PanelItem> items;
+  final int? next;
+}
+
 class Receipt extends Frame {
   Receipt(this.operation, this.task);
   final String operation;
@@ -97,7 +106,8 @@ class Accepted extends Frame {
 }
 
 class Snapshot extends Frame {
-  Snapshot(this.sequence, this.bots, [this.session]);
+  Snapshot(this.sequence, this.bots, [this.session, this.profiles = const {}]);
+  final Map<String, Bot> profiles;
   final Session? session;
   final int sequence;
   final Map<String, String> bots;
@@ -126,6 +136,32 @@ class Failure extends Frame {
 Frame parseFrame(Object? input) {
   if (input is! Map<String, dynamic>) throw _invalid;
   switch (input) {
+    case {'kind': 'page', 'items': List<Object?> rows, 'next': final next}
+        when input.length == 3 &&
+            rows.length <= 200 &&
+            (next == null ||
+                next is int && next > 0 && next <= 9007199254740991):
+      return PanelPage([
+        for (final row in rows)
+          if (row
+              case {
+                'id': String id,
+                'kind': String kind,
+                'title': String title,
+                'body': String body,
+              }
+              when row is Map<String, dynamic> &&
+                  row.length == 4 &&
+                  id.isNotEmpty &&
+                  id.length <= 256 &&
+                  kind.isNotEmpty &&
+                  kind.length <= 100 &&
+                  title.length <= 2000 &&
+                  body.length <= 120000)
+            (id: id, kind: kind, title: title, body: body)
+          else
+            throw _invalid,
+      ], next as int?);
     case {'kind': 'error', 'error': String error} when input.length == 2:
       for (final known in [
         Problem.invalid,
@@ -147,14 +183,14 @@ Frame parseFrame(Object? input) {
       return Accepted(ref);
     case {
           'kind': 'session',
-          'protocol': 2 || 3,
+          'protocol': 2 || 3 || 4,
           'seq': int sequence,
           'bots': List<Object?> rows,
           'grant': String _,
           'permissions': List<Object?> _,
-          'threads': List<Object?> _,
+          'threads': List<Object?> threads,
         }
-        when input.length == (input['protocol'] == 3 ? 8 : 7):
+        when input.length == (input['protocol'] == 2 ? 7 : 8):
       final snapshot = parseFrame({
         'kind': 'bots',
         'protocol': 1,
@@ -167,6 +203,29 @@ Frame parseFrame(Object? input) {
         sequence,
         snapshot.bots,
         decodeSession(input, snapshot.bots.keys),
+        {
+          for (final item in threads)
+            if (item case {
+              'id': String id,
+              'profile': {
+                'level': int level,
+                'color': String color,
+                'shape': String shape,
+              },
+            })
+              id: Bot(
+                id,
+                snapshot.bots[id]!,
+                switch (shape) {
+                  'clover' => 0,
+                  'blob' => 2,
+                  _ => 1,
+                },
+                null,
+                level,
+                0xff000000 | int.parse(color.substring(1), radix: 16),
+              ),
+        },
       );
     case {'kind': 'removed'} when input.length == 1:
       return Removed();

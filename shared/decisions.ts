@@ -81,6 +81,13 @@ export function pendingDecisions(entries: Entry[], now: number): Decision[] {
   return asks.filter((decision) => status(decision) === 'pending').sort((a, b) => a.seq - b.seq)
 }
 
+export function restorableQuestions(entries: Entry[], now: number) {
+  const ignored = new Set(entries.flatMap((entry) => (entry.kind === 'ask-ignored' ? [entry.ask] : [])))
+  if (!ignored.size) return []
+  const visible = entries.filter((entry) => entry.kind !== 'ask-ignored')
+  return pendingDecisions(visible, now).filter((row) => row.ask.kind === 'question' && ignored.has(row.seq))
+}
+
 export function chatOffer(entries: Entry[], offerId: string, now: number) {
   const { asks, status } = decisionsIn(entries, now)
   const card = asks.find(({ ask }) => ask.kind !== 'question' && ask.offer.offer === offerId)

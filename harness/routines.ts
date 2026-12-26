@@ -32,6 +32,7 @@ const SCHEDULE_ERROR = {
 
 export const Routine = z.object({
   id: z.string(),
+  mobileSource: z.string().optional(),
   name: z.string(),
   prompt: z.string(),
   cron: z.string(),

@@ -98,6 +98,7 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
           mobileInvite: mobile.invite,
           mobileCancel: mobile.cancel,
           mobileAnswer: mobile.answer,
+          mobileRestrict: mobile.restrict,
           mobileRevoke: mobile.revoke,
         }
       : {}),

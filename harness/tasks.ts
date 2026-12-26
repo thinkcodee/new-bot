@@ -14,6 +14,8 @@ import { describeError, NoKeyError } from './describeError'
 import { createFollowUps } from './followUps'
 import { type ActiveTask, guardedTools } from './guardedTools'
 import { historyTools } from './historyTools'
+import { runPhoneTurn, repeatJob } from './mobileJob'
+import { saveReport } from './mobileWorkspace'
 import { libraryItems } from './library'
 import { type Mcp, serversOf } from './mcp'
 import { miniAppTools } from './miniApps'
@@ -42,6 +44,7 @@ interface TaskRunnerOptions {
   store: Store
   workspace: Workspace
   recipient?: () => string | undefined
+  canRepeat?: (grant: string, botId: string) => boolean
   getModel: () => ModelObject | null // the main model
   models: ModelChoices
   searchConfig: () => SearchConfig | null
@@ -95,6 +98,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const task: Task = {
       ...fields,
       ...(mobile && { mobileGrant: mobile.grant, mobileRecipient: options.recipient?.() }),
+      ...(mobile?.request.work && { mobileReport: mobile.request.work }),
       model,
       id: newId('t'),
       status,
@@ -125,6 +129,11 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     if (isRunning) return
     const source = { kind: 'routine', routineId } as const
     const { name: title, prompt: brief, flowId, model } = routine
+    if (routine.mobileSource) {
+      const repeat = repeatJob(store, routine, botId, options.recipient?.(), options.canRepeat)
+      if (repeat) start({ botId, requestedBy: botId, source, title, brief: repeat.brief }, repeat.origin)
+      return
+    }
     start({ botId, requestedBy: botId, source, title, brief, flowId, model })
   }
 
@@ -204,6 +213,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
       if (finishReason === 'tool-calls') return finish(task.id, 'failed', { text: outOfSteps(task.id) }, run)
       const hasWords = closing !== undefined && /[\p{L}\p{N}]/u.test(closing.text)
       if (!hasWords) return finish(task.id, 'failed', { text: strings().harness.tasks.noConclusion }, run)
+      if (task.mobileReport) saveReport(store, workspace, emit, task, closing.text)
       const conclusion = resultText(task.id, closing, limits().taskResultChars)
       const result =
         task.source.kind === 'routine'
@@ -258,30 +268,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const [first] = store.range(task.id, 1, 1)
     const instruction = first?.kind === 'from-bot' ? first.text : ''
     if (task.mobileGrant) {
-      const turn = await runTurn({
-        store,
-        botId: task.botId,
-        transcriptId: task.id,
-        runId: task.id,
-        model,
-        system: '只处理用户确认的文字任务，直接返回文字结果。不能调用工具或执行其他操作。',
-        messages: [{ role: 'user', content: instruction }],
-        tools: {},
-        steering,
-        maxSteps: 1,
-        silenceSeconds: current.modelSilenceSeconds,
-        abortSignal,
-        onPart: (part) => {
-          if (part.type === 'steering-message') store.deliverAmendment(task.id, Number(part.id))
-          recorder.record(task.id, partChange(part))
-        },
-        onEntry: (entry) => {
-          if (entry.kind === 'bot') recorder.record(task.id, { kind: 'say', text: entry.text, isAgent: false })
-        },
-        trace: { title: task.title, inputs: [instruction], compaction: null },
-        onTrace: (trace) => emit({ kind: 'trace', botId: task.botId, trace }),
-      })
-      return { ...turn, hasToolError: false }
+      return runPhoneTurn({ store, task, model, active, current, recorder, emit, instruction, searchConfig })
     }
     const mcp = await options.mcp.toolbox(serversOf(bot, options.mcp.configured()))
     const onStatus = (statusText: string) => {

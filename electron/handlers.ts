@@ -1,3 +1,4 @@
+import { mobileIdentity } from './mobileIdentity'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { app, type BrowserWindow, shell } from 'electron'
@@ -131,10 +132,33 @@ export function createHandlers({ home, dataDir, previousLibrary, store, emit, wi
     const address = URL.parse(account.baseURL)
     if (!address) return null
     const data = [chat.accountId, chat.model, account.protocol, account.baseURL]
-    return { id: createHash('sha256').update(JSON.stringify(data)).digest('hex'), label: address.origin }
+    return {
+      id: createHash('sha256').update(JSON.stringify(data)).digest('hex'),
+      label: [address.origin, chat.model].join(' · ').slice(0, 512),
+    }
   }
   const harness = createHarness({
     recipient: () => mobileRecipient()?.id,
+    canRepeat: (grant, botId) => {
+      if (process.platform !== 'darwin') return false
+      try {
+        const phone = mobileIdentity(home)
+          .phones()
+          .find((item) => item.id === grant)
+        return Boolean(
+          phone?.botIds.includes(botId) &&
+            phone.recipient &&
+            phone.recipient === mobileRecipient()?.id &&
+            phone.permissions?.includes('routines') &&
+            phone.permissions.includes('reports') &&
+            phone.permissions.includes('materials') &&
+            phone.permissions.includes('handoff') &&
+            phone.permissions.includes('core'),
+        )
+      } catch {
+        return false
+      }
+    },
     store,
     workspace,
     getModel: modelServices.model,

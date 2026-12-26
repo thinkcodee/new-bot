@@ -100,7 +100,7 @@ void main() {
         lessThan(tester.getTopLeft(editor).dy),
       );
       expect(
-        find.bySemanticsLabel('Run short task').hitTestable(),
+        find.bySemanticsLabel('More actions').hitTestable(),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -128,6 +128,8 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Earlier message'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Quote'));
       await tester.pumpAndSettle();

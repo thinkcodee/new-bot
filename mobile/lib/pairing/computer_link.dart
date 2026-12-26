@@ -19,6 +19,7 @@ final class ComputerLink extends ChangeNotifier {
   String? _identity;
   bool _acting = false;
   bool get acting => _acting;
+  int get generation => _generation;
 
   void rename(String name) {
     final target = _computer;
@@ -28,6 +29,15 @@ final class ComputerLink extends ChangeNotifier {
     notifyListeners();
   }
 
+  Thread openChat(Bot bot) {
+    final thread = _computer!.thread(bot)..open();
+    final last = thread.history.lastOrNull?.sequence;
+    if (last != null && _identity != null) {
+      store?.setOption('read/$_identity/${bot.id}', '$last');
+    }
+    return thread;
+  }
+
   void edit(String id, String text) {
     final identity = _identity;
     if (identity == null || _pairing == null) return;
@@ -35,9 +45,65 @@ final class ComputerLink extends ChangeNotifier {
     store?.editRemote(identity, id, text);
   }
 
+  final _liveQueue = <String>{};
+  String queued(String id) => _identity == null
+      ? ''
+      : store?.remoteDraft('$_identity/queued', id) ?? '';
+  bool waiting(String id) => _liveQueue.contains(id);
+  void enqueue(String id) {
+    final draft = computer?.thread(Bot(id, '')).draft ?? '';
+    if (_identity == null ||
+        store == null ||
+        !can('send') ||
+        session?.recipient == null ||
+        draft.trim().isEmpty ||
+        session?.threads[id]?.reply == null) {
+      throw Problem.invalid;
+    }
+    final text = [if (queued(id).isNotEmpty) queued(id), draft].join('\n');
+    if (text.length > 2000) throw Problem.invalid;
+    store!.editRemote('$_identity/queued', id, text);
+    edit(id, '');
+    _liveQueue.add(id);
+    notifyListeners();
+  }
+
+  void cancelQueue(String id) {
+    _liveQueue.remove(id);
+    final text = queued(id);
+    final draft = computer?.thread(Bot(id, '')).draft ?? '';
+    if (text.isNotEmpty) {
+      edit(id, [text, if (draft.isNotEmpty) draft].join('\n'));
+      store?.editRemote('$_identity/queued', id, '');
+    }
+    notifyListeners();
+  }
+
+  Future<void> _drain() async {
+    if (acting || !can('send') || session?.recipient == null) return;
+    final idle = _liveQueue
+        .where(
+          (id) =>
+              session?.threads[id] != null &&
+              session?.threads[id]?.reply == null,
+        )
+        .firstOrNull;
+    if (idle == null) return;
+    _liveQueue.remove(idle);
+    try {
+      await send(idle, fromQueue: true);
+    } on Exception {
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> send(
     String id, {
     int? quote,
+    String? taskQuote,
+    bool historical = false,
+    bool fromQueue = false,
+    bool free = false,
     Question? question,
     String? answer,
   }) async {
@@ -48,26 +114,54 @@ final class ComputerLink extends ChangeNotifier {
       throw Problem.offline;
     }
     final thread = target.thread(Bot(id, ''));
-    final text = answer ?? thread.draft;
+    final text = fromQueue ? queued(id) : answer ?? thread.draft;
+    final delivery = fromQueue ? '$identity/queued' : identity;
     if (text.trim().isEmpty || text.length > 2000) throw Problem.invalid;
     final action = <String, Object>{
       'kind': question == null ? 'send' : 'answer',
       'botId': id,
       'text': text,
       'quote': ?quote,
+      'taskQuote': ?taskQuote,
+      if (historical) 'historical': true,
+      if (free) 'free': true,
+      if (question == null && can('core')) 'useDuty': true,
       if (question != null) ...{'seq': question.seq, 'at': question.at},
     };
     final operation = database.operation(
-      identity,
+      delivery,
       id,
       jsonEncode(action),
       operationId(),
     );
     final response = await act({...action, 'operation': operation});
     if (response is! Accepted) throw Problem.invalid;
-    database.received(identity, id, operation, answer == null ? text : null);
-    if (answer == null && thread.draft == text) thread.load('', thread.history);
+    database.received(delivery, id, operation, answer == null ? text : null);
+    if (!fromQueue && answer == null && thread.draft == text) {
+      thread.load('', thread.history);
+    }
     notifyListeners();
+  }
+
+  bool can(String permission) =>
+      session?.permissions.contains(permission) == true;
+  Future<PanelPage> inspect(
+    String bot,
+    String section, {
+    String? id,
+    int? before,
+    String? query,
+  }) async {
+    final result = await act({
+      'kind': 'inspect',
+      'section': section,
+      'botId': bot,
+      'id': ?id,
+      'before': ?before,
+      'query': ?query,
+    });
+    if (result is! PanelPage) throw Problem.invalid;
+    return result;
   }
 
   Future<Frame> act(Map<String, Object> action) async {
@@ -91,7 +185,10 @@ final class ComputerLink extends ChangeNotifier {
       rethrow;
     } finally {
       _acting = false;
-      if (!_disposed) notifyListeners();
+      if (!_disposed) {
+        notifyListeners();
+        if (_liveQueue.isNotEmpty) unawaited(_drain());
+      }
     }
   }
 
@@ -109,6 +206,8 @@ final class ComputerLink extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
   bool _paused = false;
+  Map<String, Bot> _profiles = const {};
+  Bot bot(String id) => _profiles[id] ?? Bot(id, _names[id] ?? "");
   Map<String, String> _names = const {};
   Map<String, String> get names => _names;
   Problem? _problem;
@@ -190,6 +289,7 @@ final class ComputerLink extends ChangeNotifier {
   }
 
   void _stop() {
+    _liveQueue.clear();
     _generation++;
     _retry?.cancel();
     unawaited(_stream?.cancel());
@@ -197,6 +297,7 @@ final class ComputerLink extends ChangeNotifier {
     _online?.disconnect();
     _online = null;
     _names = const {};
+    _profiles = const {};
     _session = null;
     _computer?.clearShared();
   }
@@ -222,6 +323,7 @@ final class ComputerLink extends ChangeNotifier {
               next++;
               _online ??= _computer?.connect();
               _names = frame.bots;
+              _profiles = frame.profiles;
               _session = frame.session;
               _computer?.discardExcept(frame.session?.threads.keys ?? const []);
               if (frame.session case final session?) {
@@ -237,10 +339,19 @@ final class ComputerLink extends ChangeNotifier {
                   final current = _computer?.thread(Bot(item.key, ''));
                   if (current == null) continue;
                   final messages = item.value;
+                  final position = 'read/$identity/${item.key}';
+                  final through = int.tryParse(store?.option(position) ?? '');
                   current.sync(
                     store?.remoteDraft(identity, item.key) ?? current.draft,
                     messages.messages,
+                    readThrough: through,
                   );
+                  final latest = messages.messages.lastOrNull?.sequence;
+                  if (latest != null &&
+                      (current.isOpen || through == null) &&
+                      latest != through) {
+                    store?.setOption(position, '$latest');
+                  }
                   active += messages.tasks
                       .where(
                         (task) =>
@@ -254,6 +365,7 @@ final class ComputerLink extends ChangeNotifier {
               }
               _attempt = 0;
               notifyListeners();
+              unawaited(_drain());
               return;
             }
             _failed(frame is Failure ? frame.error : Problem.invalid);

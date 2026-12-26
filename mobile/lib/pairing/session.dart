@@ -24,7 +24,18 @@ typedef Session = ({
 });
 
 const _invalid = FormatException('Invalid session');
+const _extra = {
+  'history',
+  'core',
+  'materials',
+  'amend',
+  'routines',
+  'reports',
+  'web',
+  'team',
+};
 const _permissions = {
+  ..._extra,
   'read',
   'send',
   'stopReply',
@@ -42,7 +53,7 @@ const _statuses = {
 };
 
 Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
-  final modern = data['protocol'] == 3;
+  final modern = data['protocol'] == 3 || data['protocol'] == 4;
   if (modern != data.containsKey('recipient')) throw _invalid;
   final recipient = data['recipient'] == null
       ? null
@@ -61,11 +72,29 @@ Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
       throw _invalid;
     }
   }
-  if (permissions.contains('handoff') && data['protocol'] != 3) throw _invalid;
+  if (data['protocol'] != 4 && permissions.any(_extra.contains)) throw _invalid;
+  if (permissions.contains('handoff') && !modern) throw _invalid;
   if (permissions.isNotEmpty && !permissions.contains('read')) throw _invalid;
   final threads = <String, SharedThread>{};
   for (final item in _list(data['threads'], 8)) {
-    final row = _fields(item, 5);
+    final row = _fields(
+      item,
+      data['protocol'] == 4 &&
+              item is Map<String, dynamic> &&
+              item.containsKey('profile')
+          ? 6
+          : 5,
+    );
+    if (row.containsKey('profile')) {
+      final profile = _fields(row['profile'], 3);
+      if (data['protocol'] != 4 ||
+          !permissions.contains('history') ||
+          !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(_text(profile['color'], 7)) ||
+          _positive(profile['level']) > 99) {
+        throw _invalid;
+      }
+      _text(profile['shape'], 100);
+    }
     final id = _text(row['id'], 40);
     if (!bots.contains(id) ||
         threads.containsKey(id) ||

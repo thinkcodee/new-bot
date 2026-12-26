@@ -58,7 +58,13 @@ void generate(String domain, String output, String type, String filename) {
 }
 
 void permissions() {
-  const keys = ['NSCameraUsageDescription', 'NSLocalNetworkUsageDescription'];
+  const keys = [
+    'NSCameraUsageDescription',
+    'NSLocalNetworkUsageDescription',
+    'NSPhotoLibraryUsageDescription',
+    'NSMicrophoneUsageDescription',
+    'NSSpeechRecognitionUsageDescription',
+  ];
   final directory = Directory('ios/Flutter/permissions')
     ..createSync(recursive: true);
   for (final language in ['zh', 'en']) {

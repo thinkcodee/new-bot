@@ -39,14 +39,14 @@ final class PhoneStore {
     final store = PhoneStore._(database, engine);
     try {
       final version = database.userVersion;
-      if (version > 4) throw NewerDatabase();
+      if (version > 5) throw NewerDatabase();
       if (version == 0 &&
           database
               .select("SELECT name FROM sqlite_master WHERE type='table'")
               .isNotEmpty) {
         throw const FormatException('Unrecognized database');
       }
-      if (version < 4) {
+      if (version < 5) {
         if (version > 0) {
           final target = File('$path.v$version');
           final backup = File(
@@ -79,8 +79,15 @@ final class PhoneStore {
             CREATE TABLE labels(pin TEXT PRIMARY KEY,name TEXT NOT NULL);
           """);
           }
-          store.handoffs.create();
-          database.userVersion = 4;
+          if (version < 4) store.handoffs.create();
+          database.execute('''
+          CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT,bot TEXT REFERENCES bots(id),kind TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
+          CREATE INDEX my_notes ON notes(bot,id);
+          CREATE TABLE options(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          ALTER TABLE handoffs ADD COLUMN anchor INTEGER;
+          ALTER TABLE messages ADD COLUMN at INTEGER;
+          ''');
+          database.userVersion = 5;
         });
       }
       database.execute('PRAGMA foreign_keys=ON');
@@ -154,11 +161,105 @@ final class PhoneStore {
     [value ? engine.grant : 0],
   );
 
-  List<Message> history(String id) => [
+  String? option(String key) =>
+      _database.select('SELECT value FROM options WHERE key=?', [
+            key,
+          ]).firstOrNull?['value']
+          as String?;
+  void setOption(String key, String value) => _database.execute(
+    'INSERT OR REPLACE INTO options VALUES(?,?)',
+    [key, value],
+  );
+  List<Note> notes(String bot, {String query = '', String? kind}) => [
     for (final row in _database.select(
-      'SELECT * FROM messages WHERE bot=? ORDER BY seq',
-      [id],
+      'SELECT * FROM notes WHERE bot=? AND (? IS NULL OR kind=?) AND instr(lower(body),lower(?))>0 ORDER BY id DESC',
+      [bot, kind, kind, query],
     ))
+      (
+        id: row['id'] as int,
+        kind: row['kind'] as String,
+        body: row['body'] as String,
+        at: row['at'] as int,
+      ),
+  ];
+  void keep(String bot, String text, {String kind = 'note'}) {
+    if (text.trim().isEmpty ||
+        text.length > 500000 ||
+        !noteKinds.contains(kind)) {
+      throw const FormatException();
+    }
+    _database.execute('INSERT INTO notes(bot,body,kind,at) VALUES(?,?,?,?)', [
+      bot,
+      text,
+      kind,
+      DateTime.now().millisecondsSinceEpoch,
+    ]);
+  }
+
+  void removeNote(String bot, int id) => _transaction(() {
+    _database.execute('DELETE FROM notes WHERE bot=? AND id=?', [bot, id]);
+    if (_database.updatedRows == 1) setOption('summary/$bot', '');
+  });
+  void removeMessages(String bot, Set<int> ids) => _transaction(() {
+    setOption('summary/$bot', '');
+    for (final seq in ids) {
+      _database.execute('DELETE FROM messages WHERE bot=? AND seq=?', [
+        bot,
+        seq,
+      ]);
+    }
+  });
+  String exportNotes(String bot) => jsonEncode([
+    for (final note in notes(bot).reversed)
+      {'kind': note.kind, 'body': note.body},
+  ]);
+  List<({String kind, String body})> previewNotes(String source) {
+    if (source.length > 8000000) throw const FormatException();
+    final input = jsonDecode(source);
+    if (input is! List || input.length > 1000) throw const FormatException();
+    return [
+      for (final row in input)
+        if (row case {'kind': String kind, 'body': String body}
+            when noteKinds.contains(kind) &&
+                body.trim().isNotEmpty &&
+                body.length <= 500000)
+          (kind: kind, body: body)
+        else
+          throw const FormatException(),
+    ];
+  }
+
+  void restoreNotes(String bot, List<({String kind, String body})> items) =>
+      _transaction(() {
+        for (final item in items) {
+          keep(bot, item.body, kind: item.kind);
+        }
+      });
+  int level(String id) {
+    final counts = _database.select(
+      "SELECT (SELECT count(*) FROM messages WHERE sender=1 AND bot=?) AS messages,(SELECT count(*) FROM notes WHERE bot=? AND kind='flow') AS flows",
+      [id, id],
+    ).single;
+    var points =
+        (counts['messages'] as int) ~/ 5 + 30 * (counts['flows'] as int);
+    var level = 1;
+    while (level < 99 && points >= 5 * level) {
+      points -= 5 * level;
+      level++;
+    }
+    return level;
+  }
+
+  List<Message> history(
+    String id, {
+    int? before,
+    int limit = -1,
+    String query = '',
+  }) => [
+    for (final row in _database.select(
+      'SELECT * FROM messages WHERE bot=? AND (? IS NULL OR seq<?) AND instr(lower(body),lower(?))>0 ORDER BY seq DESC LIMIT ?',
+      [id, before, before, query, limit],
+    ).reversed)
       if (row case {'seq': int seq, 'body': String body, 'sender': int sender}
           when sender == 0 || sender == 1)
         (id: '$seq', sequence: seq, text: body, isUser: sender == 1)
@@ -169,7 +270,7 @@ final class PhoneStore {
   void finish(String id, String input, String reply) {
     _transaction(() {
       _database.execute(
-        'INSERT INTO messages(bot,sender,body) VALUES(?,1,?),(?,0,?)',
+        'INSERT INTO messages(bot,sender,body,at) VALUES(?,1,?,unixepoch()),(?,0,?,unixepoch())',
         [id, input, id, reply],
       );
       _database.execute("UPDATE bots SET draft='' WHERE id=? AND draft=?", [
@@ -225,6 +326,9 @@ final class PhoneStore {
         'DELETE FROM remote WHERE substr(identity,1,length(?)+1)=?',
         [pin, '$pin/'],
       );
+      _database.execute('DELETE FROM options WHERE instr(key,?)=1', [
+        'read/$pin/',
+      ]);
       _database.execute('DELETE FROM labels WHERE pin=?', [pin]);
     });
   }
@@ -232,11 +336,14 @@ final class PhoneStore {
   void close() => _database.close();
 }
 
+typedef Note = ({int id, String kind, String body, int at});
+const noteKinds = {'note', 'flow', 'unfinished'};
 typedef Target = ({String pin, String grant, String bot, String label});
 
 typedef Handoff = ({
   String operation,
   String origin,
+  int? anchor,
   Target target,
   String text,
   Progress? task,
@@ -263,11 +370,24 @@ final class HandoffStore {
     CREATE INDEX by_origin ON handoffs(origin);
   ''');
 
-  bool insert(String operation, String origin, Target target, String text) {
+  bool insert(
+    String operation,
+    String origin,
+    Target target,
+    String text, {
+    int? anchor,
+  }) {
+    if (anchor != null &&
+        _database.select('SELECT seq FROM messages WHERE bot=? AND seq=?', [
+          origin,
+          anchor,
+        ]).isEmpty) {
+      return false;
+    }
     _database.execute(
       '''
-      INSERT INTO handoffs(operation,origin,pin,grantId,bot,label,body)
-      VALUES(?,?,?,?,?,?,?) ON CONFLICT(operation) DO NOTHING
+      INSERT INTO handoffs(operation,origin,pin,grantId,bot,label,body,anchor)
+      VALUES(?,?,?,?,?,?,?,COALESCE(?, (SELECT MAX(seq) FROM messages WHERE bot=?),0)) ON CONFLICT(operation) DO NOTHING
     ''',
       [
         operation,
@@ -277,6 +397,8 @@ final class HandoffStore {
         target.bot,
         target.label,
         text,
+        anchor,
+        origin,
       ],
     );
     return _database.updatedRows == 1;
@@ -333,6 +455,7 @@ final class HandoffStore {
       return (
         operation: operation,
         origin: origin,
+        anchor: row['anchor'] as int?,
         target: (pin: pin, grant: grant, bot: bot, label: label),
         text: text,
         task: saved is String ? progress(jsonDecode(saved)) : null,

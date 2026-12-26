@@ -85,7 +85,17 @@ final class Connection {
 }
 
 final class Bot {
-  const Bot(this.id, this.name);
+  const Bot(
+    this.id,
+    this.name, [
+    this.style = 0,
+    this.photo,
+    this.level,
+    this.color,
+  ]);
+  final int? level, color;
+  final String? photo;
+  final int style;
   final String id;
   final String name;
   static const chief = Bot('chief', '');
@@ -108,8 +118,9 @@ final class Thread extends ChangeNotifier {
   int get unread => _unread;
 
   int? _lastSequence;
-  void sync(String input, List<Message> messages) {
-    final previous = _lastSequence;
+  bool get isOpen => _isOpen;
+  void sync(String input, List<Message> messages, {int? readThrough}) {
+    final previous = _lastSequence ?? readThrough;
     if (previous != null && !_isOpen) {
       _unread += messages
           .where((item) => !item.isUser && item.sequence > previous)

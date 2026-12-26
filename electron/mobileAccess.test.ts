@@ -245,6 +245,52 @@ onMac('isolates two live computers with identical bot names across disconnect an
   expect(await list(second)).toMatchObject({ bots: [bot] })
 })
 
+onMac('requires the exact v4 scopes even with a valid token, including both sides of a handoff', async () => {
+  const access = desktop()
+  const invite = await start(access)
+  const pending = post('/pair', { ...read, versions: [4, 3, 2, 1], invite, code, phone: 'Test' })
+  await vi.waitFor(() => expect(access.view().pending?.canWork).toBe(true))
+  access.answer(access.view().pending?.id, {
+    code,
+    botIds: ['chief'],
+    permissions: ['read', 'history', 'core', 'send', 'team', 'reports', 'handoff'],
+  })
+  const grant = MobileFrame.parse(await pending)
+  if (grant.kind !== 'grant') throw new Error('Missing grant')
+  expect(await post('/bots', { ...read, versions: [4, 3, 2, 1] }, grant.token)).toMatchObject({ protocol: 4 })
+  expect(await post('/bots', { ...read, versions: [3, 2, 1] }, grant.token)).toMatchObject({
+    protocol: 3,
+    permissions: ['read', 'send', 'handoff'],
+  })
+  const report = {
+    kind: 'handoff',
+    botId: 'chief',
+    operation: '0123456789abcdef0123456789abcdef',
+    text: 'Draft report',
+    work: { files: [] },
+  }
+  const inspect = { kind: 'inspect', section: 'history', botId: 'chief' }
+  for (const action of [report, inspect])
+    expect(await post('/action', action, grant.token)).toMatchObject({ kind: 'accepted' })
+  for (const action of [
+    { ...report, origin: 'hidden' },
+    { ...report, work: { files: ['doc'] } },
+    { ...report, work: { files: [], search: { query: 'test', destination: 'unknown' } } },
+    { ...inspect, section: 'file', id: 'doc' },
+    { ...inspect, section: 'versions', id: 'doc' },
+    { ...inspect, section: 'app', id: 'app' },
+    { ...inspect, section: 'web' },
+    { ...inspect, section: 'routines' },
+    { kind: 'toggle', botId: 'chief', id: 'routine', enabled: true },
+    { kind: 'amend', botId: 'chief', taskId: 'work', revision: 0, change: 'amend' },
+  ])
+    expect(await post('/action', action, grant.token)).toMatchObject({ error: 'denied' })
+  const id = access.view().phones[0].id
+  access.restrict(id, ['read'])
+  expect(() => access.restrict(id, ['read', 'history'])).toThrow()
+  expect(await post('/action', inspect, grant.token)).toMatchObject({ error: 'denied' })
+})
+
 onMac('negotiates handoff separately and keeps protocol two clients compatible', async () => {
   let id = 'a'.repeat(64)
   const access = desktop(home(), port, () => ({ label: 'example.org', id }))

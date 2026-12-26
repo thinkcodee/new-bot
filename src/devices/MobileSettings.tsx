@@ -1,6 +1,6 @@
 import { AnimatePresence } from 'motion/react'
 import { useState } from 'react'
-import type { Permissions } from '../../shared/mobileSession'
+import { extraPermissions, type Permissions } from '../../shared/mobileSession'
 import type { MobileBridge, MobileView } from '../../shared/mobile'
 import { strings } from '../../shared/strings'
 import { ipcErrorMessage } from '../ipcErrorMessage'
@@ -58,6 +58,31 @@ export function MobileSettings({ bridge }: { bridge: MobileBridge }) {
                 ...view.bots.filter((bot) => phone.botIds.includes(bot.id)).map((bot) => bot.name),
               ].join(' · ')}
             >
+              {phone.permissions?.length ? (
+                <details className="text-sm">
+                  <summary>{words.access}</summary>
+                  {phone.permissions.map((permission) => (
+                    <label key={permission} className="mt-2 flex gap-2">
+                      <input
+                        type="checkbox"
+                        checked
+                        onChange={() =>
+                          run(
+                            bridge.restrict(
+                              phone.id,
+                              permission === 'read'
+                                ? []
+                                : (phone.permissions?.filter((entry) => entry !== permission) ?? []),
+                            ),
+                          )
+                        }
+                      />
+                      {words[permission]}
+                    </label>
+                  ))}
+                  <p className="text-soft">{words.restrictHint}</p>
+                </details>
+              ) : null}
               <Button onClick={() => setRemoving(phone.id)}>{words.revoke}</Button>
             </SettingsRow>
           ))}
@@ -108,6 +133,7 @@ function Approval({ request, bots, answer }: Props) {
   const [permissions, setPermissions] = useState<Permissions>([])
   const choices: Permissions = ['read', 'send', 'stopReply', 'stopTask', 'decide']
   if (request.canHandoff) choices.push('handoff')
+  if (request.canWork) choices.push(...extraPermissions)
   const [code, setCode] = useState('')
   const [botIds, setBotIds] = useState<string[]>([])
   return (

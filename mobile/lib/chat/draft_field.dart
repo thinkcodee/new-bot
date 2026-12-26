@@ -10,13 +10,15 @@ class DraftField extends StatefulWidget {
     required this.botName,
     this.onChanged,
     this.status,
+    this.leading,
     this.actions = const [],
   });
   static BoxConstraints constraintsFor(BoxConstraints viewport) =>
-      BoxConstraints(maxHeight: viewport.maxHeight * .45);
+      BoxConstraints(maxHeight: viewport.maxHeight * .40);
 
   final ValueChanged<String>? onChanged;
   final String? status;
+  final Widget? leading;
   final List<Widget> actions;
   final Thread thread;
   final String botName;
@@ -54,6 +56,7 @@ class _DraftFieldState extends State<DraftField> {
           flex: 2,
           child: Row(
             children: [
+              ?widget.leading,
               Expanded(child: _input(context)),
               ...widget.actions,
               if (widget.actions.isNotEmpty) const SizedBox(width: 10),
@@ -68,7 +71,7 @@ class _DraftFieldState extends State<DraftField> {
     final strings = Strings.of(context);
     final soft = Palette.soft.resolveFrom(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+      padding: EdgeInsets.fromLTRB(widget.leading == null ? 16 : 0, 8, 6, 10),
       child: Semantics(
         label: strings.draft,
         child: ListenableBuilder(

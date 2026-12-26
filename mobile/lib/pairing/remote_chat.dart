@@ -1,7 +1,12 @@
+import 'package:new_bot_mobile/pairing/task_detail.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/draft_field.dart';
 import 'package:new_bot_mobile/devices/device.dart';
-import 'package:new_bot_mobile/devices/device_menu.dart';
+import 'package:new_bot_mobile/chat/chrome.dart';
+import 'package:new_bot_mobile/chat/panel.dart';
+import 'package:new_bot_mobile/chat/reading.dart';
+import 'package:new_bot_mobile/pairing/workspace.dart';
+import 'package:new_bot_mobile/pairing/report.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
@@ -29,7 +34,40 @@ class _RemoteChatState extends State<RemoteChat> {
   ComputerLink get link => widget.link;
   String get id => widget.bot.id;
   Message? quote;
-  bool failed = false;
+  int? citationGeneration;
+  bool failed = false, expanded = false, historical = false;
+  void _cite(int seq, String text) => setState(() {
+    historical = true;
+    citationGeneration = link.generation;
+    quote = (id: '$seq', sequence: seq, text: text, isUser: false);
+  });
+  Future<void> _more() async {
+    final strings = Strings.of(context);
+    final choice = await choose(context, [
+      if (can('history')) strings.searchChat,
+      if (canReport(link)) strings.report,
+      if (canReport(link) && link.can('team') && link.names.length > 1)
+        strings.team,
+      strings.panel,
+    ]);
+    if (!mounted || choice == null || !link.names.containsKey(id)) return;
+    if (choice == strings.team) {
+      final names = {
+        for (final row in link.names.entries)
+          if (row.key != id)
+            '@${row.value} · ${row.key}': Bot(row.key, row.value),
+      };
+      final bot = names[await choose(context, names.keys)];
+      if (!mounted || bot == null) return;
+      return report(context, link, bot, origin: id);
+    }
+    if (choice == strings.report) return report(context, link, widget.bot);
+    if (choice == strings.searchChat) {
+      return openHistory(context, link, widget.bot, cite: _cite);
+    }
+    showPanel(context, widget.bot, widget.device, link: link);
+  }
+
   bool can(String permission) =>
       (permission != 'send' || link.session?.recipient != null) &&
       link.session?.permissions.contains(permission) == true;
@@ -63,29 +101,66 @@ class _RemoteChatState extends State<RemoteChat> {
       listenable: link,
       builder: (context, child) {
         final data = link.session?.threads[id];
-        final citation = quote;
+        final citation = citationGeneration == link.generation ? quote : null;
         final messages = data?.messages ?? const <Message>[];
-        final selected = citation != null && messages.contains(citation)
+        final selected =
+            citation != null &&
+                data != null &&
+                (historical && can("history") || messages.contains(citation))
             ? citation
             : null;
         return CupertinoPageScaffold(
-          navigationBar: CupertinoNavigationBar(
-            middle: DeviceMenu(
-              devices: widget.devices,
-              current: widget.device,
-              onChanged: (device) => Navigator.pop(context, device),
-              child: Text(
-                '${link.names[id] ?? strings.offline} · ${widget.device.label(strings)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Font.name,
-              ),
-            ),
-          ),
           child: SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) => Column(
                 children: [
+                  ChatHeader(
+                    data == null ? Bot(id, strings.offline) : link.bot(id),
+                    widget.device,
+                    widget.devices,
+                    pending: data?.questions.length ?? 0,
+                    questions: () => setState(() => expanded = !expanded),
+                    panel: data == null
+                        ? null
+                        : () => showPanel(
+                            context,
+                            widget.bot,
+                            widget.device,
+                            link: link,
+                          ),
+                  ),
+                  if (expanded && data != null && data.questions.isNotEmpty)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: constraints.maxHeight * .4,
+                      ),
+                      child: Container(
+                        margin: const EdgeInsets.all(10),
+                        padding: const EdgeInsets.all(12),
+                        decoration: const BoxDecoration(
+                          color: CupertinoColors.black,
+                          borderRadius: cardRadius,
+                        ),
+                        child: SingleChildScrollView(
+                          child: Column(
+                            children: [
+                              for (final question in data.questions)
+                                _question(question, strings),
+                              if (can('history'))
+                                CupertinoButton(
+                                  onPressed: () => openHistory(
+                                    context,
+                                    link,
+                                    widget.bot,
+                                    questions: true,
+                                  ),
+                                  child: Text(strings.waitingForYou),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   Expanded(
                     child: data == null
                         ? Center(
@@ -117,11 +192,14 @@ class _RemoteChatState extends State<RemoteChat> {
                                   style: Font.body,
                                 ),
                               ],
-                              for (final question in data.questions)
-                                _question(question, strings),
+
                               for (final task in data.tasks)
                                 TaskProgress(
                                   task: task,
+                                  onOpen: can("history")
+                                      ? () =>
+                                            openTask(context, link, id, task.id)
+                                      : null,
                                   onStop: can('stopTask')
                                       ? () => _stop({
                                           'kind': 'stopTask',
@@ -130,69 +208,106 @@ class _RemoteChatState extends State<RemoteChat> {
                                       : null,
                                 ),
                               for (final message in messages.reversed)
-                                Align(
-                                  alignment: message.isUser
-                                      ? Alignment.centerRight
-                                      : Alignment.centerLeft,
-                                  child: Container(
-                                    margin: const EdgeInsets.symmetric(
-                                      vertical: 5,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 10,
-                                    ),
-                                    constraints: BoxConstraints(
-                                      maxWidth:
-                                          MediaQuery.sizeOf(context).width *
-                                          .82,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          (message.isUser
-                                                  ? Palette.ink
-                                                  : Palette.bubble)
-                                              .resolveFrom(context),
-                                      borderRadius: cardRadius,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          message.text,
-                                          style: Font.body.copyWith(
-                                            color:
-                                                (message.isUser
-                                                        ? Palette.surface
-                                                        : Palette.ink)
-                                                    .resolveFrom(context),
+                                Bubble(
+                                  message.text,
+                                  mine: message.isUser,
+                                  onHold: () async {
+                                    final snapshot = link.generation;
+                                    final result = await choose(context, [
+                                      strings.copyText,
+                                      if (can('send')) strings.quote,
+                                      strings.readFull,
+                                    ]);
+                                    if (!mounted ||
+                                        !link.names.containsKey(id) ||
+                                        snapshot != link.generation ||
+                                        result == null) {
+                                      return;
+                                    }
+                                    if (result == strings.copyText) {
+                                      copyText(message.text);
+                                      return;
+                                    }
+                                    if (result == strings.quote) {
+                                      setState(() {
+                                        citationGeneration = snapshot;
+                                        quote = message;
+                                        historical = false;
+                                      });
+                                      return;
+                                    }
+                                    await _perform(() async {
+                                      final grant = link.session?.grant;
+                                      final generation = link.generation;
+                                      final text = can('history')
+                                          ? (await link.inspect(
+                                              id,
+                                              'message',
+                                              id: '${message.sequence}',
+                                            )).items.single.body
+                                          : message.text;
+                                      if (mounted &&
+                                          grant == link.session?.grant) {
+                                        await page<void>(
+                                          this.context,
+                                          Reader(
+                                            widget.bot.name,
+                                            text,
+                                            guard: link,
+                                            valid: () =>
+                                                link.session?.grant == grant &&
+                                                generation == link.generation &&
+                                                link.can('read'),
                                           ),
-                                        ),
-                                        if (can('send'))
-                                          CupertinoButton(
-                                            padding: EdgeInsets.zero,
-                                            onPressed: () =>
-                                                setState(() => quote = message),
-                                            child: Text(
-                                              strings.quote,
-                                              style: Font.preview.copyWith(
-                                                color:
-                                                    (message.isUser
-                                                            ? Palette.surface
-                                                            : Palette.accent)
-                                                        .resolveFrom(context),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
+                                        );
+                                      }
+                                    });
+                                  },
                                 ),
-                              Text(strings.remoteHelp, style: Font.preview),
+                              if (can('history'))
+                                CupertinoButton(
+                                  onPressed: () => openHistory(
+                                    context,
+                                    link,
+                                    widget.bot,
+                                    cite: _cite,
+                                  ),
+                                  child: Text(strings.loadEarlier),
+                                ),
+                              Text(
+                                can("core")
+                                    ? strings.workPermission
+                                    : strings.remoteHelp,
+                                style: Font.preview,
+                              ),
                             ],
                           ),
                   ),
+                  if (data != null && link.queued(id).isNotEmpty)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${link.waiting(id) ? strings.remoteWaiting : strings.retainDraft} · ${link.queued(id)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Font.preview,
+                          ),
+                        ),
+                        CupertinoButton(
+                          padding: EdgeInsets.zero,
+                          onPressed: link.acting
+                              ? null
+                              : () => link.cancelQueue(id),
+                          child: Text(
+                            link.waiting(id)
+                                ? strings.cancelQueue
+                                : strings.restore,
+                            style: Font.preview,
+                          ),
+                        ),
+                      ],
+                    ),
                   if (selected != null)
                     Row(
                       children: [
@@ -221,6 +336,14 @@ class _RemoteChatState extends State<RemoteChat> {
                     ConstrainedBox(
                       constraints: DraftField.constraintsFor(constraints),
                       child: DraftField(
+                        leading: CupertinoButton(
+                          padding: EdgeInsets.zero,
+                          onPressed: _more,
+                          child: Icon(
+                            CupertinoIcons.plus_circle,
+                            semanticLabel: strings.moreActions,
+                          ),
+                        ),
                         status: failed ? strings.remoteFailure : null,
                         thread: thread,
                         botName: widget.bot.name,
@@ -236,10 +359,32 @@ class _RemoteChatState extends State<RemoteChat> {
                             padding: EdgeInsets.zero,
                             onPressed: link.acting
                                 ? null
+                                : data.reply != null && selected == null
+                                ? () => _perform(() async {
+                                    final draft = thread.draft;
+                                    if (link.queued(id).isNotEmpty &&
+                                        !link.waiting(id)) {
+                                      throw Problem.busy;
+                                    }
+                                    if (await confirm(
+                                          context,
+                                          strings.queueDraft,
+                                          [
+                                            link.session?.recipient ?? '',
+                                            draft,
+                                          ].join('\n'),
+                                        ) &&
+                                        mounted &&
+                                        thread.draft == draft) {
+                                      link.enqueue(id);
+                                    }
+                                  })
                                 : () => _perform(
                                     () => link.send(
                                       id,
                                       quote: selected?.sequence,
+                                      historical:
+                                          selected != null && historical,
                                     ),
                                   ),
                             child: Icon(
@@ -272,7 +417,10 @@ class _RemoteChatState extends State<RemoteChat> {
 
   Widget _question(Question question, Strings strings) => Column(
     children: [
-      Text(question.text, style: Font.name),
+      Text(
+        question.text,
+        style: Font.name.copyWith(color: CupertinoColors.white),
+      ),
       if (can('decide'))
         Wrap(
           children: [
@@ -282,7 +430,10 @@ class _RemoteChatState extends State<RemoteChat> {
                   onPressed: () => _perform(
                     () => link.send(id, question: question, answer: answer),
                   ),
-                  child: Text(answer),
+                  child: Text(
+                    answer,
+                    style: const TextStyle(color: CupertinoColors.white),
+                  ),
                 ),
             CupertinoButton(
               onPressed: () => _perform(
@@ -303,78 +454,5 @@ class _RemoteChatState extends State<RemoteChat> {
     if (await confirmStop(context) && mounted) {
       await _perform(() => _act(action));
     }
-  }
-}
-
-Future<bool> confirmStop(BuildContext context) async {
-  final strings = Strings.of(context);
-  return await showCupertinoDialog<bool>(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          title: Text(strings.stopConfirm),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(strings.cancel),
-            ),
-            CupertinoDialogAction(
-              isDestructiveAction: true,
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(strings.stop),
-            ),
-          ],
-        ),
-      ) ??
-      false;
-}
-
-class TaskProgress extends StatelessWidget {
-  const TaskProgress({super.key, required this.task, this.onStop});
-  final Progress task;
-  final VoidCallback? onStop;
-  @override
-  Widget build(BuildContext context) {
-    final strings = Strings.of(context);
-    final active = task.status == 'waiting' || task.status == 'running';
-    final status = task.stopping && active
-        ? strings.remoteStopping
-        : switch (task.status) {
-            'waiting' => strings.remoteWaiting,
-            'running' => strings.remoteRunning,
-            'done' => strings.remoteDone,
-            'failed' => strings.remoteFailed,
-            'stopped' => strings.remoteStopped,
-            _ => strings.remoteInterrupted,
-          };
-    return Container(
-      decoration: BoxDecoration(
-        color: Palette.surface.resolveFrom(context),
-        borderRadius: cardRadius,
-      ),
-      padding: const EdgeInsets.all(12),
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(task.title, style: Font.name),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  [
-                    status,
-                    if (task.step > 0) strings.progressStep(task.step),
-                  ].join(' · '),
-                  style: Font.preview,
-                ),
-              ),
-              if (active && !task.stopping && onStop != null)
-                CupertinoButton(onPressed: onStop, child: Text(strings.stop)),
-            ],
-          ),
-          if (task.result case final text?) Text(text, style: Font.body),
-        ],
-      ),
-    );
   }
 }
