@@ -270,7 +270,9 @@ class _HistoryState extends State<_History> {
       rows.add(message);
     }
     rows.addAll(remaining);
-    if (local?.active == bot.id) rows.add(Bubble(local!.sending, mine: true));
+    if (local?.active == bot.id) {
+      rows.add(Bubble(local!.sending, mine: true, bot: bot));
+    }
     if (widget.partial.isNotEmpty) {
       rows.add(Bubble(widget.partial, mine: false));
     }
@@ -304,6 +306,7 @@ class _HistoryState extends State<_History> {
                 message.text,
                 key: ValueKey(message.id),
                 mine: message.isUser,
+                bot: bot,
                 selected: selected.contains(message.sequence),
                 onHold: local == null
                     ? null

@@ -32,9 +32,7 @@ class _PhoneSettingsState extends State<PhoneSettings> {
     final strings = Strings.of(context);
     final runtime = widget.runtime;
     return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(
-        middle: Text(strings.phoneSettings),
-      ),
+      navigationBar: CupertinoNavigationBar(middle: Text(strings.localModel)),
       child: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(20),
@@ -77,24 +75,6 @@ class _PhoneSettingsState extends State<PhoneSettings> {
                 ],
               ),
             ),
-            const SizedBox(height: 30),
-            Text(strings.language, style: Font.name),
-            for (final option in <String?, String>{
-              null: strings.system,
-              'zh': strings.chinese,
-              'en': strings.english,
-            }.entries)
-              CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: () => _change(() => runtime.language(option.key)),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(option.value)),
-                    if (runtime.store.language == option.key)
-                      const Icon(CupertinoIcons.checkmark),
-                  ],
-                ),
-              ),
             if (failed) Text(strings.localError),
           ],
         ),

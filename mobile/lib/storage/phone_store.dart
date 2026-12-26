@@ -17,6 +17,8 @@ enum LocalEngine {
   final int grant;
 }
 
+typedef UsageBucket = ({String bot, int bucket, bool? task, int count});
+
 typedef Profile = ({
   String id,
   String name,
@@ -39,14 +41,14 @@ final class PhoneStore {
     final store = PhoneStore._(database, engine);
     try {
       final version = database.userVersion;
-      if (version > 5) throw NewerDatabase();
+      if (version > 6) throw NewerDatabase();
       if (version == 0 &&
           database
               .select("SELECT name FROM sqlite_master WHERE type='table'")
               .isNotEmpty) {
         throw const FormatException('Unrecognized database');
       }
-      if (version < 5) {
+      if (version < 6) {
         if (version > 0) {
           final target = File('$path.v$version');
           final backup = File(
@@ -73,21 +75,28 @@ final class PhoneStore {
           """);
             if (store.bots.isEmpty) throw const FormatException('Missing bots');
           }
-          if (version < 3) {
-            database.execute("""
+          if (version < 5) {
+            if (version < 3) {
+              database.execute("""
             CREATE TABLE remote(identity TEXT,bot TEXT,body TEXT NOT NULL,operation TEXT,request TEXT,PRIMARY KEY(identity,bot));
             CREATE TABLE labels(pin TEXT PRIMARY KEY,name TEXT NOT NULL);
           """);
-          }
-          if (version < 4) store.handoffs.create();
-          database.execute('''
+            }
+            if (version < 4) store.handoffs.create();
+            database.execute('''
           CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT,bot TEXT REFERENCES bots(id),kind TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
           CREATE INDEX my_notes ON notes(bot,id);
           CREATE TABLE options(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           ALTER TABLE handoffs ADD COLUMN anchor INTEGER;
           ALTER TABLE messages ADD COLUMN at INTEGER;
           ''');
-          database.userVersion = 5;
+          }
+          database.execute('''
+            ALTER TABLE messages ADD COLUMN task INTEGER;
+            CREATE INDEX recent_tasks ON messages(seq) WHERE task=1;
+            CREATE INDEX completed_usage ON messages(at,bot,task) WHERE sender=0;
+          ''');
+          database.userVersion = 6;
         });
       }
       database.execute('PRAGMA foreign_keys=ON');
@@ -267,11 +276,55 @@ final class PhoneStore {
         throw const FormatException('Invalid message'),
   ];
 
-  void finish(String id, String input, String reply) {
+  int get messageCount =>
+      _database.select('SELECT COUNT(*) AS n FROM messages').single['n'] as int;
+  int get noteCount =>
+      _database.select('SELECT COUNT(*) AS n FROM notes').single['n'] as int;
+  List<({String bot, int seq, String text})> recentTasks() => [
+    for (final row in _database.select(
+      'SELECT bot,seq,body FROM messages WHERE task=1 ORDER BY seq DESC LIMIT 40',
+    ))
+      if (row case {'bot': String id, 'seq': int seq, 'body': String text})
+        (bot: id, seq: seq, text: text),
+  ];
+
+  List<UsageBucket> usage({bool week = false, DateTime? now}) {
+    final current = (now ?? DateTime.now()).toUtc().add(
+      const Duration(hours: 8),
+    );
+    final start =
+        DateTime.utc(current.year, current.month, current.day)
+            .subtract(Duration(days: week ? 6 : 0, hours: 8))
+            .millisecondsSinceEpoch ~/
+        1000;
+    return [
+      for (final row in _database.select(
+        '''
+        SELECT bot,task,(at-?)/? AS bucket,count(*) AS n FROM messages
+        WHERE sender=0 AND at>=? AND at<? GROUP BY bot,task,bucket
+      ''',
+        [start, week ? 86400 : 14400, start, start + (week ? 7 : 1) * 86400],
+      ))
+        if (row case {
+          'bot': String id,
+          'bucket': int bucket,
+          'task': final task,
+          'n': int n,
+        })
+          (
+            bot: id,
+            bucket: bucket,
+            task: task == null ? null : task == 1,
+            count: n,
+          ),
+    ];
+  }
+
+  void finish(String id, String input, String reply, {bool task = false}) {
     _transaction(() {
       _database.execute(
-        'INSERT INTO messages(bot,sender,body,at) VALUES(?,1,?,unixepoch()),(?,0,?,unixepoch())',
-        [id, input, id, reply],
+        'INSERT INTO messages(bot,sender,body,at,task) VALUES(?,1,?,unixepoch(),NULL),(?,0,?,unixepoch(),?)',
+        [id, input, id, reply, task ? 1 : 0],
       );
       _database.execute("UPDATE bots SET draft='' WHERE id=? AND draft=?", [
         id,

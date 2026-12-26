@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/devices/device.dart';
+import 'package:new_bot_mobile/devices/bot_avatar.dart';
+import 'package:new_bot_mobile/runtime/phone_scope.dart';
 
 Future<T?> page<T>(BuildContext context, Widget child) =>
     Navigator.of(context).push(CupertinoPageRoute<T>(builder: (_) => child));
@@ -182,40 +185,54 @@ class Bubble extends StatelessWidget {
     required this.mine,
     this.onHold,
     this.selected = false,
+    this.bot,
   });
   final String text;
+  final Bot? bot;
   final bool mine, selected;
   final VoidCallback? onHold;
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onLongPress: onHold,
-    onTap: onHold,
-    child: Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * .83,
+  Widget build(BuildContext context) {
+    final colored =
+        mine && bot != null && PhoneScope.of(context)?.useBotColor == true;
+    final background = colored
+        ? bot!.tint(CupertinoTheme.brightnessOf(context))
+        : (mine ? Palette.ink : Palette.bubble).resolveFrom(context);
+    return GestureDetector(
+      onLongPress: onHold,
+      onTap: onHold,
+      child: Align(
+        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * .83,
+          ),
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+          decoration: BoxDecoration(
+            border: selected
+                ? Border.all(
+                    color: Palette.accent.resolveFrom(context),
+                    width: 2,
+                  )
+                : null,
+            borderRadius: cardRadius,
+            color: background,
+          ),
+          child: mine
+              ? Text(
+                  text,
+                  style: Font.body.copyWith(
+                    color: background.computeLuminance() > .18
+                        ? CupertinoColors.black
+                        : CupertinoColors.white,
+                  ),
+                )
+              : Reading(text),
         ),
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-        decoration: BoxDecoration(
-          border: selected
-              ? Border.all(color: Palette.accent.resolveFrom(context), width: 2)
-              : null,
-          borderRadius: cardRadius,
-          color: (mine ? Palette.ink : Palette.bubble).resolveFrom(context),
-        ),
-        child: mine
-            ? Text(
-                text,
-                style: Font.body.copyWith(
-                  color: Palette.canvas.resolveFrom(context),
-                ),
-              )
-            : Reading(text),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class Reading extends StatelessWidget {

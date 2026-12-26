@@ -28,7 +28,45 @@ final class PhoneRuntime extends ChangeNotifier {
   final PhoneStore store;
   final Device phone = Device.phone();
   final Stream<String> Function(String) _generate;
+  DateTime? _restoreBy(String id) {
+    final stamp = int.tryParse(store.option('restoreBy/$id') ?? '');
+    return stamp == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(stamp, isUtc: true);
+  }
+
+  List<({Bot bot, DateTime until})> get recoverable => [
+    for (final profile in store.bots)
+      if (_restoreBy(profile.id) case final until?
+          when until.isAfter(DateTime.now()))
+        (bot: Bot(profile.id, profile.name), until: until),
+  ];
+  bool dismiss(String id) {
+    if (id == 'chief' ||
+        active == id ||
+        recipient(id) != null ||
+        _restoreBy(id) != null ||
+        store.handoffs.forBot(id).any(isPending)) {
+      return false;
+    }
+    change(
+      'restoreBy/$id',
+      DateTime.now()
+          .add(const Duration(days: 7))
+          .millisecondsSinceEpoch
+          .toString(),
+    );
+    return true;
+  }
+
+  void restore(String id) {
+    if (recoverable.any((item) => item.bot.id == id)) {
+      change('restoreBy/$id', '');
+    }
+  }
+
   List<Bot> get bots => store.bots
+      .where((profile) => _restoreBy(profile.id) == null)
       .map(
         (row) => Bot(
           row.id,
@@ -39,6 +77,8 @@ final class PhoneRuntime extends ChangeNotifier {
         ),
       )
       .toList();
+  late bool useBotColor = store.option('bubble') == 'bot';
+  bool shortTask = false;
   String? active;
   String? failureBot;
   LocalFailure? failure;
@@ -83,6 +123,7 @@ final class PhoneRuntime extends ChangeNotifier {
 
   void change(String key, String value) {
     store.setOption(key, value);
+    if (key == 'bubble') useBotColor = value == 'bot';
     notifyListeners();
   }
 
@@ -129,7 +170,7 @@ final class PhoneRuntime extends ChangeNotifier {
   }
 
   Future<void> send(String id, {bool task = false}) async {
-    if (active != null) return;
+    if (active != null || _restoreBy(id) != null) return;
     final thread = phone.thread(Bot(id, ''));
     final input = thread.draft;
     if (input.trim().isEmpty) return;
@@ -164,6 +205,7 @@ final class PhoneRuntime extends ChangeNotifier {
     }
     if (prompt.length > 12000) return _failed(id, LocalFailure.tooLong);
     sending = input;
+    shortTask = task;
     active = id;
     failure = null;
     partial = '';
@@ -196,7 +238,7 @@ final class PhoneRuntime extends ChangeNotifier {
       if (_generation != generation || !ready(id)) return;
       if (partial.trim().isEmpty) throw LocalFailure.unavailable;
       try {
-        store.finish(id, input, partial);
+        store.finish(id, input, partial, task: task);
         if (image != null && store.option('image/$id') == image) {
           store.setOption('image/$id', '');
         }

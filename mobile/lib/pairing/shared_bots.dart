@@ -17,111 +17,7 @@ class SharedBots extends StatelessWidget {
   final List<Device> devices;
   final ValueChanged<Device> onChanged;
 
-  Future<void> _rename(BuildContext context) async {
-    final strings = Strings.of(context);
-    var input = link.computer?.name ?? '';
-    final name = await showCupertinoDialog<String>(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: Text(strings.rename),
-        content: CupertinoTextField(
-          placeholder: input,
-          onChanged: (value) => input = value,
-          maxLength: 40,
-          autofocus: true,
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context),
-            child: Text(strings.cancel),
-          ),
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context, input),
-            child: Text(strings.save),
-          ),
-        ],
-      ),
-    );
-    if (name == null || !context.mounted) return;
-    try {
-      link.rename(name);
-    } on Exception {
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          content: Text(strings.localError),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.pop(context),
-              child: Text(strings.done),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-
-  Future<void> _chat(BuildContext context, String id, String name) async {
-    final device = link.computer;
-    if (device == null) return;
-    final bot = link.bot(id);
-    final thread = link.openChat(bot);
-    final next = await Navigator.of(context).push(
-      CupertinoPageRoute<Device>(
-        builder: (_) =>
-            RemoteChat(link: link, device: device, devices: devices, bot: bot),
-      ),
-    );
-    if (!context.mounted) return;
-    thread.close();
-    if (next != null) onChanged(next);
-  }
-
   final ComputerLink link;
-
-  Future<void> _forget(BuildContext context) async {
-    final strings = Strings.of(context);
-    final confirmed = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: Text(strings.forget),
-        content: Text(
-          link.computer?.isOnline == true
-              ? strings.forgetPrompt
-              : strings.forgetOffline,
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.cancel),
-          ),
-          CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.forget),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    final navigator = Navigator.of(context);
-    final removed = await link.forget();
-    if (!removed && navigator.mounted && link.computer == null) {
-      await showCupertinoDialog<void>(
-        context: navigator.context,
-        builder: (context) => CupertinoAlertDialog(
-          content: Text(strings.notConfirmed),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.pop(context),
-              child: Text(strings.done),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
@@ -143,7 +39,7 @@ class SharedBots extends StatelessWidget {
               ),
               CupertinoButton(
                 padding: EdgeInsets.zero,
-                onPressed: () => _rename(context),
+                onPressed: () => renameComputer(context, link),
                 child: Icon(
                   CupertinoIcons.pencil,
                   semanticLabel: strings.rename,
@@ -151,7 +47,9 @@ class SharedBots extends StatelessWidget {
               ),
               CupertinoButton(
                 padding: EdgeInsets.zero,
-                onPressed: link.busy ? null : () => _forget(context),
+                onPressed: link.busy
+                    ? null
+                    : () => forgetComputer(context, link),
                 child: Text(strings.forget, style: Font.preview),
               ),
             ],
@@ -183,7 +81,13 @@ class SharedBots extends StatelessWidget {
             CupertinoButton(
               key: ValueKey(bot.key),
               onPressed: readable
-                  ? () => _chat(context, bot.key, bot.value)
+                  ? () => openRemoteChat(
+                      context,
+                      link,
+                      devices,
+                      onChanged,
+                      bot.key,
+                    )
                   : null,
               padding: EdgeInsets.zero,
               child: Container(
@@ -224,6 +128,123 @@ class SharedBots extends StatelessWidget {
               ),
             ),
       ],
+    );
+  }
+}
+
+Future<void> renameComputer(BuildContext context, ComputerLink link) async {
+  final strings = Strings.of(context);
+  var input = link.computer?.name ?? '';
+  final name = await showCupertinoDialog<String>(
+    context: context,
+    builder: (context) => CupertinoAlertDialog(
+      title: Text(strings.rename),
+      content: CupertinoTextField(
+        placeholder: input,
+        onChanged: (value) => input = value,
+        maxLength: 40,
+        autofocus: true,
+      ),
+      actions: [
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(context, input),
+          child: Text(strings.save),
+        ),
+      ],
+    ),
+  );
+  if (name == null || !context.mounted) return;
+  try {
+    link.rename(name);
+  } on Exception {
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        content: Text(strings.localError),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context),
+            child: Text(strings.done),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> openRemoteChat(
+  BuildContext context,
+  ComputerLink link,
+  List<Device> devices,
+  ValueChanged<Device> onChanged,
+  String id, {
+  bool questions = false,
+}) async {
+  final device = link.computer;
+  if (device == null || !link.can('read') || !link.names.containsKey(id)) {
+    return;
+  }
+  final bot = link.bot(id);
+  final thread = link.openChat(bot);
+  final next = await Navigator.of(context).push(
+    CupertinoPageRoute<Device>(
+      builder: (_) => RemoteChat(
+        link: link,
+        device: device,
+        devices: devices,
+        bot: bot,
+        showQuestions: questions,
+      ),
+    ),
+  );
+  if (!context.mounted) return;
+  thread.close();
+  if (next != null) onChanged(next);
+}
+
+Future<void> forgetComputer(BuildContext context, ComputerLink link) async {
+  final strings = Strings.of(context);
+  final confirmed = await showCupertinoDialog<bool>(
+    context: context,
+    builder: (context) => CupertinoAlertDialog(
+      title: Text(strings.forget),
+      content: Text(
+        link.computer?.isOnline == true
+            ? strings.forgetPrompt
+            : strings.forgetOffline,
+      ),
+      actions: [
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(strings.cancel),
+        ),
+        CupertinoDialogAction(
+          isDestructiveAction: true,
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(strings.forget),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  final navigator = Navigator.of(context);
+  final removed = await link.forget();
+  if (!removed && navigator.mounted && link.computer == null) {
+    await showCupertinoDialog<void>(
+      context: navigator.context,
+      builder: (context) => CupertinoAlertDialog(
+        content: Text(strings.notConfirmed),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context),
+            child: Text(strings.done),
+          ),
+        ],
+      ),
     );
   }
 }

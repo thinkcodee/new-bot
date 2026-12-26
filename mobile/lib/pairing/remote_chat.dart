@@ -21,8 +21,10 @@ class RemoteChat extends StatefulWidget {
     required this.bot,
     required this.device,
     required this.devices,
+    this.showQuestions = false,
   });
   final ComputerLink link;
+  final bool showQuestions;
   final Device device;
   final Bot bot;
   final List<Device> devices;
@@ -35,7 +37,8 @@ class _RemoteChatState extends State<RemoteChat> {
   String get id => widget.bot.id;
   Message? quote;
   int? citationGeneration;
-  bool failed = false, expanded = false, historical = false;
+  bool failed = false, historical = false;
+  late bool expanded = widget.showQuestions;
   void _cite(int seq, String text) => setState(() {
     historical = true;
     citationGeneration = link.generation;
@@ -211,6 +214,7 @@ class _RemoteChatState extends State<RemoteChat> {
                                 Bubble(
                                   message.text,
                                   mine: message.isUser,
+                                  bot: widget.bot,
                                   onHold: () async {
                                     final snapshot = link.generation;
                                     final result = await choose(context, [

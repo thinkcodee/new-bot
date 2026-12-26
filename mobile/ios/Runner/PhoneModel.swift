@@ -37,6 +37,11 @@ final class PhoneModel: NSObject, FlutterStreamHandler {
     FlutterMethodChannel(name: "newbot/phone", binaryMessenger: messenger)
       .setMethodCallHandler { call, reply in
         switch call.method {
+        case "version":
+          let bundle = Bundle.main
+          let name = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+          let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+          reply("\(name) (\(build))")
         case "database":
           do {
             var folder = try FileManager.default.url(for: .applicationSupportDirectory,

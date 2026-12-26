@@ -1,6 +1,10 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 abstract final class Palette {
+  static const side = CupertinoDynamicColor.withBrightness(
+    color: Color(0xfff3f3f3),
+    darkColor: Color(0xff171717),
+  );
   static const canvas = CupertinoDynamicColor.withBrightness(
     color: Color(0xfffafafa),
     darkColor: Color(0xff1c1c1c),

@@ -1,91 +1,230 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:new_bot_mobile/storage/phone_store.dart';
-import 'package:new_bot_mobile/chat/chrome.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
-import 'package:new_bot_mobile/runtime/phone_runtime.dart';
-import 'package:new_bot_mobile/pairing/remote_chat.dart';
-import 'package:new_bot_mobile/pairing/computer_link.dart';
-import 'package:new_bot_mobile/handoff/handoffs.dart';
+import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/device_menu.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
+import 'package:new_bot_mobile/handoff/handoffs.dart';
+import 'package:new_bot_mobile/pairing/computer_link.dart';
+import 'package:new_bot_mobile/pairing/shared_bots.dart';
+import 'package:new_bot_mobile/pairing/task_detail.dart';
+import 'package:new_bot_mobile/runtime/phone_scope.dart';
+import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/storage/phone_store.dart';
 import 'package:new_bot_mobile/theme.dart';
 
-Future<void> showActivity(
-  BuildContext context,
-  PhoneRuntime local,
-  Handoffs? jobs,
-  List<ComputerLink> links,
-  List<Device> devices,
-  ValueChanged<Bot> open,
-) async {
-  final strings = Strings.of(context);
-  await page<void>(
-    context,
-    CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(middle: Text(strings.allDevices)),
-      child: SafeArea(
-        child: ListenableBuilder(
-          listenable: Listenable.merge([local, jobs, ...links]),
-          builder: (context, child) => ListView(
-            padding: const EdgeInsets.all(14),
-            children: [
-              for (final bot in local.bots)
-                for (final job in jobs?.forBot(bot.id) ?? const <Handoff>[])
-                  RowEntry(
-                    job.target.label,
-                    subtitle: job.task?.result ?? job.text,
-                    open: () {
-                      open(bot);
+enum _Filter { all, decisions, tasks }
+
+class Activity extends StatefulWidget {
+  const Activity({
+    super.key,
+    required this.jobs,
+    required this.links,
+    required this.devices,
+    required this.openLocal,
+    required this.select,
+  });
+  final Handoffs? jobs;
+  final List<ComputerLink> links;
+  final List<Device> devices;
+  final ValueChanged<Bot> openLocal;
+  final ValueChanged<Device> select;
+  @override
+  State<Activity> createState() => _ActivityState();
+}
+
+class _ActivityState extends State<Activity> {
+  _Filter filter = _Filter.all;
+  @override
+  Widget build(BuildContext context) {
+    final s = Strings.of(context);
+    final local = PhoneScope.of(context)!;
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.jobs, ...widget.links]),
+      builder: (context, _) {
+        final decisions = <Widget>[],
+            running = <Widget>[],
+            finished = <Widget>[];
+        final bots = {for (final b in local.bots) b.id: b};
+        final received = <(String, String, String, String)>{};
+        Widget row(Bot bot, String title, String detail, VoidCallback open) =>
+            Entry(
+              title,
+              leading: BotAvatar(bot, size: 34),
+              subtitle: detail,
+              open: open,
+            );
+        if (local.active case final id?) {
+          final bot = bots[id];
+          if (bot != null) {
+            running.add(
+              row(
+                bot,
+                local.sending,
+                '${s.phone} · ${bot.label(s)} · ${s.remoteRunning}',
+                () => widget.openLocal(bot),
+              ),
+            );
+          }
+        }
+        for (final bot in bots.values) {
+          for (final job in widget.jobs?.forBot(bot.id) ?? const <Handoff>[]) {
+            final task = job.task;
+            if (task != null) {
+              received.add((
+                job.target.pin,
+                job.target.grant,
+                job.target.bot,
+                task.id,
+              ));
+            }
+            final status = task == null
+                ? s.handoffCheck
+                : progressLabel(s, task);
+            (isPending(job) ? running : finished).add(
+              row(
+                bot,
+                job.text,
+                '$status · ${job.target.label}',
+                () => widget.openLocal(bot),
+              ),
+            );
+          }
+        }
+        for (final link in widget.links) {
+          final device = link.computer, session = link.session;
+          if (device == null || session == null || !link.can('read')) continue;
+          for (final item in session.threads.entries) {
+            final bot = link.bot(item.key);
+            final source = '${device.label(s)} · ${bot.label(s)}';
+            void chat({bool questions = false}) => openRemoteChat(
+              context,
+              link,
+              widget.devices,
+              widget.select,
+              bot.id,
+              questions: questions,
+            );
+            final thread = item.value;
+            if (thread.questions.isNotEmpty) {
+              decisions.add(
+                row(
+                  bot,
+                  thread.questions.first.text,
+                  source,
+                  () => chat(questions: true),
+                ),
+              );
+            }
+            for (final task in thread.tasks) {
+              if (received.contains((
+                device.id,
+                session.grant,
+                bot.id,
+                task.id,
+              ))) {
+                continue;
+              }
+              final active =
+                  task.status == 'waiting' || task.status == 'running';
+              (active ? running : finished).add(
+                row(bot, task.title, '${progressLabel(s, task)} · $source', () {
+                  if (link.session?.grant != session.grant) return;
+                  if (link.can('history')) {
+                    openTask(context, link, bot.id, task.id);
+                  } else {
+                    chat();
+                  }
+                }),
+              );
+            }
+          }
+        }
+        for (final task in local.store.recentTasks()) {
+          final bot = bots[task.bot];
+          if (bot != null) {
+            finished.add(
+              row(
+                bot,
+                task.text,
+                '${s.remoteDone} · ${s.phone} · ${bot.label(s)}',
+                () => page<void>(context, Reader(bot.label(s), task.text)),
+              ),
+            );
+          }
+        }
+        final visible = [
+          if (filter != _Filter.tasks && decisions.isNotEmpty)
+            Section(
+              decisions,
+              label: filter == _Filter.all ? s.waitingForYou : null,
+              inset: 60,
+            ),
+          if (filter != _Filter.decisions) ...[
+            if (running.isNotEmpty) Section(running, inset: 60),
+            if (finished.isNotEmpty) Section(finished, inset: 60),
+          ],
+        ];
+        return Column(
+          children: [
+            PageTitle(s.recent),
+            Expanded(
+              child: ListView(
+                key: const PageStorageKey('activity'),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                children: [
+                  Options(
+                    {
+                      _Filter.all: s.all,
+                      _Filter.decisions: s.waitingForYou,
+                      _Filter.tasks: s.tasks,
                     },
+                    filter,
+                    (value) => setState(() => filter = value),
                   ),
-              for (final link in links)
-                if (link.computer case final device?) ...[
-                  Text(device.label(strings), style: Font.name),
-                  if (link.session == null) Text(strings.offline),
-                  for (final entry in link.names.entries)
-                    if (link.session?.threads[entry.key] case final thread?)
-                      RowEntry(
-                        entry.value,
-                        subtitle: [
-                          strings.deviceWork(
-                            thread.tasks
-                                .where(
-                                  (task) =>
-                                      task.status == 'running' ||
-                                      task.status == 'waiting',
-                                )
-                                .length,
-                            thread.questions.length,
-                          ),
-                          if (thread.tasks.isNotEmpty)
-                            thread.tasks.first.result ??
-                                thread.tasks.first.title,
-                        ].join(' · '),
-                        open: () async {
-                          final thread = link.openChat(link.bot(entry.key));
-                          await page<Device>(
-                            context,
-                            RemoteChat(
-                              link: link,
-                              device: device,
-                              devices: devices,
-                              bot: link.bot(entry.key),
-                            ),
-                          );
-                          thread.close();
-                        },
+                  if (visible.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 52,
+                        horizontal: 18,
                       ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            CupertinoIcons.waveform_path_ecg,
+                            size: 36,
+                            color: Palette.soft.resolveFrom(context),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            switch (filter) {
+                              _Filter.all => s.noActivity,
+                              _Filter.decisions => s.noQuestions,
+                              _Filter.tasks => s.noTasks,
+                            },
+                            style: Font.name,
+                            textAlign: TextAlign.center,
+                          ),
+                          if (filter == _Filter.all) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              s.activityHint,
+                              style: Font.preview.copyWith(
+                                color: Palette.soft.resolveFrom(context),
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ...visible,
                 ],
-              if (links.every((link) => link.computer == null) &&
-                  local.bots.every(
-                    (bot) => jobs?.forBot(bot.id).isEmpty ?? true,
-                  ))
-                Text(strings.noItems),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }

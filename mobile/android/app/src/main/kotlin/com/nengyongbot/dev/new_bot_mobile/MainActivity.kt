@@ -74,6 +74,13 @@ class MainActivity : FlutterActivity() {
         EventChannel(messenger, "newbot/localReply").setStreamHandler(model)
         MethodChannel(messenger, "newbot/phone").setMethodCallHandler { call, result ->
             when (call.method) {
+                "version" -> {
+                    @Suppress("DEPRECATION")
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    @Suppress("DEPRECATION")
+                    val build = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode
+                    result.success("${info.versionName} ($build)")
+                }
                 "database" -> result.success(File(noBackupFilesDir, "phone.db").absolutePath)
                 "available" -> model.available(result)
                 else -> result.notImplemented()

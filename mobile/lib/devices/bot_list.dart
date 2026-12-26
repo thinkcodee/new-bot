@@ -1,3 +1,5 @@
+import 'package:new_bot_mobile/devices/navigation.dart';
+import 'package:new_bot_mobile/settings/settings_page.dart';
 import 'package:new_bot_mobile/devices/activity.dart';
 import 'package:new_bot_mobile/devices/bot_row.dart';
 import 'package:new_bot_mobile/chat/chrome.dart';
@@ -94,8 +96,8 @@ class _BotListState extends State<BotList> {
     super.dispose();
   }
 
-  Future<void> _open(Bot bot) async {
-    final device = current;
+  Future<void> _open(Bot bot, {Device? from}) async {
+    final device = from ?? current;
     final thread = device.thread(bot)..open();
     final route = _ChatRoute(
       reduceMotion: MediaQuery.disableAnimationsOf(context),
@@ -121,6 +123,7 @@ class _BotListState extends State<BotList> {
     PhoneScope.of(context)?.store.setOption('device', device.id);
     setState(() {
       current = device;
+      tab = HomeTab.bots;
       query = null;
     });
   }
@@ -131,9 +134,27 @@ class _BotListState extends State<BotList> {
       group == 'pin' ? strings.unpinBot : strings.pinBot,
       group == 'archive' ? strings.restore : strings.archive,
       strings.editBot,
+      if (bot.id != 'chief') strings.trashBot,
     ], title: bot.label(strings));
     if (!mounted || result == null) return;
     if (result == strings.editBot) return editProfile(context, local, bot);
+    if (result == strings.trashBot) {
+      if (local.recipient(bot.id) != null) {
+        await notice(context, strings.disconnectBeforeTrash);
+        return;
+      }
+      if (await confirm(
+            context,
+            strings.trashBot,
+            [bot.label(strings), strings.trashHelp].join('\n'),
+          ) &&
+          mounted) {
+        if (!local.dismiss(bot.id) && mounted) {
+          await notice(context, strings.trashBusy);
+        }
+      }
+      return;
+    }
     local.change(
       'placement/${bot.id}',
       result == strings.pinBot
@@ -144,17 +165,14 @@ class _BotListState extends State<BotList> {
     );
   }
 
-  Future<void> _recent(PhoneRuntime local) => showActivity(
-    context,
-    local,
-    widget.handoffs,
-    widget.links,
-    devices,
-    (bot) {
-      _select(phone);
-      _open(bot);
-    },
-  );
+  HomeTab tab = HomeTab.bots;
+  void _changeTab(HomeTab target) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      tab = target;
+      query = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -167,7 +185,7 @@ class _BotListState extends State<BotList> {
         .where((item) => item.computer == current)
         .firstOrNull;
     final ink = Palette.ink.resolveFrom(context);
-    final bots = current.isLocal ? local?.bots ?? Bot.values : Bot.values;
+    late final bots = current.isLocal ? local?.bots ?? Bot.values : Bot.values;
     String group(Bot bot) =>
         local?.store.option('placement/${bot.id}') ??
         (bot.id == 'chief' || bot.id == 'secretary' ? 'pin' : 'normal');
@@ -180,8 +198,6 @@ class _BotListState extends State<BotList> {
           : await choose(context, [
               strings.createBot,
               if (next != null) strings.connectComputer,
-              strings.allDevices,
-              strings.phoneSettings,
             ]);
       if (!context.mounted) return;
       if (choice == strings.connectComputer && next != null) {
@@ -194,270 +210,276 @@ class _BotListState extends State<BotList> {
         await page<void>(context, EditBot(runtime: local));
       }
       if (!context.mounted) return;
-      if (choice == strings.phoneSettings) {
-        await page<void>(context, PhoneSettings(runtime: local));
-      }
-      if (choice == strings.allDevices) await _recent(local);
     }
 
-    return CupertinoPageScaffold(
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 6, bottom: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          children: [
-                            Text(
-                              strings.appName,
-                              style: Font.title.copyWith(fontSize: 22),
-                            ),
-                            const SizedBox(width: 12),
-                            DeviceMenu(
-                              devices: devices,
-                              current: current,
-                              onChanged: _select,
-                              activity: local == null
-                                  ? null
-                                  : () => _recent(local),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(current.icon, size: 15, color: ink),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    current.label(strings),
-                                    style: Font.preview.copyWith(color: ink),
-                                  ),
-                                  Icon(
-                                    CupertinoIcons.chevron_down,
-                                    size: 12,
-                                    color: ink,
-                                  ),
-                                ],
+    Widget list() => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      children: [
+                        Text(
+                          strings.appName,
+                          style: Font.title.copyWith(fontSize: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        DeviceMenu(
+                          devices: devices,
+                          current: current,
+                          onChanged: _select,
+                          activity: local == null
+                              ? null
+                              : () => _changeTab(HomeTab.activity),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(current.icon, size: 15, color: ink),
+                              const SizedBox(width: 4),
+                              Text(
+                                current.label(strings),
+                                style: Font.preview.copyWith(color: ink),
+                              ),
+                              Icon(
+                                CupertinoIcons.chevron_down,
+                                size: 12,
+                                color: ink,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                ?widget.action,
+                if (local != null)
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: () =>
+                        setState(() => query = query == null ? '' : null),
+                    child: Icon(
+                      query == null
+                          ? CupertinoIcons.search
+                          : CupertinoIcons.xmark,
+                      color: ink,
+                      size: 22,
+                      semanticLabel: strings.search,
+                    ),
+                  ),
+                if (next case final link? when link.needsUnlock)
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: link.busy ? null : link.restore,
+                    child: Text(strings.retry),
+                  )
+                else if (next != null || local != null)
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: plus,
+                    child: Icon(
+                      CupertinoIcons.plus,
+                      color: ink,
+                      semanticLabel: local == null
+                          ? strings.connectComputer
+                          : widget.links.isEmpty
+                          ? strings.createBot
+                          : strings.moreActions,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (next?.needsUnlock == true)
+            Text(strings.storage, style: Font.preview),
+          if (query != null)
+            CupertinoSearchTextField(
+              autofocus: true,
+              placeholder: strings.search,
+              onChanged: (value) => setState(() => query = value),
+            ),
+          Expanded(
+            child: selected != null && term.isEmpty
+                ? SharedBots(
+                    link: selected,
+                    devices: devices,
+                    onChanged: _select,
+                  )
+                : ListView(
+                    key: PageStorageKey(current.id),
+                    padding: const EdgeInsets.only(top: 8),
+                    children: [
+                      if (selected != null) ...[
+                        for (final entry in selected.names.entries)
+                          if (selected.can('read'))
+                            RowEntry(
+                              entry.value,
+                              subtitle: selected
+                                  .session
+                                  ?.threads[entry.key]
+                                  ?.messages
+                                  .where(
+                                    (row) =>
+                                        row.text.toLowerCase().contains(term),
+                                  )
+                                  .firstOrNull
+                                  ?.text,
+                              open: () => openHistory(
+                                context,
+                                selected,
+                                Bot(entry.key, entry.value),
+                                initial: term,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    ?widget.action,
-                    if (local != null)
-                      CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: () =>
-                            setState(() => query = query == null ? '' : null),
-                        child: Icon(
-                          query == null
-                              ? CupertinoIcons.search
-                              : CupertinoIcons.xmark,
-                          color: ink,
-                          size: 22,
-                          semanticLabel: strings.search,
-                        ),
-                      ),
-                    if (next case final link? when link.needsUnlock)
-                      CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: link.busy ? null : link.restore,
-                        child: Text(strings.retry),
-                      )
-                    else if (next != null || local != null)
-                      CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: plus,
-                        child: Icon(
-                          CupertinoIcons.plus,
-                          color: ink,
-                          semanticLabel: local == null
-                              ? strings.connectComputer
-                              : widget.links.isEmpty
-                              ? strings.createBot
-                              : strings.moreActions,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (next?.needsUnlock == true)
-                Text(strings.storage, style: Font.preview),
-              if (query != null)
-                CupertinoSearchTextField(
-                  autofocus: true,
-                  placeholder: strings.search,
-                  onChanged: (value) => setState(() => query = value),
-                ),
-              Expanded(
-                child: selected != null && term.isEmpty
-                    ? SharedBots(
-                        link: selected,
-                        devices: devices,
-                        onChanged: _select,
-                      )
-                    : ListView(
-                        key: ValueKey(current.id),
-                        padding: const EdgeInsets.only(top: 8),
-                        children: [
-                          if (selected != null) ...[
-                            for (final entry in selected.names.entries)
-                              if (selected.can('read'))
-                                RowEntry(
-                                  entry.value,
-                                  subtitle: selected
-                                      .session
-                                      ?.threads[entry.key]
-                                      ?.messages
-                                      .where(
-                                        (row) => row.text
-                                            .toLowerCase()
-                                            .contains(term),
-                                      )
-                                      .firstOrNull
-                                      ?.text,
-                                  open: () => openHistory(
-                                    context,
-                                    selected,
-                                    Bot(entry.key, entry.value),
-                                    initial: term,
-                                  ),
-                                ),
-                          ] else if (term.isNotEmpty && local != null) ...[
-                            for (final bot in bots) ...[
-                              if (bot
-                                  .label(strings)
-                                  .toLowerCase()
-                                  .contains(term))
-                                RowEntry(
+                      ] else if (term.isNotEmpty && local != null) ...[
+                        for (final bot in bots) ...[
+                          if (bot.label(strings).toLowerCase().contains(term))
+                            RowEntry(
+                              bot.label(strings),
+                              open: () => _open(bot),
+                            ),
+                          for (final note in local.store.notes(
+                            bot.id,
+                            query: term,
+                          ))
+                            RowEntry(
+                              note.body,
+                              subtitle:
+                                  '${bot.label(strings)} · ${strings.library}',
+                              open: () => openNote(context, local, bot, note),
+                            ),
+                          for (final message
+                              in local.store
+                                  .history(bot.id, query: term)
+                                  .reversed)
+                            RowEntry(
+                              message.text,
+                              subtitle:
+                                  '${bot.label(strings)} · #${message.sequence}',
+                              open: () => page<void>(
+                                context,
+                                Reader(
                                   bot.label(strings),
-                                  open: () => _open(bot),
-                                ),
-                              for (final note in local.store.notes(
-                                bot.id,
-                                query: term,
-                              ))
-                                RowEntry(
-                                  note.body,
-                                  subtitle:
-                                      '${bot.label(strings)} · ${strings.library}',
-                                  open: () =>
-                                      openNote(context, local, bot, note),
-                                ),
-                              for (final message
-                                  in local.store
-                                      .history(bot.id, query: term)
-                                      .reversed)
-                                RowEntry(
                                   message.text,
-                                  subtitle:
-                                      '${bot.label(strings)} · #${message.sequence}',
-                                  open: () => page<void>(
-                                    context,
-                                    Reader(
-                                      bot.label(strings),
-                                      message.text,
-                                      actions: [
-                                        CupertinoButton(
-                                          onPressed: () => localActions(
-                                            context,
-                                            local,
-                                            bot,
-                                            widget.handoffs,
-                                            content: message.text,
-                                          ),
-                                          child: Text(strings.moreActions),
-                                        ),
-                                      ],
+                                  actions: [
+                                    CupertinoButton(
+                                      onPressed: () => localActions(
+                                        context,
+                                        local,
+                                        bot,
+                                        widget.handoffs,
+                                        content: message.text,
+                                      ),
+                                      child: Text(strings.moreActions),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                            ],
-                          ] else ...[
-                            for (final key in ['pin', 'normal', 'archive'])
-                              if (bots.any((bot) => group(bot) == key)) ...[
-                                if (key != 'pin' ||
-                                    !bots.any((bot) => group(bot) == 'normal'))
-                                  CupertinoButton(
-                                    padding: EdgeInsets.zero,
-                                    onPressed: () => setState(() {
-                                      if (!collapsed.remove(key)) {
-                                        collapsed.add(key);
-                                      }
-                                    }),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          collapsed.contains(key)
-                                              ? CupertinoIcons.chevron_right
-                                              : CupertinoIcons.chevron_down,
-                                          size: 12,
-                                          color: Palette.soft.resolveFrom(
-                                            context,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          key == 'archive'
-                                              ? strings.archive
-                                              : strings.bots,
-                                          style: Font.detail.copyWith(
-                                            color: Palette.soft.resolveFrom(
-                                              context,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                              ),
+                            ),
+                        ],
+                      ] else ...[
+                        for (final key in ['pin', 'normal', 'archive'])
+                          if (bots.any((bot) => group(bot) == key)) ...[
+                            if (key != 'pin' ||
+                                !bots.any((bot) => group(bot) == 'normal'))
+                              CupertinoButton(
+                                padding: EdgeInsets.zero,
+                                onPressed: () => setState(() {
+                                  if (!collapsed.remove(key)) {
+                                    collapsed.add(key);
+                                  }
+                                }),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      collapsed.contains(key)
+                                          ? CupertinoIcons.chevron_right
+                                          : CupertinoIcons.chevron_down,
+                                      size: 12,
+                                      color: Palette.soft.resolveFrom(context),
                                     ),
-                                  ),
-                                if (!collapsed.contains(key) ||
-                                    key == 'pin' &&
-                                        bots.any(
-                                          (bot) => group(bot) == 'normal',
-                                        ))
-                                  for (final bot in bots.where(
-                                    (bot) => group(bot) == key,
-                                  ))
-                                    GestureDetector(
-                                      onLongPress: local == null
-                                          ? null
-                                          : () => _place(local, bot, key),
-                                      child: BotRow(
-                                        bot: bot,
-                                        thread: current.thread(bot),
-                                        onOpen: () => _open(bot),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      key == 'archive'
+                                          ? strings.archive
+                                          : strings.bots,
+                                      style: Font.detail.copyWith(
+                                        color: Palette.soft.resolveFrom(
+                                          context,
+                                        ),
                                       ),
                                     ),
-                              ],
-                            if (local != null &&
-                                !local.allowed &&
-                                local.bots.every(
-                                  (bot) => local.recipient(bot.id) == null,
-                                ))
-                              Padding(
-                                padding: const EdgeInsets.only(top: 24),
-                                child: RowEntry(
-                                  strings.phoneSettings,
-                                  subtitle: strings.localDisabled,
-                                  icon: CupertinoIcons.gear,
-                                  open: () => page<void>(
-                                    context,
-                                    PhoneSettings(runtime: local),
-                                  ),
+                                  ],
                                 ),
                               ),
+                            if (!collapsed.contains(key) ||
+                                key == 'pin' &&
+                                    bots.any((bot) => group(bot) == 'normal'))
+                              for (final bot in bots.where(
+                                (bot) => group(bot) == key,
+                              ))
+                                GestureDetector(
+                                  onLongPress: local == null
+                                      ? null
+                                      : () => _place(local, bot, key),
+                                  child: BotRow(
+                                    bot: bot,
+                                    thread: current.thread(bot),
+                                    onOpen: () => _open(bot),
+                                  ),
+                                ),
                           ],
-                        ],
-                      ),
-              ),
-            ],
+                      ],
+                    ],
+                  ),
           ),
+        ],
+      ),
+    );
+    if (local == null) {
+      return CupertinoPageScaffold(child: SafeArea(child: list()));
+    }
+    final pending = widget.computers.fold(
+      0,
+      (sum, device) => sum + device.decisions,
+    );
+    return ActivityAlerts(
+      local: local,
+      links: widget.links,
+      jobs: widget.handoffs,
+      child: CupertinoPageScaffold(
+        backgroundColor: Palette.side.resolveFrom(context),
+        child: Column(
+          children: [
+            Expanded(
+              child: SafeArea(
+                bottom: false,
+                child: switch (tab) {
+                  HomeTab.bots => list(),
+                  HomeTab.activity => Activity(
+                    jobs: widget.handoffs,
+                    links: widget.links,
+                    devices: devices,
+                    openLocal: (bot) => _open(bot, from: phone),
+                    select: _select,
+                  ),
+                  HomeTab.settings => SettingsPage(
+                    links: widget.links,
+                    current: current,
+                    select: _select,
+                  ),
+                },
+              ),
+            ),
+            Navigation(selected: tab, pending: pending, onChange: _changeTab),
+          ],
         ),
       ),
     );

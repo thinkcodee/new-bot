@@ -5,6 +5,22 @@ import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 
 extension BotLabel on Bot {
+  Color tint(Brightness brightness) => color == null
+      ? switch (id) {
+          'chief' =>
+            brightness == Brightness.dark
+                ? const Color(0xff515159)
+                : const Color(0xff1e1e22),
+          _ => const [
+            Color(0xfff0468c),
+            Color(0xff427fef),
+            Color(0xff00ad88),
+            Color(0xff9659ee),
+            Color(0xffff9535),
+          ][style % 5],
+        }
+      : Color(color!);
+
   String label(Strings strings) => name.isNotEmpty
       ? name
       : switch (id) {
@@ -45,22 +61,7 @@ class _BotPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / 100);
     final isChief = bot.id == Bot.chief.id;
-    final body = Paint()
-      ..color = bot.color == null
-          ? switch (bot.id) {
-              'chief' =>
-                brightness == Brightness.dark
-                    ? const Color(0xff515159)
-                    : const Color(0xff1e1e22),
-              _ => const [
-                Color(0xfff0468c),
-                Color(0xff427fef),
-                Color(0xff00ad88),
-                Color(0xff9659ee),
-                Color(0xffff9535),
-              ][bot.style % 5],
-            }
-          : Color(bot.color!);
+    final body = Paint()..color = bot.tint(brightness);
     final feet = Paint()
       ..color = brightness == Brightness.dark
           ? const Color(0xffaaaaaf)

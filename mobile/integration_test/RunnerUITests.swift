@@ -29,6 +29,46 @@ final class RunnerUITests: XCTestCase {
     XCTAssertTrue(button(next).waitForExistence(timeout: 5))
   }
 
+  func testNavigation() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["FLUTTER_TARGET"]?.hasSuffix("main.dart") == true)
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launch()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: app.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    XCTAssertTrue(button("这台手机").waitForExistence(timeout: 10))
+    capture("Bot")
+    tap("近况")
+    XCTAssertTrue(button("等你决定").waitForExistence(timeout: 5))
+    capture("Activity")
+    tap("设置")
+    XCTAssertTrue(button("通用").waitForExistence(timeout: 5))
+    capture("Settings")
+    tap("通用")
+    tap("深色")
+    tap("大")
+    tap("Bot 颜色")
+    capture("General")
+    tap("English")
+    XCTAssertTrue(button("System").waitForExistence(timeout: 5))
+    tap("简体中文")
+    tap("浅色")
+    tap("默认")
+    app.terminate()
+    app.launch()
+    tap("主 Bot")
+    XCTAssertFalse(button("设置").exists)
+    tap("返回")
+    tap("设置")
+    tap("设备")
+    XCTAssertTrue(button("连接电脑").waitForExistence(timeout: 5))
+    capture("Devices")
+  }
+
   func testDraftIsolation() throws {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -43,7 +83,7 @@ final class RunnerUITests: XCTestCase {
     case "main.dart":
       XCTAssertFalse(button("演示").exists)
       tap("发送")
-      XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "请先在本机设置")).firstMatch.waitForExistence(timeout: 6))
+      XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "请先在「设置")).firstMatch.waitForExistence(timeout: 6))
       XCTAssertEqual(draft.value as? String, "周末计划")
       tap("这台手机")
       XCTAssertTrue(button("独立使用").waitForExistence(timeout: 5))
@@ -78,12 +118,11 @@ final class RunnerUITests: XCTestCase {
       XCTAssertEqual(app.textFields.firstMatch.value as? String, "编辑助手")
       tap("保存")
       tap("返回")
-      tap("本机设置")
+      tap("设置")
+      tap("模型服务")
+      tap("设备端模型")
       XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5))
       XCTAssertEqual(app.switches.firstMatch.value as? String, "0")
-      tap("English")
-      XCTAssertTrue(app.descendants(matching: .any)["Phone settings"].waitForExistence(timeout: 5))
-      tap("System")
     case "main_demo.dart":
       try checkComputers()
     default:

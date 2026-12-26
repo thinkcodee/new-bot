@@ -362,6 +362,8 @@ final class ComputerLink extends ChangeNotifier {
                   pending += messages.questions.length;
                 }
                 _computer?.refresh(active, pending);
+              } else {
+                _computer?.refresh(0, 0);
               }
               _attempt = 0;
               notifyListeners();

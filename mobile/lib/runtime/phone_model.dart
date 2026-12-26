@@ -17,6 +17,11 @@ abstract final class PhoneModel {
     };
   }
 
+  static Future<String> version() async {
+    final value = await _phone.invokeMethod<Object>('version');
+    return value is String ? value : '';
+  }
+
   static Future<bool> available() async =>
       await _phone.invokeMethod<bool>('available') == true;
 

@@ -351,6 +351,20 @@ Future<bool> confirmStop(BuildContext context) async {
       false;
 }
 
+String progressLabel(Strings strings, Progress task) {
+  final active = task.status == 'waiting' || task.status == 'running';
+  return task.stopping && active
+      ? strings.remoteStopping
+      : switch (task.status) {
+          'waiting' => strings.remoteWaiting,
+          'running' => strings.remoteRunning,
+          'done' => strings.remoteDone,
+          'failed' => strings.remoteFailed,
+          'stopped' => strings.remoteStopped,
+          _ => strings.remoteInterrupted,
+        };
+}
+
 class TaskProgress extends StatelessWidget {
   const TaskProgress({super.key, required this.task, this.onOpen, this.onStop});
   final Progress task;
@@ -359,16 +373,7 @@ class TaskProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final active = task.status == 'waiting' || task.status == 'running';
-    final status = task.stopping && active
-        ? strings.remoteStopping
-        : switch (task.status) {
-            'waiting' => strings.remoteWaiting,
-            'running' => strings.remoteRunning,
-            'done' => strings.remoteDone,
-            'failed' => strings.remoteFailed,
-            'stopped' => strings.remoteStopped,
-            _ => strings.remoteInterrupted,
-          };
+    final status = progressLabel(strings, task);
     return Container(
       decoration: BoxDecoration(
         color: Palette.surface.resolveFrom(context),
