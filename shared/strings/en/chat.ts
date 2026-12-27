@@ -134,6 +134,7 @@ export const chat: Strings['chat'] = {
   share: {
     looks: { bot: 'Bot color', plain: 'Plain', dark: 'Dark' },
     drawFailed: 'Could not draw the image',
+    tooLarge: 'This image is too large to export. Select fewer messages, share in batches, or copy the text.',
     title: 'Share image',
     close: 'Close',
     style: 'Style',

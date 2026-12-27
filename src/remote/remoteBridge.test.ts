@@ -38,6 +38,14 @@ it('calls the computer with the arguments and answers with what it returns', asy
   expect(init?.body).toBe('["chief"]')
 })
 
+it('requests a light chat panel and preserves the original full-panel call', async () => {
+  fetchMock.mockImplementation(async () => json(200, {}))
+  const { bridge } = createRemoteBridge()
+  await bridge.panel('chief', 'chat')
+  await bridge.panel('chief')
+  expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual(['["chief","chat"]', '["chief"]'])
+})
+
 it('passes on the reason the computer gives', async () => {
   fetchMock.mockResolvedValue(json(400, { message: '没有这个 Bot' }))
   const { bridge } = createRemoteBridge()

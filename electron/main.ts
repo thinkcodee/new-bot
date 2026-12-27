@@ -66,7 +66,12 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
     emit,
     devUrl: DEV_URL,
   })
-  const shutdown = createShutdown({ closeAccess: access.close, stopTasks: core.harness.stopAllTasks, restart })
+  const shutdown = createShutdown({
+    closeAccess: access.close,
+    stopBackup: (): Promise<void> | undefined => backups.stop(),
+    stopTasks: core.harness.stopAllTasks,
+    restart,
+  })
   const data = { home, dataDir, appDir: APP_DIR, store, window: () => win, changeData: shutdown.changeData }
   const backups = createBackups({ ...data, emit })
   backups.start()

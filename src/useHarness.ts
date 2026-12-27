@@ -2,7 +2,14 @@ import { useEffect, useEffectEvent, useReducer, useRef, useState } from 'react'
 import type { Bot, SectionByName } from '../shared/bot'
 import type { Collaboration } from '../shared/collaboration'
 import type { Trace } from '../shared/debug'
-import { type Entry, type HarnessEvent, type AppBridge, type TaskView, isUnfinished } from '../shared/bridge'
+import {
+  type Entry,
+  type HarnessEvent,
+  type LibraryItem,
+  type AppBridge,
+  type TaskView,
+  isUnfinished,
+} from '../shared/bridge'
 import { pendingDecisions } from '../shared/decisions'
 import { isDutyRequest } from '../shared/duty'
 import { BYTES_PER_MB, DEFAULT_LIMITS, type Limits, MESSAGE_MAX_CHARS } from '../shared/limits'
@@ -15,8 +22,14 @@ import { createStreamedReplies } from './chat/streamedReplies'
 import { earlierInSession } from './task/earlierInSession'
 import { strings } from '../shared/strings'
 
+interface PanelRead {
+  scope: 'chat' | 'full'
+  reading?: Promise<LibraryItem[] | undefined>
+}
+
 interface Options {
   activeId: string
+  isPanelOpen: boolean
   drafts: Drafts
   sidebar: SidebarState
   canSave: boolean // false until the onboarding has hired: quitting before that brings it back
@@ -46,7 +59,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
     currentRead.current = read
     read.then(
       (items) => {
-        if (currentRead.current === read) setCollaborations({ botId, items })
+        if (currentRead.current === read) setCollaborations(items.length ? { botId, items } : undefined)
       },
       (error) => {
         if (currentRead.current === read) report(strings().collaboration.read, error)
@@ -56,6 +69,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
   const preparing = useRef(new Map<string, Promise<void>>())
   const pendingQuotes = useRef(new Set<{ botId: string; seq: number }>())
   const historyReads = useRef(new Map<string, Set<number> | null>()) // deletions during the read; null once loaded
+  const panelReads = useRef(new Map<string, PanelRead>())
   const processReads = useRef(new Set<string>()) // the tasks whose process was read: the open ones and those they continue
   // by botId#seq, the last ignoreAsk call: the next one waits for it, so an undo never reaches the harness before the ignore
   const ignoreCalls = useRef(new Map<string, Promise<boolean>>())
@@ -165,18 +179,45 @@ export function useHarness(bridge: AppBridge, options: Options) {
     if (historyReads.current.has(botId)) return
     const deleted = new Set<number>()
     historyReads.current.set(botId, deleted)
-    Promise.all([bridge.history(botId), bridge.panel(botId)]).then(
-      ([entries, panel]) => {
+    bridge.history(botId).then(
+      (entries) => {
         historyReads.current.set(botId, null)
         const visible = deleted.size ? entries.filter((entry) => !deleted.has(entry.seq)) : entries
-        dispatch({ kind: 'loaded', botId, entries: visible, panel })
+        dispatch({ kind: 'loaded', botId, entries: visible })
       },
       (error) => {
         historyReads.current.delete(botId)
-        report(strings().app.failures.readChat, error)
+        dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.readChat, error) })
       },
     )
   }, [bridge, options.activeId])
+
+  function readPanel(botId: string, scope: 'chat' | 'full') {
+    const current = panelReads.current.get(botId)
+    if (current?.scope === 'full' || current?.scope === scope) return current.reading
+    const request: PanelRead = { scope }
+    panelReads.current.set(botId, request)
+    const read = scope === 'chat' ? bridge.panel(botId, scope) : bridge.panel(botId)
+    request.reading = read.then(
+      (panel) => {
+        dispatch({ kind: 'panel', botId, panel: scope === 'chat' ? { ...panel, library: undefined } : panel })
+        request.reading = undefined
+        return panel.library
+      },
+      (error) => {
+        if (panelReads.current.get(botId) !== request) return undefined
+        panelReads.current.delete(botId)
+        dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.readPanel, error) })
+        return undefined
+      },
+    )
+    return request.reading
+  }
+
+  const loadPanel = useEffectEvent(readPanel)
+  useEffect(() => {
+    loadPanel(options.activeId, options.isPanelOpen ? 'full' : 'chat')
+  }, [options.activeId, options.isPanelOpen])
 
   useEffect(() => {
     bridge.setDebug(options.isDebug).catch((error) => report(strings().app.failures.switchDebug, error))
@@ -237,6 +278,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
   }
 
   return {
+    loadLibrary: () => readPanel(options.activeId, 'full'),
     thread: (botId: string) => threads[botId] ?? EMPTY_THREAD,
     tasks: {
       taskOf: (botId, taskId) => {

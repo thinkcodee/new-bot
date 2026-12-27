@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { calendarDay } from '../shared/timezone'
 import type { ModelPrice } from '../shared/usage'
 import { createStore, type Store } from './store'
@@ -77,6 +77,29 @@ it('counts the turns of a day as runs, each chat turn once however many calls it
   store.addUsage(call({ runId: 'a' }))
   store.addUsage(call({ runId: 'b' }))
   expect(usageView(store, priceOf, NOW).records).toEqual([expect.objectContaining({ runs: 2 })])
+})
+
+it('loads routine sources in bulk even for a run that used multiple models', () => {
+  const read = vi.spyOn(store, 'task')
+  for (const id of ['one', 'two']) {
+    store.saveTask(task({ id, source: { kind: 'routine', routineId: 'daily' }, title: 'report' }))
+    store.addUsage(call({ runId: id, transcriptId: id, botId: 'github' }))
+    store.addUsage(call({ runId: id, transcriptId: id, botId: 'github', model: 'other', at: NOW - 1 }))
+  }
+  expect(usageView(store, priceOf, NOW).records).toMatchObject([
+    { model: 'deepseek-flash', source: { kind: 'routine', name: 'report' }, runs: 0 },
+    { model: 'other', source: { kind: 'routine', name: 'report' }, runs: 2 },
+  ])
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('keeps the first Beijing hour of the reporting period and handles missing tasks as chat', () => {
+  const first = Date.parse('2026-10-21T16:00:00Z')
+  store.addUsage(call({ runId: 'excluded', at: first - 1 }))
+  store.addUsage(call({ runId: 'included', at: first, transcriptId: 'missing-task' }))
+  expect(usageView(store, priceOf, NOW).records).toMatchObject([
+    { day: calendarDay(first), hour: 0, source: { kind: 'chat' }, runs: 1, input: 1_000_000 },
+  ])
 })
 
 it('counts a turn the main model summed up and another model answered once, on the model that answered', () => {

@@ -7,6 +7,7 @@ import { strings } from '../shared/strings'
 const IDLE_TIMEOUT_MS = 60_000
 
 interface Request {
+  signal?: AbortSignal
   method: string
   url: URL
   headers: Record<string, string>
@@ -24,13 +25,13 @@ interface Response {
  * Content-Length, which object storage requires and fetch does not let a stream body carry.
  * Throws a readable reason when the server cannot be reached; any status comes back for the caller to read.
  */
-export function httpRequest({ method, url, headers, body, toFile }: Request): Promise<Response> {
+export function httpRequest({ method, url, headers, body, toFile, signal }: Request): Promise<Response> {
   const bytes = body === undefined ? 0 : Buffer.isBuffer(body) ? body.length : body.bytes
   const client = url.protocol === 'http:' ? http : https
   return new Promise((resolve, reject) => {
     const request = client.request(
       url,
-      { method, headers: { ...headers, 'content-length': String(bytes) }, timeout: IDLE_TIMEOUT_MS },
+      { method, headers: { ...headers, 'content-length': String(bytes) }, timeout: IDLE_TIMEOUT_MS, signal },
       (response) => {
         const status = response.statusCode ?? 0
         if (toFile && status >= 200 && status < 300) {

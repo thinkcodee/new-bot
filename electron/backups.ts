@@ -39,8 +39,10 @@ import {
   writeSnapshot,
 } from './backupSnapshot'
 import { type BackupStore, createFolderStore } from './backupStore'
-import { checkBackup, importData, isInside } from './dataDir'
+import { checkBackup, DATABASE_FILE, importData, isInside } from './dataDir'
+import { createDatabaseSnapshot } from './databaseSnapshot'
 import type { Handler } from './handlers'
+import { copyLocalBackups, removeCopiedBackups } from './localBackups'
 import type { ChangeData } from './shutdown'
 import { createObjectStore } from './objectStore'
 import { createWebdavStore } from './webdavStore'
@@ -64,10 +66,6 @@ interface Options {
   changeData: ChangeData
 }
 
-/**
- * The automatic backups: once a day to this computer and to each cloud place, the last BACKUP_KEEP_DAYS days kept, and
- * restoring one of them. Cloud backups are sealed here with a data key that only the backup password opens.
- */
 export function createBackups({ home, dataDir, appDir, store, emit, window, changeData }: Options) {
   let settings = readBackupSettings(home)
   writeBackupSettings(home, settings) // a first start keeps the id it just gave this computer
@@ -83,6 +81,8 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
   let isMovingOrRestoring = false
   let progressShownAt = 0
   const hashes: HashCache = new Map()
+  const stopping = new AbortController()
+  const snapshot = createDatabaseSnapshot(path.join(dataDir, DATABASE_FILE))
 
   const localDir = () => settings.localDir ?? path.join(home, BACKUPS_DIR)
   const isPreviousKey = (keyFile: KeyFile) => settings.previousKeySalts?.includes(keyFile.salt) ?? false
@@ -120,31 +120,41 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
     const target = targetOf(id)
     if (secrets.dataKey === null) throw new Error(strings().backup.errors.noDataKey)
     return {
-      store: storeOf(target, secrets.passwords[id] ?? ''),
+      store: storeOf(target, secrets.passwords[id] ?? '', stopping.signal),
       codec: sealedCodec(Buffer.from(secrets.dataKey, 'base64')),
     }
   }
 
   async function backUp(ids: string[]) {
+    const { signal } = stopping
     const percents = Object.fromEntries(ids.map((id) => [id, 0]))
     showProgress({ kind: 'backup', percents }, true)
     let workDir: string | undefined
     try {
       workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'new-bot-backup-'))
-      const files = await collectFiles(store, dataDir, workDir, hashes).catch((error) => {
+      const files = await collectFiles(snapshot.copyTo, dataDir, workDir, hashes, signal).catch((error) => {
         throw new Error(strings().backup.errors.collectFailed(messageOf(error)))
       })
       const at = Date.now()
       for (const id of ids) {
+        if (signal.aborted) return
         let failure: string | null = null
         try {
           const place = placeOf(id)
           if (id !== LOCAL_BACKUP && settings.keyFile) await writeKeyFile(place.store, settings.keyFile)
-          await writeSnapshot(place, files, at, { id: settings.computerId, name: os.hostname() }, (percent) => {
-            percents[id] = Math.min(percent, 99)
-            showProgress({ kind: 'backup', percents: { ...percents } })
-          })
+          await writeSnapshot(
+            place,
+            files,
+            at,
+            { id: settings.computerId, name: os.hostname() },
+            (percent) => {
+              percents[id] = Math.min(percent, 99)
+              showProgress({ kind: 'backup', percents: { ...percents } })
+            },
+            signal,
+          )
         } catch (error) {
+          if (signal.aborted) return
           failure = messageOf(error)
         }
         percents[id] = 100
@@ -152,12 +162,13 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
         showProgress({ kind: 'backup', percents: { ...percents } }, true)
       }
     } catch (error) {
+      if (signal.aborted) return
       for (const id of ids) if (percents[id] !== 100) record(id, messageOf(error))
     } finally {
       if (workDir) await fs.promises.rm(workDir, { recursive: true, force: true }).catch(cleanupFailed)
       progress = null
       publish()
-      notice()
+      if (!signal.aborted) notice()
     }
   }
 
@@ -170,7 +181,7 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
   /** Backs up `ids` unless a backup, move or restore is running; a backup already running is waited for instead. */
   function run(ids: string[]): Promise<void> {
     if (running) return running
-    if (isMovingOrRestoring || ids.length === 0) return Promise.resolve()
+    if (stopping.signal.aborted || isMovingOrRestoring || ids.length === 0) return Promise.resolve()
     running = backUp(ids).finally(() => {
       running = null
     })
@@ -395,6 +406,12 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
 
   return {
     handlers,
+    // Wait through both temporary directories' cleanup, even if the worker hasn't started or has already exited.
+    stop() {
+      stopping.abort()
+      snapshot.stop()
+      return running ?? undefined
+    },
     /** Checks a while after launch, then every hour, for places due their backup of the day. */
     start() {
       const check = () => void run(dueIds(settings, Date.now()))
@@ -408,58 +425,17 @@ const viewOf = ({ lastAt, failure }: ReturnType<typeof statusOf>) => ({ lastAt, 
 
 const cleanupFailed = (error: unknown) => console.error('could not remove the temporary backup directory:', error)
 
-// Only move the files this app owns. A backup folder can also contain unrelated documents.
-interface CopiedBackup {
-  file: string
-  stat: fs.BigIntStats
-}
-
-async function copyLocalBackups(source: string, staging: string) {
-  const copied: CopiedBackup[] = []
-  await fs.promises.cp(source, staging, {
-    recursive: true,
-    async filter(file) {
-      if (file === source) return true
-      const [folder, name] = path.relative(source, file).split(path.sep)
-      if (folder !== 'blobs' && folder !== 'snapshots') return false
-      const stat = await fs.promises.lstat(file, { bigint: true })
-      if (!name) {
-        if (!stat.isDirectory()) throw new Error(strings().backup.errors.unreadable)
-        return true
-      }
-      const pattern = folder === 'blobs' ? /^[0-9a-f]{64}$/ : SNAPSHOT
-      if (!pattern.test(name)) return false
-      if (!stat.isFile()) throw new Error(strings().backup.errors.unreadable)
-      copied.push({ file, stat })
-      return true
-    },
-  })
-  return copied
-}
-
-async function removeCopiedBackups(source: string, copied: CopiedBackup[]) {
-  for (const { file, stat } of copied) {
-    const current = await fs.promises.lstat(file, { bigint: true })
-    if (current.dev === stat.dev && current.ino === stat.ino && current.ctimeNs === stat.ctimeNs)
-      await fs.promises.unlink(file)
-  }
-  for (const dir of [path.join(source, 'snapshots'), path.join(source, 'blobs'), source]) {
-    try {
-      await fs.promises.rmdir(dir)
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && (error.code === 'ENOTEMPTY' || error.code === 'ENOENT')))
-        throw error
-    }
-  }
-}
-
-function storeOf(target: Pick<SavedTarget, 'provider' | 'connection'>, secret: string): BackupStore {
+function storeOf(
+  target: Pick<SavedTarget, 'provider' | 'connection'>,
+  secret: string,
+  signal?: AbortSignal,
+): BackupStore {
   const { connection } = target
   switch (connection.kind) {
     case 'webdav':
-      return createWebdavStore(connection, secret)
+      return createWebdavStore(connection, secret, signal)
     case 'object-storage':
-      return createObjectStore(target.provider, connection, secret)
+      return createObjectStore(target.provider, connection, secret, signal)
     default:
       return connection satisfies never
   }

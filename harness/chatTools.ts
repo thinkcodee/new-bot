@@ -14,7 +14,6 @@ import {
   POINTS_PER_FLOW_SAVED,
   POINTS_PER_LEVEL,
   tierOf,
-  trustOf,
 } from '../shared/trust'
 import type { collaborationIntent } from './collaborationIntent'
 import { checkFlow, NewFlow, patchFlow, updateFlows } from './flows'
@@ -226,7 +225,7 @@ export function chatTools({
         return roster
           .filter((id) => bots[id])
           .map((id) => {
-            const trust = trustOf(store.range(id, 1))
+            const trust = store.trust(id)
             return { mention: `[${bots[id].name}](bot:${id})`, tier: tierOf(trust.level).name, ...trust }
           })
           .toSorted((a, b) => b.level - a.level || b.points - a.points)

@@ -66,12 +66,15 @@ export const TIERS = [
 ] as const
 
 export function trustOf(entries: Entry[]): Trust {
-  const { total, ...counts } = tallyOf(entries)
-  return { ...levelOf(total), ...counts }
+  const { total, messages, flowsSaved, flowRuns } = tallyOf(entries)
+  return { ...levelOf(total), messages, flowsSaved, flowRuns }
 }
 
-/** What one new entry earns its bot, given the entries before it. */
-export const pointsOf = (entry: Entry, before: Entry[]) => tallyOf([...before, entry]).total - tallyOf(before).total
+export function trustGain(entry: Entry, before: Entry[]) {
+  if (entry.kind !== 'user' && !isFlowSaved(entry) && flowIdOfRun(entry) === undefined) return null
+  const { total, points } = tallyOf(before, entry)
+  return points ? { points, from: levelOf(total).level, level: levelOf(total + points).level } : null
+}
 
 const SHINE_FROM_LEVEL = 60
 
@@ -92,19 +95,32 @@ const isFlowSaved = (entry: Entry) =>
   entry.kind === 'tool' && entry.name === 'save_flow' && FlowSaved.safeParse(entry.output).data?.isNew === true
 
 const flowIdOfRun = (entry: Entry) =>
-  entry.kind === 'task-result' && entry.status === 'done' && entry.flowId !== undefined ? [entry.flowId] : []
+  entry.kind === 'task-result' && entry.status === 'done' ? entry.flowId : undefined
 
-function tallyOf(entries: Entry[]) {
-  const messages = entries.filter((entry) => entry.kind === 'user').length
-  const flowsSaved = entries.filter(isFlowSaved).length
-  const runs = entries.flatMap(flowIdOfRun)
-  const firstRuns = new Set(runs).size
-  const total =
-    Math.floor(messages / MESSAGES_PER_POINT) +
-    flowsSaved * POINTS_PER_FLOW_SAVED +
-    firstRuns * POINTS_PER_FIRST_FLOW_RUN +
-    (runs.length - firstRuns) * POINTS_PER_FLOW_RUN
-  return { total, messages, flowsSaved, flowRuns: runs.length }
+function tallyOf(entries: Entry[], next?: Entry) {
+  let messages = 0
+  let flowsSaved = 0
+  let flowRuns = 0
+  const completed = new Set<string>()
+  function count(entry: Entry) {
+    if (entry.kind === 'user') {
+      messages++
+      return messages % MESSAGES_PER_POINT === 0 ? 1 : 0
+    }
+    if (isFlowSaved(entry)) {
+      flowsSaved++
+      return POINTS_PER_FLOW_SAVED
+    }
+    const id = flowIdOfRun(entry)
+    if (id === undefined) return 0
+    flowRuns++
+    if (completed.has(id)) return POINTS_PER_FLOW_RUN
+    completed.add(id)
+    return POINTS_PER_FIRST_FLOW_RUN
+  }
+  let total = 0
+  for (const entry of entries) total += count(entry)
+  return { total, messages, flowsSaved, flowRuns, points: next ? count(next) : 0 }
 }
 
 function levelOf(total: number): Pick<Trust, 'level' | 'points' | 'needed'> {

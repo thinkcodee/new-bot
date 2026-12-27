@@ -25,7 +25,7 @@ const bridge: AppBridge = {
   searchChats: (request) => ipcRenderer.invoke('app:searchChats', request),
   deleteMessages: (botId, seqs) => ipcRenderer.invoke('app:deleteMessages', botId, seqs),
   previews: () => ipcRenderer.invoke('app:previews'),
-  panel: (botId) => ipcRenderer.invoke('app:panel', botId),
+  panel: (botId, scope) => ipcRenderer.invoke('app:panel', botId, scope),
   collaborations: (botId) => ipcRenderer.invoke('app:collaborations', botId),
   answerCollaboration: (botId, id, isAccepted, expectedStatus) =>
     ipcRenderer.invoke('app:answerCollaboration', botId, id, isAccepted, expectedStatus),

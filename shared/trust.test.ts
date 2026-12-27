@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from './bridge'
-import { MAX_LEVEL, MESSAGES_PER_POINT, pointsOf, pointsToReach, tierOf, trustOf } from './trust'
+import { MAX_LEVEL, MESSAGES_PER_POINT, pointsToReach, tierOf, trustGain, trustOf } from './trust'
 
 const AT = Date.parse('2026-11-19T15:00:00+08:00')
 
@@ -77,22 +77,32 @@ describe('trustOf', () => {
   })
 })
 
-describe('pointsOf', () => {
+describe('trustGain', () => {
   it('says what one entry earns its bot, given the entries before it', () => {
-    expect(pointsOf(savedFlow(NEW_FLOW), [])).toBe(30)
-    expect(pointsOf(taskResult('done'), [])).toBe(0)
+    expect(trustGain(savedFlow(NEW_FLOW), [])).toEqual({ points: 30, from: 1, level: 4 })
+    expect(trustGain(taskResult('done'), [])).toBeNull()
   })
 
   it('earns a point on the fifth message, not the ones before', () => {
-    expect(pointsOf(said(1)[0], said(3))).toBe(0)
-    expect(pointsOf(said(1)[0], said(4))).toBe(1)
+    expect(trustGain(said(1)[0], said(3))).toBeNull()
+    expect(trustGain(said(1)[0], said(4))).toEqual({ points: 1, from: 1, level: 1 })
   })
 
   it('earns the first-run bonus once per flow, even after a failed run of it', () => {
     const first = taskResult('done', 'f1')
-    expect(pointsOf(first, [taskResult('failed', 'f1')])).toBe(50)
-    expect(pointsOf(first, [first])).toBe(10)
-    expect(pointsOf(taskResult('done', 'f2'), [first])).toBe(50)
+    expect(trustGain(first, [taskResult('failed', 'f1')])?.points).toBe(50)
+    expect(trustGain(first, [first])?.points).toBe(10)
+    expect(trustGain(taskResult('done', 'f2'), [first])?.points).toBe(50)
+  })
+
+  it('agrees with recomputing the level for each new entry, including multi-level jumps', () => {
+    const before = said(24)
+    for (const entry of [...said(1), savedFlow(NEW_FLOW), taskResult('done', 'f1'), taskResult('done', 'f1')]) {
+      const gain = trustGain(entry, before)
+      expect(gain?.from).toBe(trustOf(before).level)
+      before.push(entry)
+      expect(gain?.level).toBe(trustOf(before).level)
+    }
   })
 })
 

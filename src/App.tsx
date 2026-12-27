@@ -115,6 +115,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
   const fill = (id: string, text: string) => drafts.edit(id, fillWith(text))
   const harness = useHarness(bridge, {
     activeId: bot.id,
+    isPanelOpen: panelOpen,
     drafts,
     sidebar,
     canSave: onboarding !== 'deciding',
@@ -188,11 +189,8 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     .filter(({ id }) => harness.thread(id).progress || harness.thread(id).panel.tasks.some(isUnfinished))
     .map(({ name }) => name)
   const thread = harness.thread(bot.id)
-  const {
-    request: libraryFile,
-    open: openLibraryFile,
-    close: closeLibrary,
-  } = useLibraryFile(bridge, bot.id, thread.panel.library)
+  const library = useLibraryFile(bridge, bot.id, thread.panel.library, harness.loadLibrary)
+  const { request: libraryFile, open: openLibraryFile, close: closeLibrary } = library
   const onSuggest = (texts: string[]) => drafts.edit(bot.id, suggest(texts))
   const accent = preferences.accent === 'bot' ? bot.color : undefined
   const answerDuty = (offer: string, isAccepted: boolean, isReviewOn: boolean) =>

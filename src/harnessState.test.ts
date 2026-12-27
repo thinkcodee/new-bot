@@ -140,7 +140,8 @@ it('merges loaded history with entries that arrived while it was loading', () =>
   }
   const state = run([
     { kind: 'entry', botId: 'chief', entry: reply(3, '新的') },
-    { kind: 'loaded', botId: 'chief', entries: [user(1, 'a'), reply(2, 'b')], panel },
+    { kind: 'loaded', botId: 'chief', entries: [user(1, 'a'), reply(2, 'b')] },
+    { kind: 'panel', botId: 'chief', panel },
   ])
   expect(state.chief.entries.map((entry) => entry.seq)).toEqual([1, 2, 3])
   expect(state.chief.panel).toEqual(panel)
@@ -148,10 +149,7 @@ it('merges loaded history with entries that arrived while it was loading', () =>
 
 it('appends across gaps without changing the loaded history and keeps late or repeated entries in order', () => {
   const first = run([{ kind: 'entry', botId: 'chief', entry: reply(5, 'c') }])
-  const loaded = run(
-    [{ kind: 'loaded', botId: 'chief', entries: [user(1, 'a'), reply(5, 'c')], panel: first.chief.panel }],
-    first,
-  )
+  const loaded = run([{ kind: 'loaded', botId: 'chief', entries: [user(1, 'a'), reply(5, 'c')] }], first)
   const appended = run([{ kind: 'entry', botId: 'chief', entry: user(9, 'd') }], loaded)
   const caughtUp = run(
     [
@@ -179,7 +177,7 @@ it('keeps panel changes that arrived while the history was loading over the load
   }
   const state = run([
     { kind: 'tasks', botId: 'chief', tasks: [done] },
-    { kind: 'loaded', botId: 'chief', entries: [], panel },
+    { kind: 'panel', botId: 'chief', panel },
   ])
   expect(state.chief.panel).toEqual({ ...panel, tasks: [done] })
 })
@@ -188,9 +186,8 @@ it('replaces the panel routines when the bot changes them, keeping the library',
   const library = [{ kind: 'doc' as const, path: '周报.md', writtenAt: 1 }]
   const state = run([
     {
-      kind: 'loaded',
+      kind: 'panel',
       botId: 'chief',
-      entries: [],
       panel: {
         duty: dutyOf(''),
         routines: [routine(false)],
@@ -220,9 +217,8 @@ it('replaces the panel library when the bot writes a file, keeping the routines'
   const library = [{ kind: 'doc' as const, path: 'github/日报.md', writtenAt: 2 }]
   const state = run([
     {
-      kind: 'loaded',
+      kind: 'panel',
       botId: 'chief',
-      entries: [],
       panel: {
         duty: dutyOf(''),
         routines: [routine(true)],
@@ -262,9 +258,8 @@ it('replaces the panel tasks when they change, keeping the routines and the libr
   }
   const state = run([
     {
-      kind: 'loaded',
+      kind: 'panel',
       botId: 'chief',
-      entries: [],
       panel: {
         duty: dutyOf(''),
         routines: [routine(true)],
@@ -295,9 +290,8 @@ it('replaces the panel flows when the bot saves one, keeping the rest of the pan
   const flow = { id: 'f1', name: '发版说明', when: '发版前', steps: ['列 PR'], notes: [], updatedAt: 1 }
   const state = run([
     {
-      kind: 'loaded',
+      kind: 'panel',
       botId: 'chief',
-      entries: [],
       panel: {
         duty: dutyOf(''),
         routines: [routine(true)],
@@ -478,10 +472,7 @@ it('retires outdated duty cards in both chats even if a chat was loading when th
   const updated = run([changed], state)
   expect(pendingDecisions(updated.chief.entries, 5).map(({ seq }) => seq)).toEqual([2])
   expect(pendingDecisions(updated.secretary.entries, 5)).toEqual([])
-  const late = run([
-    changed,
-    { kind: 'loaded', botId: 'chief', entries: state.chief.entries, panel: state.chief.panel },
-  ])
+  const late = run([changed, { kind: 'loaded', botId: 'chief', entries: state.chief.entries }])
   expect(pendingDecisions(late.chief.entries, 5).map(({ seq }) => seq)).toEqual([2])
   const next = run([{ kind: 'entry', botId: 'secretary', entry: card('secretary', 2, 1) }], updated)
   expect(pendingDecisions(next.secretary.entries, 5).map(({ seq }) => seq)).toEqual([2])

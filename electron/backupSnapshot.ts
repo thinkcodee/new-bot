@@ -4,7 +4,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import type { Store } from '../harness/store'
 import { BACKUP_KEEP_DAYS, type BackupSnapshotView } from '../shared/backup'
 import { strings } from '../shared/strings'
 import { TIMEZONE } from '../shared/timezone'
@@ -69,32 +68,37 @@ export const dayOf = (at: number) => new Date(at).toLocaleDateString('en-CA', { 
  * app keeps writing, then every file of the library and the skills. Symbolic links are left out.
  */
 export async function collectFiles(
-  store: Store,
+  copyDatabase: (target: string) => Promise<void>,
   dataDir: string,
   workDir: string,
   hashes: HashCache,
+  signal?: AbortSignal,
 ): Promise<DataFile[]> {
+  signal?.throwIfAborted()
   const database = path.join(workDir, DATABASE_FILE)
-  store.backupTo(database)
+  await copyDatabase(database)
+  signal?.throwIfAborted()
   const described: DataFile[] = [
     {
       path: LEGACY_DATABASE_FILE,
       file: database,
-      hash: await fileHash(database),
+      hash: await fileHash(database, signal),
       bytes: (await fs.promises.stat(database)).size,
     },
   ]
   for (const folder of [LIBRARY_DIR, SKILLS_DIR]) {
+    signal?.throwIfAborted()
     const entries = await fs.promises
       .readdir(path.join(dataDir, folder), { recursive: true, withFileTypes: true })
       .catch(ifMissing([]))
     for (const entry of entries) {
+      signal?.throwIfAborted()
       if (!entry.isFile()) continue
       const file = path.join(entry.parentPath, entry.name)
       const stat = await fs.promises.stat(file)
       const fingerprint = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
       const known = hashes.get(file)
-      const hash = known?.fingerprint === fingerprint ? known.hash : await fileHash(file)
+      const hash = known?.fingerprint === fingerprint ? known.hash : await fileHash(file, signal)
       hashes.set(file, { fingerprint, hash })
       described.push({ path: path.relative(dataDir, file).split(path.sep).join('/'), file, hash, bytes: stat.size })
     }
@@ -113,7 +117,9 @@ export async function writeSnapshot(
   at: number,
   computer: BackupComputer,
   onProgress: (percent: number) => void,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted()
   const { store, codec } = place
   const manifest = Manifest.parse({ version: 1, at, computer, files })
   const name = snapshotName(manifest)
@@ -125,9 +131,10 @@ export async function writeSnapshot(
   const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'new-bot-blob-'))
   try {
     for (const [index, [name, file]] of missing.entries()) {
+      signal?.throwIfAborted()
       const encoded = path.join(workDir, name)
       const hash = crypto.createHash('sha256')
-      const source = fs.createReadStream(file.file)
+      const source = fs.createReadStream(file.file, { signal })
       source.on('data', (chunk) => hash.update(chunk))
       await codec.encode(source, encoded)
       if (hash.digest('hex') !== file.hash) throw new Error(strings().backup.errors.fileChanged(file.path))
@@ -138,6 +145,7 @@ export async function writeSnapshot(
   } finally {
     await fs.promises.rm(workDir, { recursive: true, force: true })
   }
+  signal?.throwIfAborted()
   await store.write(`snapshots/${name}`, await codec.seal(Buffer.from(JSON.stringify(manifest))))
   await prune(place, manifest)
 }

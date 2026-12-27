@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef } from 'react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 
 const NEAR_BOTTOM_PX = 40
 
@@ -13,7 +13,7 @@ interface StickToBottom {
  * It watches the children `ref` has when it starts, so give it one that stays and put what comes and goes inside.
  * A new `key` (another chat) starts at the bottom again, or where `startNextAt` asked once.
  */
-export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string): StickToBottom {
+export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string, ready = true): StickToBottom {
   const isStuck = useRef(true)
   const lastTop = useRef(0)
   const nextStartTop = useRef<number | null>(null)
@@ -57,7 +57,13 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
   }, [ref])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: key is the trigger: a new chat starts at the bottom
-  useEffect(start, [key])
+  useLayoutEffect(start, [key])
+
+  // Loading and replacing the previous content in one frame can leave ResizeObserver with no size change.
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (ready && element && isStuck.current) lastTop.current = scrollToBottom(element)
+  }, [ready, ref])
 
   const release = useCallback(() => {
     isStuck.current = false

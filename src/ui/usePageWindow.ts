@@ -1,0 +1,94 @@
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+const OVERSCAN_PX = 800
+
+type Pages = ReadonlyMap<number, number>
+type Range = { start: number; end: number; height: number }
+interface Options {
+  scroll: RefObject<HTMLElement | null>
+  count: number
+  tail: number
+  estimate: number
+  target: number
+  initial?: Pages
+  snapshot?: RefObject<Pages>
+}
+
+/** Zero means mounted. Adjacent placeholders share a single element, including pages already measured. */
+export function usePageWindow({ scroll, count, tail, estimate, target, initial, snapshot }: Options) {
+  const list = useRef<HTMLDivElement>(null)
+  const [pages, setPages] = useState<Pages>(() => initial ?? new Map())
+  const anchor = useRef<{ index: number; top: number } | null>(null)
+  const canObserve = typeof IntersectionObserver !== 'undefined'
+  const ranges: Range[] = []
+  for (let index = 0; index < count; index++) {
+    const pinned = !canObserve || index >= count - tail || index === target
+    const height = pinned ? 0 : (pages.get(index) ?? estimate)
+    const previous = ranges.at(-1)
+    if (height && previous?.height) {
+      previous.height += height
+      previous.end++
+    } else ranges.push({ start: index, end: index + 1, height })
+  }
+
+  useLayoutEffect(() => {
+    if (snapshot) snapshot.current = target < 0 ? pages : new Map(pages).set(target, 0)
+    // Keep the first visible page still as estimates above it give way to measured heights.
+    const position = anchor.current
+    anchor.current = null
+    if (!position || !scroll.current) return
+    const page = list.current?.querySelector(`:scope > [data-page="${position.index}"]`)
+    if (!page) return
+    const shift = page.getBoundingClientRect().top - position.top
+    if (shift) scroll.current.scrollTop += shift
+  }, [pages, scroll, snapshot, target])
+
+  useEffect(() => {
+    const viewport = scroll.current
+    const container = list.current
+    if (!viewport || !container || count <= tail || !canObserve) return
+    const observer = new IntersectionObserver(
+      () => {
+        if (!container.isConnected) return
+        const { top, bottom } = viewport.getBoundingClientRect()
+        let position = null
+        const next = new Map(pages)
+        for (const child of container.children) {
+          const rect = child.getBoundingClientRect()
+          const start = Number(child.getAttribute('data-page'))
+          if (rect.bottom < top - OVERSCAN_PX || rect.top > bottom + OVERSCAN_PX) {
+            if (child.childElementCount && start < count - tail && start !== target && rect.height && !inUse(child))
+              next.set(start, rect.height)
+            continue
+          }
+          // A scrollbar drag can land anywhere in a gap. Only mount the part near the viewport.
+          const end = Number(child.getAttribute('data-end'))
+          let offset = rect.top
+          for (let index = start; index < end && offset <= bottom + OVERSCAN_PX; index++) {
+            const height = child.childElementCount ? rect.height : (pages.get(index) ?? estimate)
+            if (offset + height >= top - OVERSCAN_PX && index < count - tail && index !== target) next.set(index, 0)
+            if (!position && offset + height > top) position = { index, top: offset }
+            offset += height
+          }
+        }
+        if (next.size === pages.size && Array.from(next).every(([index, height]) => pages.get(index) === height)) return
+        anchor.current = position
+        setPages(next)
+      },
+      { root: viewport, rootMargin: `${OVERSCAN_PX}px 0px` },
+    )
+    for (const child of container.children) observer.observe(child)
+    return () => observer.disconnect()
+  }, [scroll, count, tail, target, pages, canObserve, estimate])
+
+  return { list, ranges }
+}
+
+function inUse(page: Element) {
+  const selection = window.getSelection()
+  return (
+    page.contains(document.activeElement) ||
+    (selection && !selection.isCollapsed && selection.containsNode(page, true)) ||
+    page.querySelector('[aria-expanded="true"], [data-open="true"], dialog[open], [data-picked-image]')
+  )
+}

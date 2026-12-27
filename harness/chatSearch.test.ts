@@ -184,6 +184,26 @@ it('orders hits newest first and counts hits per bot accurately', () => {
   store.close()
 })
 
+it.each(['状态', '状态更新'])(
+  'selects the exact latest %s at tied timestamps before limiting groups or hits',
+  (query) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const store = createStore(file)
+    vi.setSystemTime(1000)
+    store.append('chief', { kind: 'user', text: '状态更新一' })
+    store.append('chief', { kind: 'bot', text: '状态更新二' })
+    store.append('chief', { kind: 'bot', text: '没有命中' })
+    vi.setSystemTime(990)
+    store.append('chief', { kind: 'user', text: '状态更新旧记录' })
+    store.append('secretary', { kind: 'bot', text: '状态更新其他' })
+    const options = { query, kinds: SIDEBAR_SEARCH_KINDS, limit: 1 }
+    const latest = { transcriptId: 'chief', seq: 2, at: 1000, kind: 'bot', text: '状态更新二' }
+    expect(store.search.groups(options)).toEqual([{ transcriptId: 'chief', count: 3, latestAt: 1000, latest }])
+    expect(store.search.hits(options)).toEqual({ rows: [latest], total: 4 })
+    store.close()
+  },
+)
+
 it('backfills existing entries on migration while skipping deleted messages and task transcripts', () => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
@@ -250,4 +270,16 @@ it('builds snippets with marked spans, ellipses on long text, and stripped Markd
 
   const fallback = snippetOf('看这个 [文档](https://example.com/secret-token)', 'secret-token')
   expect(fallback).toEqual([{ text: '看这个 文档', marked: false }])
+})
+
+it('keeps whole Unicode code points at the boundaries of long snippets', () => {
+  const prefix = '🦊'.repeat(8)
+  const suffix = '🦁'.repeat(60)
+  const snippet = (text: string) =>
+    snippetOf(text, '报告')
+      .map((part) => part.text)
+      .join('')
+  expect(snippet(`${prefix}报告${suffix}`)).toBe(`${prefix}报告${suffix}`)
+  expect(snippet(`a${prefix}报告${suffix}b`)).toBe(`…${prefix}报告${suffix}…`)
+  expect(snippet('🦊'.repeat(3000))).toBe(`${'🦊'.repeat(68)}…`)
 })

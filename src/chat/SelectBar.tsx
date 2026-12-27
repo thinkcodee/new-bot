@@ -8,7 +8,7 @@ import { strings } from '../../shared/strings'
 interface Props {
   count: number
   isAll: boolean
-  copyText: string // the picked messages as text, a paragraph each
+  copyText: () => string // the picked messages as text, a paragraph each
   onSelectAll: () => void // all of them, or none once all are picked
   onShare: () => void
   onDelete: () => void
@@ -48,7 +48,7 @@ export function SelectBar({ count, isAll, copyText, onSelectAll, onShare, onDele
         icon={copied === 'done' ? 'check' : 'copy'}
         label={copied ? COPIED_LABEL[copied] : words.copy}
         disabled={isEmpty}
-        onClick={() => copy(copyText)}
+        onClick={() => copy(copyText())}
       />
       <BarButton icon="share" label={words.share} disabled={isEmpty} onClick={onShare} />
       <BarButton icon="trash" label={words.delete} isDanger disabled={isEmpty} onClick={onDelete} />

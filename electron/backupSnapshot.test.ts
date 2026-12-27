@@ -16,6 +16,7 @@ import {
   type HashCache,
 } from './backupSnapshot'
 import { createFolderStore } from './backupStore'
+import { createDatabaseSnapshot } from './databaseSnapshot'
 import { DATABASE_FILE, LIBRARY_DIR, SKILLS_DIR } from './dataDir'
 import oldSnapshot from './fixtures/backup-beta.8.json'
 
@@ -27,11 +28,13 @@ const idOf = (at: number) => `${dayOf(at)}_${COMPUTER.id}`
 
 let dataDir: string
 let store: Store
+let copyDatabase: (target: string) => Promise<void>
 let place: BackupPlace
 let hashes: HashCache
 beforeEach(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'data-'))
   store = createStore(path.join(dataDir, DATABASE_FILE))
+  copyDatabase = createDatabaseSnapshot(path.join(dataDir, DATABASE_FILE)).copyTo
   store.append('chief', { kind: 'user', text: '你好' })
   fs.mkdirSync(path.join(dataDir, LIBRARY_DIR, 'notes'), { recursive: true })
   fs.writeFileSync(path.join(dataDir, LIBRARY_DIR, 'notes', '周报.md'), '# 周报')
@@ -43,7 +46,7 @@ beforeEach(() => {
 
 const workDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'work-'))
 const backUp = async (at: number, computer = COMPUTER) =>
-  writeSnapshot(place, await collectFiles(store, dataDir, workDir(), hashes), at, computer, nothing)
+  writeSnapshot(place, await collectFiles(copyDatabase, dataDir, workDir(), hashes), at, computer, nothing)
 const restored = async (day: string) => {
   const toDir = workDir()
   await restoreSnapshot(place, day, toDir, nothing)
@@ -157,7 +160,7 @@ it.each(['expired', 'retained', 'missing', 'stale'] as const)(
 
 it('rejects an invalid path before replacing the day’s readable backup', async () => {
   await backUp(AT)
-  const files = await collectFiles(store, dataDir, workDir(), hashes)
+  const files = await collectFiles(copyDatabase, dataDir, workDir(), hashes)
   files[0].path = 'library/invalid\\name.md'
   await expect(writeSnapshot(place, files, AT + 60_000, COMPUTER, nothing)).rejects.toThrow()
   expect(await snapshotsOf(place, COMPUTER.id)).toMatchObject([{ at: AT }])
@@ -167,7 +170,7 @@ it('keeps the previous backup when a file changes between scanning and uploading
   await backUp(AT)
   const note = path.join(dataDir, LIBRARY_DIR, 'notes', '周报.md')
   fs.writeFileSync(note, 'first')
-  const files = await collectFiles(store, dataDir, workDir(), hashes)
+  const files = await collectFiles(copyDatabase, dataDir, workDir(), hashes)
   fs.writeFileSync(note, 'later')
   await expect(writeSnapshot(place, files, AT + 60_000, COMPUTER, nothing)).rejects.toThrow('周报.md')
   expect(fs.readFileSync(path.join(await restored(idOf(AT)), LIBRARY_DIR, 'notes', '周报.md'), 'utf8')).toBe('# 周报')
@@ -220,7 +223,7 @@ it('refuses to restore a file whose content no longer matches its hash', async (
 })
 
 it('refuses a filename collision on the destination volume without overwriting the first restored file', async () => {
-  const files = await collectFiles(store, dataDir, workDir(), hashes)
+  const files = await collectFiles(copyDatabase, dataDir, workDir(), hashes)
   const toDir = workDir()
   const names = path.join(toDir, LIBRARY_DIR)
   fs.mkdirSync(names)

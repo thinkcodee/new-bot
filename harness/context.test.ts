@@ -1,7 +1,7 @@
 import { tool } from 'ai'
 import { expect, it } from 'vitest'
 import { z } from 'zod'
-import { describeContext, withMeasure } from './context'
+import { describeContext, transcriptRange, withMeasure } from './context'
 
 const remember = tool({ description: '记住', inputSchema: z.object({ text: z.string() }), execute: async () => 'ok' })
 const context = () =>
@@ -10,11 +10,11 @@ const context = () =>
       model: 'deepseek-chat',
       windowTokens: 131_072,
       sections: [{ heading: null, text: 'x'.repeat(100) }],
-      entries: [
+      transcript: transcriptRange([
         { seq: 5, at: 0, kind: 'user', text: '你好' },
         { seq: 6, at: 0, kind: 'tool', name: 'remember', input: {} },
         { seq: 7, at: 0, kind: 'bot', text: '好' },
-      ],
+      ]),
       messages: [
         { role: 'user', content: '你好' },
         {

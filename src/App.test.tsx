@@ -43,9 +43,9 @@ describe('App on the demo bridge', () => {
   it('ignores blank messages', async () => {
     const { user } = renderDemoApp()
     await screen.findByText('可以') // the history has loaded
-    const before = screen.getByTestId('messages').children.length
+    const before = screen.getByTestId('messages').textContent
     await user.type(screen.getByRole('textbox', { name: /说点什么/ }), '   {enter}')
-    expect(screen.getByTestId('messages').children.length).toBe(before)
+    expect(screen.getByTestId('messages').textContent).toBe(before)
   })
 
   it('restores selection, sidebar and panel after a reload', async () => {
@@ -1819,6 +1819,45 @@ describe('deleting, picking and sharing messages', () => {
     await user.click(screen.getByRole('menuitem', { name: '多选' }))
     return screen.getByRole('toolbar', { name: '多选操作' })
   }
+
+  it('shows history before panel data arrives and defers the file list until the panel opens', async () => {
+    const panel = await fakeBridge().panel('chief')
+    const pending = Promise.withResolvers<typeof panel>()
+    vi.mocked(bridge.panel).mockReturnValueOnce(pending.promise)
+    vi.mocked(bridge.history).mockResolvedValue([{ ...stamp(1), kind: 'user', text: '先显示聊天' }])
+    renderApp()
+    expect(await messages().findByText('先显示聊天')).toBeInTheDocument()
+    expect(bridge.panel).toHaveBeenCalledExactlyOnceWith('chief', 'chat')
+    await act(async () => pending.resolve(panel))
+    await userEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    expect(bridge.panel).toHaveBeenLastCalledWith('chief')
+  })
+
+  it('keeps a live file update ahead of both delayed panel replies', async () => {
+    const panel = await fakeBridge().panel('chief')
+    const chat = Promise.withResolvers<typeof panel>()
+    const full = Promise.withResolvers<typeof panel>()
+    vi.mocked(bridge.panel).mockReturnValueOnce(chat.promise).mockReturnValueOnce(full.promise)
+    renderApp()
+    await userEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    await emit({ kind: 'library', botId: 'chief', library: [{ kind: 'doc', path: '新文件.md', writtenAt: 2 }] })
+    await act(async () => full.resolve({ ...panel, library: [{ kind: 'doc', path: '旧文件.md', writtenAt: 1 }] }))
+    await act(async () => chat.resolve(panel))
+    const detail = within(screen.getByRole('complementary', { name: 'Bot 详情' }))
+    await userEvent.click(detail.getByRole('button', { name: '资料库' }))
+    expect(await detail.findByRole('button', { name: /新文件/ })).toBeInTheDocument()
+    expect(detail.queryByRole('button', { name: /旧文件/ })).not.toBeInTheDocument()
+  })
+
+  it('continues to show history after a panel failure and retries on opening the panel', async () => {
+    vi.mocked(bridge.panel).mockRejectedValueOnce(new Error('暂时不可用'))
+    vi.mocked(bridge.history).mockResolvedValue([{ ...stamp(1), kind: 'user', text: '原来的消息' }])
+    renderApp()
+    expect(await messages().findByText(/读取 Bot 面板失败/)).toBeInTheDocument()
+    expect(messages().getByText('原来的消息')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    expect(bridge.panel).toHaveBeenLastCalledWith('chief')
+  })
 
   it('keeps messages deleted on another device out of a history read already in progress', async () => {
     const history = Promise.withResolvers<Awaited<ReturnType<typeof bridge.history>>>()

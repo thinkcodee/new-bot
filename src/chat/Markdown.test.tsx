@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Markdown } from './Markdown'
+import { Markdown, StreamingMarkdown } from './Markdown'
 import { NavigationContext } from '../NavigationContext'
 import { MentionContext } from './MentionContext'
+import { createStreamedReplies, useStreamedReply } from './streamedReplies'
 
 afterEach(cleanup)
 
@@ -22,7 +24,7 @@ const SKILL = {
   lastUsedAt: null,
 }
 
-function renderReply(text: string, openFile = vi.fn(), openSkill = vi.fn()) {
+function renderReply(text: string | ReactElement, openFile = vi.fn(), openSkill = vi.fn()) {
   render(
     <NavigationContext
       value={{
@@ -53,7 +55,7 @@ function renderReply(text: string, openFile = vi.fn(), openSkill = vi.fn()) {
           ],
         }}
       >
-        <Markdown text={text} />
+        {typeof text === 'string' ? <Markdown text={text} /> : text}
       </MentionContext>
     </NavigationContext>,
   )
@@ -171,8 +173,16 @@ it('leaves invalid and unsafe file targets as plain text', () => {
 
 it('opens a library image at full size when clicked', () => {
   renderReply(`![海报](${LIBRARY_IMAGE_URL})`)
-  fireEvent.click(screen.getByRole('button', { name: '查看 海报' }))
+  const preview = screen.getByRole('button', { name: '查看 海报', expanded: false })
+  fireEvent.click(preview)
+  expect(preview).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByRole('dialog', { name: '海报' })).toBeInTheDocument()
+})
+
+it('defers offscreen reply images and lets the browser decode them asynchronously', () => {
+  renderReply('![海报](images/poster.png)')
+  expect(screen.getByRole('img')).toHaveAttribute('loading', 'lazy')
+  expect(screen.getByRole('img')).toHaveAttribute('decoding', 'async')
 })
 
 it('previews a linked local image without opening the enclosing file link', async () => {
@@ -265,4 +275,73 @@ it('exposes a search match in a report even when the table would normally be fol
   )
   expect(screen.getByText('50', { selector: 'mark' })).toBeVisible()
   expect(screen.getByRole('table')).toBeVisible()
+})
+
+const TABLE_HEADER = '| 城市 | 数量 |\n| --- | --- |\n'
+const FULL_ROWS = '| A | **12** |\n| B | 23 |\n'.repeat(25)
+
+it('keeps completed rows and realigns a numeric column when the next streamed cell changes', () => {
+  const prefix = TABLE_HEADER + FULL_ROWS
+  const view = render(<StreamingMarkdown text={prefix} />)
+  expect(screen.getByRole('columnheader', { name: '数量' })).toHaveStyle({ textAlign: 'right' })
+  view.rerender(<StreamingMarkdown text={prefix + '| C | 暂'} />)
+  expect(screen.getByRole('columnheader', { name: '数量' })).not.toHaveStyle({ textAlign: 'right' })
+  view.rerender(<StreamingMarkdown text={prefix + '| C | 暂缺 |\n| D | 99 |\n'} />)
+  expect(screen.getAllByRole('row')).toHaveLength(53)
+  expect(screen.getByRole('cell', { name: '暂缺' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '99' })).toBeVisible()
+})
+
+it('renders the same table, label and subsequent content during streaming and after completion', () => {
+  const prefix = '**报表**\n\n' + TABLE_HEADER + FULL_ROWS
+  const view = render(<StreamingMarkdown text={prefix} />)
+  const table = screen.getByRole('table')
+  for (const end of ['\n**结论**', '\n**结论**\n\n说明', '\n' + TABLE_HEADER + '| X | 1 |']) {
+    const text = prefix + end
+    view.rerender(<StreamingMarkdown text={text} />)
+    expect(screen.getAllByRole('table')[0]).toBe(table)
+    const final = render(<Markdown text={text} />)
+    expect(view.container.innerHTML).toEqual(final.container.innerHTML)
+    final.unmount()
+  }
+})
+
+function renderStream(text: string) {
+  const replies = createStreamedReplies()
+  replies.set('chief', text)
+  function Stream() {
+    return <StreamingMarkdown text={useStreamedReply(replies, 'chief')} />
+  }
+  const open = renderReply(<Stream />)
+  return {
+    open,
+    append: (suffix: string) =>
+      act(() => {
+        replies.set('chief', text + suffix)
+      }),
+  }
+}
+
+it('resolves a reference definition that arrives after a table has finished streaming', () => {
+  const { open, append } = renderStream(TABLE_HEADER + FULL_ROWS + '| [报告][file] | 2 |\n\n')
+  append('[file]: latest.md')
+  fireEvent.click(screen.getByRole('button', { name: '报告' }))
+  expect(open).toHaveBeenCalledWith('latest.md')
+})
+
+it('keeps an image preview open when the streamed table closes', async () => {
+  const { append } = renderStream(TABLE_HEADER + FULL_ROWS + '| ![图](plot.png) | 2 |\n')
+  fireEvent.click(screen.getByRole('button', { name: '查看 图' }))
+  append('\n说明')
+  await waitFor(() => expect(screen.getByRole('dialog', { name: '图' })).toBeVisible())
+})
+
+it('discards a cached table if the reply is rewritten or turns into fenced code', () => {
+  const prefix = TABLE_HEADER + FULL_ROWS
+  const view = render(<StreamingMarkdown text={prefix} />)
+  view.rerender(<StreamingMarkdown text={TABLE_HEADER + '| D | 6 |'} />)
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+  view.rerender(<StreamingMarkdown text={'~~~\n' + prefix + '\n~~~'} />)
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.getByRole('code')).toHaveTextContent('| 城市 | 数量 |')
 })

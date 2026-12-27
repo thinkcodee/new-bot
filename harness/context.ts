@@ -11,7 +11,7 @@ interface ContextParts {
   model: string
   windowTokens: number
   sections: PromptSection[]
-  entries: Entry[] // the transcript after the summary
+  transcript: ReturnType<typeof transcriptRange>
   messages: ModelMessage[] // the same entries as the model reads them
   tools: ToolSet
   keepRecent: number
@@ -20,16 +20,15 @@ interface ContextParts {
 
 /** What a chat turn sends the model, measured in characters; tokens come from the API's count of an earlier turn. */
 export function describeContext(parts: ContextParts, tokensPerChar: number): ContextView {
-  const { entries, tools } = parts
+  const { tools } = parts
   return {
     model: parts.model,
     windowTokens: parts.windowTokens,
     sections: parts.sections,
     transcript: {
-      from: entries[0]?.seq ?? 0,
-      to: entries.at(-1)?.seq ?? 0,
+      ...parts.transcript,
       messages: parts.messages.map((message) => ({ role: message.role, text: messageText(message) })),
-      counts: countKinds(entries),
+      counts: { ...parts.transcript.counts },
     },
     tools: {
       definitions: Object.entries(tools).map(([name, tool]) => ({
@@ -81,9 +80,10 @@ const NO_ENTRIES: ContextView['transcript']['counts'] = {
   tool: 0,
 }
 
-function countKinds(entries: Entry[]) {
-  return entries.reduce((counts, entry) => {
-    if (entry.kind === 'unsent') return counts
-    return { ...counts, [entry.kind]: counts[entry.kind] + 1 }
-  }, NO_ENTRIES)
+export function transcriptRange(entries: Entry[]) {
+  const counts = { ...NO_ENTRIES }
+  for (const entry of entries) {
+    if (entry.kind !== 'unsent') counts[entry.kind]++
+  }
+  return { from: entries[0]?.seq ?? 0, to: entries.at(-1)?.seq ?? 0, counts }
 }

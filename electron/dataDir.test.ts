@@ -545,7 +545,12 @@ it('keeps approved follow-ups waiting when moving the data directory', () => {
 it('imports a backup from before collaboration records existed', () => {
   const backup = exportData(store, dataDir, home, appDir)
   const previous = new DatabaseSync(path.join(backup, DATABASE_FILE))
-  previous.exec('drop table collaborations; pragma user_version = 15')
+  previous.exec(`drop index trust_inputs;
+    alter table entries drop column trust_input;
+    drop index library_changes;
+    alter table entries drop column library_file;
+    drop table collaborations;
+    pragma user_version = 15`)
   previous.close()
   importData(store, dataDir, backup)
   const imported = createStore(path.join(dataDir, DATABASE_FILE))

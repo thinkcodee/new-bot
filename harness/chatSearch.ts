@@ -57,7 +57,14 @@ export function createChatSearch(db: DatabaseSync): ChatSearch {
     hits(options) {
       const built = buildFilter(options)
       if (!built || options.limit <= 0) return { rows: [], total: 0 }
-      const sql = `select c.transcript_id as transcriptId, c.seq, c.kind, c.at, c.text, count(*) over () as total from ${built.from} where ${built.where} order by c.at desc, c.seq desc limit ?`
+      const sql = `with hits as (
+        select c.id, count(*) over () as total
+        from ${built.from} where ${built.where}
+        order by c.at desc, c.seq desc limit ?
+      )
+      select c.transcript_id as transcriptId, c.seq, c.kind, c.at, c.text, hits.total
+      from hits join chat_text c on c.id = hits.id
+      order by c.at desc, c.seq desc`
       const rows = HitRow.array().parse(db.prepare(sql).all(...built.params, options.limit))
       return {
         rows: rows.map(({ total: _total, ...row }) => row),
@@ -67,21 +74,20 @@ export function createChatSearch(db: DatabaseSync): ChatSearch {
     groups(options) {
       const built = buildFilter(options)
       if (!built || options.limit <= 0) return []
-      const sql = `with matched as (
-        select c.transcript_id as transcriptId, c.seq, c.kind, c.at, c.text
+      // With a single max(), SQLite takes seq from the row with that maximum. Each time has just one row per chat.
+      const sql = `with perTime as (
+        select c.transcript_id, c.at, max(c.seq) as seq, count(*) as hits
         from ${built.from}
         where ${built.where}
-      ), ranked as (
-        select transcriptId, seq, kind, at, text,
-          count(*) over (partition by transcriptId) as hitCount,
-          row_number() over (partition by transcriptId order by at desc, seq desc) as rn
-        from matched
+        group by c.transcript_id, c.at
+      ), latest as (
+        select transcript_id, max(at) as latestAt, seq, sum(hits) as hitCount
+        from perTime group by transcript_id
+        order by latestAt desc, seq desc, transcript_id limit ?
       )
-      select transcriptId, seq, kind, at, text, hitCount
-      from ranked
-      where rn = 1
-      order by at desc, seq desc
-      limit ?`
+      select c.transcript_id as transcriptId, c.seq, c.kind, c.at, c.text, latest.hitCount
+      from latest join chat_text c using (transcript_id, seq)
+      order by c.at desc, c.seq desc, c.transcript_id`
       return GroupRow.array()
         .parse(db.prepare(sql).all(...built.params, options.limit))
         .map(({ hitCount, ...latest }) => ({

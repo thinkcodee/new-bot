@@ -3644,6 +3644,78 @@ describe('debug reports', () => {
     expect(events.filter((e) => e.kind === 'context' || e.kind === 'trace')).toEqual([])
   })
 
+  it('reuses only unchanged debug transcripts, respecting deletions, compaction and debug toggles', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    store.append('chief', { kind: 'user', text: 'old' })
+    const range = vi.spyOn(store, 'range')
+    const view = () => harness.context('chief')?.transcript
+    try {
+      expect(view()?.to).toBe(1)
+      expect(view()?.to).toBe(1)
+      expect(range).toHaveBeenCalledTimes(1)
+      store.append('chief', { kind: 'user', text: 'new', quote: { seq: 1, text: 'old' } })
+      expect(view()?.messages[1]?.text).toContain('old')
+      store.deleteMessages('chief', [1])
+      expect(view()?.messages[0]?.text).toBe('new')
+      store.updateBot('chief', { summary: 'summary', summarizedUpTo: 2 })
+      expect(view()?.to).toBe(0)
+      harness.setDebug(false)
+      harness.setDebug(true)
+      expect(view()?.to).toBe(0)
+      expect(range).toHaveBeenCalledTimes(5)
+    } finally {
+      range.mockRestore()
+      store.close()
+    }
+  })
+
+  it('updates the speaker in debug transcripts when another bot is renamed', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    try {
+      store.append('chief', { kind: 'from-bot', from: 'secretary', text: 'hello' })
+      const first = () => harness.context('chief')?.transcript.messages[0]?.text
+      expect(first()).toContain('秘书')
+      store.updateBot('secretary', { name: '发版助理' })
+      expect(first()).toContain('发版助理')
+    } finally {
+      store.close()
+    }
+  })
+
+  it('never reuses a rolled-back debug transcript when a new message takes the same sequence', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    const first = () => harness.context('chief')?.transcript.messages[0]?.text
+    try {
+      const rollback = () =>
+        store.transaction(() => {
+          store.append('chief', { kind: 'user', text: 'temporary' })
+          expect(first()).toBe('temporary')
+          throw new Error('rollback')
+        })
+      expect(rollback).toThrow('rollback')
+      store.append('chief', { kind: 'user', text: 'committed' })
+      expect(first()).toBe('committed')
+    } finally {
+      store.close()
+    }
+  })
+
+  it('keeps attachment names in debug context without reopening the image on each visit', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    const image = path.join(dir, 'library', 'picture.png')
+    fs.writeFileSync(image, 'picture')
+    store.append('chief', { kind: 'user', text: 'Look', attachments: ['picture.png'] })
+    const read = vi.spyOn(fs, 'readFileSync')
+    try {
+      expect(harness.context('chief')?.transcript.messages[0]?.text).toContain('picture.png')
+      expect(harness.context('chief')?.transcript.messages[0]?.text).toContain('picture.png')
+      expect(read).not.toHaveBeenCalledWith(fs.realpathSync(image))
+    } finally {
+      read.mockRestore()
+      store.close()
+    }
+  })
+
   it('reports a chat turn step by step: each call with its input and output, and the API count', async () => {
     const remember = { name: 'remember', input: { text: '周报周五交', scope: 'user' } }
     const model = new MockLanguageModelV4({ doStream: [step(undefined, [remember]), step('记下了。')] })

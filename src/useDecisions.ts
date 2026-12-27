@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Entry } from '../shared/bridge'
+import { isSkillOfferFresh } from '../shared/skill'
 import { type Decision, pendingDecisions } from '../shared/decisions'
 import { useAutoDismiss } from './ui/useAutoDismiss'
 
@@ -35,8 +36,11 @@ export function useDecisions({ botId, entries, answering, onReply, onIgnore }: O
   const [ignoring, setIgnoring] = useState<{ id: number; botId: string; decision: Decision }>()
   useAutoDismiss(ignoring?.id, UNDO_MS, () => setIgnoring(undefined))
   const refOf = (seq: number) => `${botId}#${seq}`
-  const pending = pendingDecisions(entries, Date.now()).filter(
-    ({ seq }) => !answering.includes(seq) && !hidden.includes(refOf(seq)),
+  const candidates = useMemo(() => pendingDecisions(entries, Date.now()), [entries])
+  const now = Date.now()
+  const pending = candidates.filter(
+    ({ seq, at, ask }) =>
+      !answering.includes(seq) && !hidden.includes(refOf(seq)) && (ask.kind !== 'skill' || isSkillOfferFresh(at, now)),
   )
   const shown = opened?.botId === botId ? pending.find(({ seq }) => seq === opened.seq) : undefined
 

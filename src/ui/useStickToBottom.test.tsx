@@ -16,9 +16,9 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-function Scroller({ chat }: { chat: string }) {
+function Scroller({ chat, ready = true }: { chat: string; ready?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
-  useStickToBottom(ref, chat)
+  useStickToBottom(ref, chat, ready)
   return (
     <div ref={ref} data-testid="scroller">
       <div />
@@ -127,4 +127,17 @@ it('opens the next chat where it was asked to, and stays there when content grow
   expect(scroller.scrollTop).toBe(80)
   rerender(<Returner chat="c" />)
   expect(scroller.scrollTop).toBe(500)
+})
+
+it('scrolls to loaded history even when it replaces an equally tall chat within one frame', () => {
+  const contentHeight = { value: 900 }
+  const { rerender } = render(<Scroller chat="a" />)
+  const element = screen.getByTestId('scroller')
+  layOut(element, contentHeight)
+  contentHeight.value = 0
+  rerender(<Scroller chat="b" ready={false} />)
+  contentHeight.value = 900
+  // Both commits happened between resize deliveries. No net size change to observe.
+  rerender(<Scroller chat="b" />)
+  expect(element.scrollTop).toBe(900)
 })

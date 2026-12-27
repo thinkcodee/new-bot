@@ -13,7 +13,11 @@ export default defineConfig({
     sourcemap: true,
     ssr: true,
     rollupOptions: {
-      input: { main: 'electron/main.ts', preload: 'electron/preload.ts' },
+      input: {
+        main: 'electron/main.ts',
+        preload: 'electron/preload.ts',
+        backupDatabase: 'electron/backupDatabase.cjs',
+      },
       external: ['electron', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
       output: { format: 'cjs', entryFileNames: '[name].cjs' },
     },

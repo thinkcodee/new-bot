@@ -113,6 +113,18 @@ const MIGRATIONS = [
    create index collaborations_from on collaborations(sender, updated_at desc);
    create index collaborations_to on collaborations(recipient, updated_at desc);
    create index collaborations_active on collaborations(kind, status);`,
+  `alter table entries add column library_file any as (case when json_valid(data) then case
+     when json_extract(data, '$.kind') = 'file-edit'
+       or (json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') in ('write_file', 'edit_file'))
+     then coalesce(json_extract(data, '$.output.written'), json_extract(data, '$.output.edited'), json_extract(data, '$.path'))
+   end end);
+   create index library_changes on entries(transcript_id, seq, library_file, json_extract(data, '$.at')) where library_file is not null;
+   alter table entries add column trust_input integer as (case when json_valid(data) then
+     json_extract(data, '$.kind') = 'user'
+     or (json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') = 'save_flow')
+     or (json_extract(data, '$.kind') = 'task-result' and json_extract(data, '$.flowId') is not null)
+   end);
+   create index trust_inputs on entries(transcript_id, seq) where trust_input = 1;`,
 ]
 
 export function migrate(db: DatabaseSync) {

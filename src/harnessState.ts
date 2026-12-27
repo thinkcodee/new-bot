@@ -12,6 +12,7 @@ export type Threads = Record<string, Thread>
 
 export interface Thread {
   entries: Entry[]
+  hasHistory: boolean
   deletionCount?: number
   isStreaming: boolean // a reply is being streamed right now; its text is in StreamedReplies, so a token renders only its bubble
   queued: string[] // sent while a turn runs; the next turn reads them
@@ -68,7 +69,8 @@ export type ThreadEvent =
     >
   // stamped by the listener, so the reducer needs neither the clock nor a random number
   | { kind: 'busy'; botId: string; busy: boolean; runId: string; since: number; draw: number }
-  | { kind: 'loaded'; botId: string; entries: Entry[]; panel: PanelData }
+  | { kind: 'loaded'; botId: string; entries: Entry[] }
+  | { kind: 'panel'; botId: string; panel: Partial<PanelData> }
   | { kind: 'previews'; previews: Record<string, Preview> }
   | { kind: 'tasks-and-routines'; byBot: Record<string, TasksAndRoutines> }
   | { kind: 'past-task'; botId: string; task: TaskView }
@@ -79,6 +81,7 @@ export type ThreadEvent =
 
 export const EMPTY_THREAD: Thread = {
   entries: [],
+  hasHistory: false,
   isStreaming: false,
   queued: [],
   answering: [],
@@ -182,14 +185,16 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
     }
     case 'loaded': {
       // events may have arrived while the history was loading: keep both
-      const { entries, panel } = threadOf(state, event.botId)
+      const { entries } = threadOf(state, event.botId)
       return patch(state, event.botId, {
-        entries: merge(event.entries, entries).map((entry) =>
+        hasHistory: true,
+        entries: (entries.length ? merge(event.entries, entries) : event.entries).map((entry) =>
           checkDutyVersion(entry, (id) => state[id]?.panel.duty.version),
         ),
-        panel: underEvents(panel, event.panel),
       })
     }
+    case 'panel':
+      return patch(state, event.botId, { panel: underEvents(threadOf(state, event.botId).panel, event.panel) })
     case 'routines':
       return patch(state, event.botId, { panel: { ...threadOf(state, event.botId).panel, routines: event.routines } })
     case 'flows':
@@ -239,28 +244,30 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
         traces: withTrace(threadOf(state, event.botId).traces, event.trace, event.botId),
       })
     case 'previews':
-      // a reply or an entry that arrived in the meantime is newer than the loaded preview
-      return Object.entries(event.previews).reduce((next, [botId, { reply, lastAt }]) => {
-        const thread = threadOf(next, botId)
-        return patch(next, botId, {
-          preview: thread.preview ?? reply,
-          lastAt: thread.lastAt === undefined ? lastAt : thread.lastAt,
-        })
-      }, state)
+      return withSnapshots(state, event.previews, (thread, { reply, lastAt }) => ({
+        preview: thread.preview ?? reply,
+        lastAt: thread.lastAt === undefined ? lastAt : thread.lastAt,
+      }))
     case 'decision-counts':
-      // a count that came with an event in the meantime is newer than the one read at start
-      return Object.entries(event.counts).reduce(
-        (next, [botId, count]) => patch(next, botId, { decisions: threadOf(next, botId).decisions ?? count }),
-        state,
-      )
+      return withSnapshots(state, event.counts, (thread, count) => ({ decisions: thread.decisions ?? count }))
     case 'tasks-and-routines':
-      return Object.entries(event.byBot).reduce(
-        (next, [botId, snapshot]) => patch(next, botId, { panel: underEvents(threadOf(next, botId).panel, snapshot) }),
-        state,
-      )
+      return withSnapshots(state, event.byBot, (thread, snapshot) => ({ panel: underEvents(thread.panel, snapshot) }))
     default:
       return event satisfies never
   }
+}
+
+function withSnapshots<Snapshot>(
+  state: Threads,
+  byBot: Record<string, Snapshot>,
+  changes: (thread: Thread, snapshot: Snapshot) => Partial<Thread>,
+): Threads {
+  const next = { ...state }
+  for (const [botId, snapshot] of Object.entries(byBot)) {
+    const thread = threadOf(state, botId)
+    next[botId] = { ...thread, ...changes(thread, snapshot) }
+  }
+  return next
 }
 
 const threadOf = (state: Threads, botId: string) => state[botId] ?? EMPTY_THREAD

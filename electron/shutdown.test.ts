@@ -1,9 +1,30 @@
 // @vitest-environment node
-import { app } from 'electron'
+import { setImmediate } from 'node:timers/promises'
+import { app, dialog } from 'electron'
 import { expect, it, vi } from 'vitest'
 import { createShutdown } from './shutdown'
 
-vi.mock('electron', () => ({ app: { quit: vi.fn() } }))
+vi.mock('electron', () => ({ app: { quit: vi.fn() }, dialog: { showErrorBox: vi.fn() } }))
+
+it('waits for backup cleanup even if stopping tasks fails first', async () => {
+  const pending = Promise.withResolvers<void>()
+  const restart = vi.fn()
+  const { changeData } = createShutdown({
+    closeAccess: vi.fn(),
+    stopBackup: () => pending.promise,
+    stopTasks: () => Promise.reject(new Error('failed to stop')),
+    restart,
+  })
+  const change = vi.fn()
+  const importing = changeData('import', change)
+  await setImmediate()
+  expect(restart).not.toHaveBeenCalled()
+  pending.resolve()
+  await importing
+  expect(change).not.toHaveBeenCalled()
+  expect(dialog.showErrorBox).toHaveBeenCalledWith('import', 'failed to stop')
+  expect(restart).toHaveBeenCalledOnce()
+})
 
 it('holds repeated quit requests until cleanup completes and then allows the final quit', async () => {
   const pending = Promise.withResolvers<boolean>()

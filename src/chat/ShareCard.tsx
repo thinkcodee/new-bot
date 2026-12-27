@@ -1,4 +1,4 @@
-import { Fragment, type Ref } from 'react'
+import { Fragment, memo, type Ref } from 'react'
 import { APP_NAME } from '../../shared/appIdentity'
 import { type Bot, MAIN_BOT } from '../../shared/bot'
 import { locale } from '../../shared/language'
@@ -29,7 +29,7 @@ interface Props {
  * The picked messages laid out to be shared as an image: whose chat and when, the messages, and the app it came from.
  * It sets its own colour scheme, so it looks the same whichever theme the app is in.
  */
-export function ShareCard({ bot, messages, look, bubbleColor, ref }: Props) {
+export const ShareCard = memo(function ShareCard({ bot, messages, look, bubbleColor, ref }: Props) {
   const days = [...new Set(messages.map((message) => dateLabel(message.at)))]
   const today = new Date().toLocaleDateString(locale(), {
     timeZone: TIMEZONE,
@@ -90,6 +90,17 @@ export function ShareCard({ bot, messages, look, bubbleColor, ref }: Props) {
       </div>
     </div>
   )
+})
+
+const MESSAGE_GAP_PX = 6
+const BUBBLE_PADDING_PX = 8
+
+export function minimumCardHeight(messages: SelectableMessage[]) {
+  let height = (messages.length - 1) * MESSAGE_GAP_PX
+  for (const message of messages) {
+    if (message.kind === 'bot' || message.text || message.attachments?.length) height += 2 * BUBBLE_PADDING_PX
+  }
+  return height
 }
 
 // colour-mixed with the scheme's own surfaces, so the bot's colour reads as a tint in both schemes

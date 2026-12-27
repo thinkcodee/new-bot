@@ -78,6 +78,7 @@ const RoutineId = z.string().min(1).max(100)
 const AskText = z.string().trim().min(1).max(MESSAGE_MAX_CHARS)
 const LibraryPath = z.string().min(1).max(1000)
 const LibraryText = z.string().max(LIBRARY_TEXT_MAX_BYTES)
+const PanelScope = z.literal('chat').optional()
 const TaskId = z.string().min(1).max(100)
 const RunId = z.string().min(1).max(100)
 const Seqs = z.array(z.number().int().min(1)).min(1)
@@ -180,15 +181,16 @@ export function createHandlers({ home, dataDir, previousLibrary, store, emit, wi
     searchChats: (request) => searchChatsFor(store.search, ChatSearchRequest.parse(request), store.get().roster),
     deleteMessages: (botId, seqs) => harness.deleteMessages(BotId.parse(botId), Seqs.parse(seqs)),
     previews: () => Object.fromEntries(store.get().roster.map((id) => [id, store.preview(id)])),
-    panel: (botId): PanelData => {
+    panel: (botId, scope?: unknown): PanelData => {
       const id = BotId.parse(botId)
+      const isChatOnly = PanelScope.parse(scope) === 'chat'
       return {
         duty: store.get().bots[id]?.duty ?? dutyOf(''),
         routines: routineViews(store.get().bots[id]?.routines ?? []),
         flows: store.get().bots[id]?.flows ?? [],
         skills: skills.views(id),
         miniApps: store.get().bots[id]?.miniApps ?? [],
-        library: libraryItems(store, workspace, id),
+        library: isChatOnly ? [] : libraryItems(store, workspace, id),
         tasks: taskViews(store, id),
         models: harness.botModels(id),
       }
