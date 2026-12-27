@@ -8,6 +8,9 @@ import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/device_settings.dart';
 import 'package:new_bot_mobile/settings/local_data.dart';
 import 'package:new_bot_mobile/settings/preferences.dart';
+import 'package:new_bot_mobile/settings/services.dart';
+import 'package:new_bot_mobile/pairing/connect_page.dart';
+import 'package:new_bot_mobile/runtime/accounts.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/theme.dart';
 
@@ -64,9 +67,8 @@ class _SettingsPageState extends State<SettingsPage> {
         .length;
     final count = local.recoverable.length;
     final runs = local.store.usage().fold(0, (n, row) => n + row.count);
-    final models = local.bots
-        .where((bot) => local.recipient(bot.id) != null)
-        .length;
+    final vacant = links.where((item) => item.computer == null).firstOrNull;
+    final main = local.models.main;
     final filter = query?.trim().toLowerCase() ?? '';
     bool matches(List<String> words) =>
         words.any((word) => word.toLowerCase().contains(filter));
@@ -134,14 +136,22 @@ class _SettingsPageState extends State<SettingsPage> {
           Entry(
             s.modelServices,
             icon: CupertinoIcons.cube,
-            hint: models > 0
-                ? '${s.cloudModel} · $models'
+            hint: !main.offline
+                ? main.model
                 : local.allowed
                 ? s.localModel
                 : s.inactive,
-            open: () => open(const Models()),
+            open: () => open(Models(links)),
           ),
-          [s.cloudModel, s.localModel, s.enableModel],
+          [
+            s.cloudModel,
+            s.localModel,
+            s.enableModel,
+            s.addService,
+            s.mainModel,
+            'API Key',
+            for (final item in Service.values) serviceName(item, s),
+          ],
         ),
         (
           Entry(
@@ -183,6 +193,15 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           [s.access, s.connectComputer, s.switchDevice, s.scan, 'Mac'],
         ),
+        if (vacant != null && !vacant.needsUnlock)
+          (
+            Entry(
+              s.connectComputer,
+              icon: CupertinoIcons.qrcode_viewfinder,
+              open: () => open(ConnectPage(link: vacant)),
+            ),
+            [s.scan, s.pasteInvite, s.manualInput],
+          ),
         (
           Entry(
             s.connectors,

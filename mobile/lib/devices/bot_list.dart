@@ -6,7 +6,9 @@ import 'package:new_bot_mobile/chat/chrome.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/chat/local_actions.dart';
-import 'package:new_bot_mobile/runtime/phone_runtime.dart';
+import 'package:new_bot_mobile/devices/home_bots.dart';
+import 'package:new_bot_mobile/devices/groups.dart';
+import 'package:new_bot_mobile/settings/services.dart';
 import 'package:new_bot_mobile/pairing/workspace.dart';
 
 import 'package:new_bot_mobile/handoff/handoffs.dart';
@@ -128,43 +130,6 @@ class _BotListState extends State<BotList> {
     });
   }
 
-  Future<void> _place(PhoneRuntime local, Bot bot, String group) async {
-    final strings = Strings.of(context);
-    final result = await choose(context, [
-      group == 'pin' ? strings.unpinBot : strings.pinBot,
-      group == 'archive' ? strings.restore : strings.archive,
-      strings.editBot,
-      if (bot.id != 'chief') strings.trashBot,
-    ], title: bot.label(strings));
-    if (!mounted || result == null) return;
-    if (result == strings.editBot) return editProfile(context, local, bot);
-    if (result == strings.trashBot) {
-      if (local.recipient(bot.id) != null) {
-        await notice(context, strings.disconnectBeforeTrash);
-        return;
-      }
-      if (await confirm(
-            context,
-            strings.trashBot,
-            [bot.label(strings), strings.trashHelp].join('\n'),
-          ) &&
-          mounted) {
-        if (!local.dismiss(bot.id) && mounted) {
-          await notice(context, strings.trashBusy);
-        }
-      }
-      return;
-    }
-    local.change(
-      'placement/${bot.id}',
-      result == strings.pinBot
-          ? 'pin'
-          : result == strings.archive
-          ? 'archive'
-          : 'normal',
-    );
-  }
-
   HomeTab tab = HomeTab.bots;
   void _changeTab(HomeTab target) {
     FocusScope.of(context).unfocus();
@@ -186,9 +151,6 @@ class _BotListState extends State<BotList> {
         .firstOrNull;
     final ink = Palette.ink.resolveFrom(context);
     late final bots = current.isLocal ? local?.bots ?? Bot.values : Bot.values;
-    String group(Bot bot) =>
-        local?.store.option('placement/${bot.id}') ??
-        (bot.id == 'chief' || bot.id == 'secretary' ? 'pin' : 'normal');
     final term = query?.trim().toLowerCase() ?? '';
     Future<void> plus() async {
       final choice = local == null
@@ -197,6 +159,9 @@ class _BotListState extends State<BotList> {
           ? strings.createBot
           : await choose(context, [
               strings.createBot,
+              strings.newGroup,
+              strings.managePins,
+              strings.addService,
               if (next != null) strings.connectComputer,
             ]);
       if (!context.mounted) return;
@@ -205,7 +170,19 @@ class _BotListState extends State<BotList> {
         return;
       }
       if (local == null) return;
-      if (choice == strings.createBot) {
+      if (choice == strings.newGroup) {
+        _select(phone);
+        await nameGroup(context, local);
+      } else if (choice == strings.managePins) {
+        _select(phone);
+        await page<void>(context, ManagePins(local));
+      } else if (choice == strings.addService) {
+        final next = await page<Device>(
+          context,
+          Providers(local, links: widget.links),
+        );
+        if (mounted && next != null) _select(next);
+      } else if (choice == strings.createBot) {
         _select(phone);
         await page<void>(context, EditBot(runtime: local));
       }
@@ -213,7 +190,7 @@ class _BotListState extends State<BotList> {
     }
 
     Widget list() => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 11),
       child: Column(
         children: [
           Padding(
@@ -221,41 +198,57 @@ class _BotListState extends State<BotList> {
             child: Row(
               children: [
                 Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      children: [
-                        Text(
-                          strings.appName,
-                          style: Font.title.copyWith(fontSize: 22),
-                        ),
-                        const SizedBox(width: 12),
-                        DeviceMenu(
-                          devices: devices,
-                          current: current,
-                          onChanged: _select,
-                          activity: local == null
-                              ? null
-                              : () => _changeTab(HomeTab.activity),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(current.icon, size: 15, color: ink),
-                              const SizedBox(width: 4),
-                              Text(
-                                current.label(strings),
-                                style: Font.preview.copyWith(color: ink),
-                              ),
-                              Icon(
-                                CupertinoIcons.chevron_down,
-                                size: 12,
-                                color: ink,
-                              ),
-                            ],
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 9),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        children: [
+                          Text(
+                            strings.appName,
+                            style: Font.title.copyWith(fontSize: 22),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 12),
+                          DeviceMenu(
+                            devices: devices,
+                            current: current,
+                            onChanged: _select,
+                            activity: local == null
+                                ? null
+                                : () => _changeTab(HomeTab.activity),
+                            connect: next == null || next.needsUnlock
+                                ? null
+                                : () => _connect(next),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Palette.surface.resolveFrom(context),
+                                borderRadius: pillRadius,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(current.icon, size: 15, color: ink),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    current.label(strings),
+                                    style: Font.preview.copyWith(color: ink),
+                                  ),
+                                  Icon(
+                                    CupertinoIcons.chevron_down,
+                                    size: 12,
+                                    color: ink,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -312,6 +305,8 @@ class _BotListState extends State<BotList> {
                     devices: devices,
                     onChanged: _select,
                   )
+                : local != null && term.isEmpty && current.isLocal
+                ? HomeBots(local, _open, collapsed)
                 : ListView(
                     key: PageStorageKey(current.id),
                     padding: const EdgeInsets.only(top: 8),
@@ -385,57 +380,21 @@ class _BotListState extends State<BotList> {
                             ),
                         ],
                       ] else ...[
-                        for (final key in ['pin', 'normal', 'archive'])
-                          if (bots.any((bot) => group(bot) == key)) ...[
-                            if (key != 'pin' ||
-                                !bots.any((bot) => group(bot) == 'normal'))
-                              CupertinoButton(
-                                padding: EdgeInsets.zero,
-                                onPressed: () => setState(() {
-                                  if (!collapsed.remove(key)) {
-                                    collapsed.add(key);
-                                  }
-                                }),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      collapsed.contains(key)
-                                          ? CupertinoIcons.chevron_right
-                                          : CupertinoIcons.chevron_down,
-                                      size: 12,
-                                      color: Palette.soft.resolveFrom(context),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      key == 'archive'
-                                          ? strings.archive
-                                          : strings.bots,
-                                      style: Font.detail.copyWith(
-                                        color: Palette.soft.resolveFrom(
-                                          context,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            if (!collapsed.contains(key) ||
-                                key == 'pin' &&
-                                    bots.any((bot) => group(bot) == 'normal'))
-                              for (final bot in bots.where(
-                                (bot) => group(bot) == key,
-                              ))
-                                GestureDetector(
-                                  onLongPress: local == null
-                                      ? null
-                                      : () => _place(local, bot, key),
-                                  child: BotRow(
-                                    bot: bot,
-                                    thread: current.thread(bot),
-                                    onOpen: () => _open(bot),
-                                  ),
-                                ),
-                          ],
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 6, 18, 10),
+                          child: Text(
+                            strings.bots,
+                            style: Font.preview.copyWith(
+                              color: Palette.soft.resolveFrom(context),
+                            ),
+                          ),
+                        ),
+                        for (final bot in bots)
+                          BotRow(
+                            bot: bot,
+                            thread: current.thread(bot),
+                            onOpen: () => _open(bot),
+                          ),
                       ],
                     ],
                   ),

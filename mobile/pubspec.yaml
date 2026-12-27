@@ -33,6 +33,7 @@ dev_dependencies:
 flutter:
   generate: true
   assets:
+    - assets/services/
     - ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 
 hooks:

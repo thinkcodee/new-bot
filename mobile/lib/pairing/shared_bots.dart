@@ -1,3 +1,4 @@
+import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/pairing/remote_chat.dart';
@@ -140,6 +141,7 @@ Future<void> renameComputer(BuildContext context, ComputerLink link) async {
     builder: (context) => CupertinoAlertDialog(
       title: Text(strings.rename),
       content: CupertinoTextField(
+        decoration: fieldSurface(context),
         placeholder: input,
         onChanged: (value) => input = value,
         maxLength: 40,

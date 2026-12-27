@@ -1,0 +1,437 @@
+import 'dart:async';
+
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:new_bot_mobile/chat/local_actions.dart';
+import 'package:new_bot_mobile/chat/reading.dart';
+import 'package:new_bot_mobile/devices/bot_avatar.dart';
+import 'package:new_bot_mobile/devices/bot_row.dart';
+import 'package:new_bot_mobile/devices/device.dart';
+import 'package:new_bot_mobile/devices/groups.dart';
+import 'package:new_bot_mobile/devices/swipe.dart';
+import 'package:new_bot_mobile/generated/strings.dart';
+import 'package:new_bot_mobile/runtime/model_page.dart';
+import 'package:new_bot_mobile/runtime/organization.dart';
+import 'package:new_bot_mobile/runtime/phone_runtime.dart';
+import 'package:new_bot_mobile/runtime/phone_settings.dart';
+import 'package:new_bot_mobile/settings/preferences.dart';
+import 'package:new_bot_mobile/theme.dart';
+
+class HomeBots extends StatefulWidget {
+  const HomeBots(this.local, this.open, this.collapsed, {super.key});
+  final PhoneRuntime local;
+  final ValueChanged<Bot> open;
+  final Set<String> collapsed;
+  @override
+  State<HomeBots> createState() => _HomeBotsState();
+}
+
+class _HomeBotsState extends State<HomeBots> {
+  PhoneRuntime get local => widget.local;
+  Organization get org => local.organization;
+  String? revealed;
+  Timer? timer;
+  final scroll = ScrollController();
+  ({String label, VoidCallback apply})? undo;
+
+  @override
+  void initState() {
+    super.initState();
+    scroll.addListener(_close);
+  }
+
+  void _close() {
+    if (revealed != null) setState(() => revealed = null);
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  void _undo(String label, VoidCallback apply) {
+    timer?.cancel();
+    setState(() => undo = (label: label, apply: apply));
+    timer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => undo = null);
+    });
+  }
+
+  Future<void> _menu(Bot bot) async {
+    _close();
+    final s = Strings.of(context);
+    final state = org.placement(bot.id);
+    final actions = {
+      state == Placement.pin ? s.unpinBot : s.pinBot: BotAction.pin,
+      state == Placement.archive ? s.unarchive : s.archive: BotAction.archive,
+      s.profileEdit: BotAction.edit,
+      s.enableModel: BotAction.model,
+      s.moveGroup: BotAction.move,
+      if (bot.id != 'chief') s.deleteBot: BotAction.remove,
+    };
+    final result = await choose(context, actions.keys, title: bot.label(s));
+    if (mounted && result != null) await _perform(bot, actions[result]!);
+  }
+
+  Future<void> _perform(Bot bot, BotAction action) async {
+    _close();
+    final s = Strings.of(context);
+    final id = bot.id;
+    final state = org.placement(id);
+    final order = org.order;
+    try {
+      switch (action) {
+        case BotAction.edit:
+          await editProfile(context, local, bot);
+        case BotAction.model:
+          await page<void>(context, ModelPage(local, id));
+        case BotAction.move:
+          final key = await pickGroup(context, local);
+          if (key == null || !mounted) return;
+          org.move(id, key);
+          widget.collapsed.remove(key);
+        case BotAction.remove:
+          if (local.hasIndividualService(id)) {
+            await notice(context, s.disconnectBeforeTrash);
+            return;
+          }
+          if (!await confirm(
+                context,
+                s.trashBot,
+                '${bot.label(s)}\n${s.trashHelp}',
+                destructive: true,
+              ) ||
+              !mounted) {
+            return;
+          }
+          if (!local.dismiss(id)) {
+            await notice(context, s.trashBusy);
+            return;
+          }
+          _undo(s.trashed, () => local.restore(id));
+        case BotAction.pin:
+        case BotAction.archive:
+          final (next, message) = action == BotAction.pin
+              ? state == Placement.pin
+                    ? (Placement.normal, s.unpinned)
+                    : (Placement.pin, s.pinned)
+              : state == Placement.archive
+              ? (Placement.normal, s.unarchive)
+              : (Placement.archive, s.archived);
+          org.place(id, next);
+          if (next == Placement.normal) widget.collapsed.remove(org.group(id));
+          if (next == Placement.pin && scroll.hasClients) scroll.jumpTo(0);
+          _undo(message, () {
+            org.place(id, state);
+            if (state == Placement.pin) org.sort(order);
+          });
+      }
+    } on Exception {
+      if (mounted) await notice(context, s.localError);
+    }
+  }
+
+  Future<void> _groupMenu(String key, String name) async {
+    final s = Strings.of(context);
+    final choice = await choose(context, [
+      s.createBot,
+      if (key.isNotEmpty) ...[s.rename, s.deleteGroup],
+    ], title: name);
+    if (choice == null || !mounted) return;
+    if (choice == s.createBot) {
+      widget.collapsed.remove(key);
+      await page<void>(context, EditBot(runtime: local, group: key));
+    } else if (choice == s.rename) {
+      await nameGroup(context, local, key);
+    } else if (await confirm(
+          context,
+          s.deleteGroup,
+          s.deleteGroupHelp,
+          destructive: true,
+        ) &&
+        mounted) {
+      savePreference(context, () => org.deleteGroup(key));
+    }
+  }
+
+  Widget _row(Bot bot, bool archived) {
+    final id = bot.id;
+    return TapRegion(
+      key: ValueKey(id),
+      onTapOutside: revealed == id ? (_) => _close() : null,
+      child: Swipe(
+        isPinned: false,
+        archived: archived,
+        removable: id != 'chief',
+        isOpen: revealed == id,
+        toggle: (open) => setState(() => revealed = open ? id : null),
+        perform: (action) => _perform(bot, action),
+        child: GestureDetector(
+          onLongPress: () => _menu(bot),
+          child: BotRow(
+            bot: bot,
+            thread: local.phone.thread(bot),
+            onOpen: () => widget.open(bot),
+            onManage: () => _menu(bot),
+            status: local.active == id
+                ? Strings.of(context).remoteRunning
+                : null,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pins(List<Bot> items) {
+    final s = Strings.of(context);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final extent = (box.maxWidth * .30).clamp(88.0, 119.0);
+        final canSwipe = items.length * extent <= box.maxWidth - 36;
+        return Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              child: Center(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final bot in items)
+                        SizedBox(
+                          width: extent,
+                          child: GestureDetector(
+                            onLongPress: () => _menu(bot),
+                            onHorizontalDragEnd: canSwipe
+                                ? (event) => _menu(bot)
+                                : null,
+                            child: CupertinoButton(
+                              onPressed: () => widget.open(bot),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                                vertical: 6,
+                              ),
+                              child: ListenableBuilder(
+                                listenable: local.phone.thread(bot),
+                                builder: (context, child) {
+                                  final thread = local.phone.thread(bot);
+                                  return Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          BotAvatar(bot, size: 72),
+                                          if (thread.unread > 0)
+                                            Positioned(
+                                              right: 0,
+                                              bottom: 2,
+                                              child: Unread(thread.unread),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 9),
+                                      Text(
+                                        bot.label(s),
+                                        style: Font.body.copyWith(
+                                          fontSize: 15,
+                                          color: Palette.ink.resolveFrom(
+                                            context,
+                                          ),
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (thread.draft.isNotEmpty)
+                                        Text(
+                                          s.draftPreview(thread.draft),
+                                          style: Font.detail.copyWith(
+                                            color: Palette.soft.resolveFrom(
+                                              context,
+                                            ),
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              top: 0,
+              child: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => page<void>(context, ManagePins(local)),
+                child: Icon(
+                  CupertinoIcons.ellipsis,
+                  size: 17,
+                  semanticLabel: s.managePins,
+                  color: Palette.soft.resolveFrom(context),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _heading(String key, String name) {
+    final folded = widget.collapsed.contains(key);
+    final color = Palette.soft.resolveFrom(context);
+    return Row(
+      children: [
+        Expanded(
+          child: CupertinoButton(
+            onPressed: () => setState(() {
+              if (!widget.collapsed.remove(key)) widget.collapsed.add(key);
+            }),
+            padding: const EdgeInsets.only(left: 9),
+            child: Row(
+              children: [
+                Icon(
+                  folded
+                      ? CupertinoIcons.chevron_right
+                      : CupertinoIcons.chevron_down,
+                  size: 12,
+                  color: color,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Font.preview.copyWith(color: color),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (key != 'archive')
+          CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: () => _groupMenu(key, name),
+            child: Icon(
+              CupertinoIcons.ellipsis,
+              semanticLabel: '$name · ${Strings.of(context).moreActions}',
+              color: color,
+              size: 17,
+            ),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Strings.of(context);
+    final bots = local.bots;
+    final pins = org.pins(bots);
+    final groups = {...org.groups, '': s.bots, 'archive': s.archive};
+    final sections = <String, List<Bot>>{};
+    for (final bot in bots) {
+      final state = org.placement(bot.id);
+      if (state == Placement.pin) continue;
+      final key = state == Placement.archive ? 'archive' : org.group(bot.id);
+      (sections[key] ??= []).add(bot);
+    }
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ListView(
+            controller: scroll,
+            key: const PageStorageKey('phone'),
+            padding: EdgeInsets.only(bottom: undo == null ? 16 : 74),
+            children: [
+              if (pins.isNotEmpty) _pins(pins),
+              for (final entry in groups.entries)
+                if (sections.containsKey(entry.key) ||
+                    entry.key != 'archive' &&
+                        (entry.key.isNotEmpty ||
+                            (sections.isEmpty && org.groups.isEmpty))) ...[
+                  _heading(entry.key, entry.value),
+                  if (!widget.collapsed.contains(entry.key)) ...[
+                    for (final bot in sections[entry.key] ?? const <Bot>[])
+                      _row(bot, entry.key == 'archive'),
+                    if (!sections.containsKey(entry.key))
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => page<void>(
+                          context,
+                          EditBot(runtime: local, group: entry.key),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(CupertinoIcons.add_circled, size: 19),
+                            const SizedBox(width: 7),
+                            Text(
+                              s.createBot,
+                              style: Font.body.copyWith(
+                                color: Palette.accent.resolveFrom(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 6),
+                ],
+            ],
+          ),
+        ),
+        if (undo case final action?)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 9,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Palette.ink.resolveFrom(context),
+                borderRadius: cardRadius,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      action.label,
+                      style: Font.preview.copyWith(
+                        color: Palette.surface.resolveFrom(context),
+                      ),
+                    ),
+                  ),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    onPressed: () {
+                      timer?.cancel();
+                      setState(() => undo = null);
+                      savePreference(context, action.apply);
+                    },
+                    child: Text(
+                      s.undo,
+                      style: Font.body.copyWith(
+                        color: Palette.surface.resolveFrom(context),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

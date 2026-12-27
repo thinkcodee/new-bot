@@ -11,6 +11,7 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/handoff/handoffs.dart';
 import 'package:new_bot_mobile/handoff/handoff_page.dart';
 import 'package:new_bot_mobile/runtime/model_page.dart';
+import 'package:new_bot_mobile/chat/search_page.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_settings.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
@@ -61,6 +62,7 @@ Future<void> localActions(
       if (defaultTargetPlatform == TargetPlatform.iOS) strings.pasteImage,
       strings.takePhoto,
       strings.dictate,
+      if (runtime.models.search) strings.webSearch,
     ],
     strings.keepText,
     strings.organize,
@@ -93,6 +95,13 @@ Future<void> localActions(
   if (choice == strings.pickFile) return importFile(context, runtime, id);
   if (choice == strings.pickPhoto || choice == strings.takePhoto) {
     return attachImage(context, runtime, id, choice == strings.takePhoto);
+  }
+  if (choice == strings.webSearch) {
+    final result = await page<String>(context, SearchPage(runtime.models));
+    if (context.mounted && result != null && result.trim().isNotEmpty) {
+      appendDraft(runtime, id, result);
+    }
+    return;
   }
   if (choice == strings.dictate) return dictate(context, runtime, id);
   if (choice == strings.editBot) return editProfile(context, runtime, bot);

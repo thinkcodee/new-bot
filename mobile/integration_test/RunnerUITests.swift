@@ -19,7 +19,9 @@ final class RunnerUITests: XCTestCase {
     XCTAssertTrue(draft.waitForExistence(timeout: 5))
     draft.tap()
     draft.typeText(text)
-    XCTAssertEqual(draft.value as? String, text)
+    // When a clear button appears Flutter can change the order of accessible fields.
+    let edited = app.textFields.matching(NSPredicate(format: "value == %@", text))
+    XCTAssertTrue(edited.firstMatch.waitForExistence(timeout: 4), text)
   }
 
   private func switchChat(from current: String, to next: String) {
@@ -29,17 +31,18 @@ final class RunnerUITests: XCTestCase {
     XCTAssertTrue(button(next).waitForExistence(timeout: 5))
   }
 
+  private func capture(_ name: String) {
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = name
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   func testNavigation() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["FLUTTER_TARGET"]?.hasSuffix("main.dart") == true)
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
     app.launch()
-    func capture(_ name: String) {
-      let shot = XCTAttachment(screenshot: app.screenshot())
-      shot.name = name
-      shot.lifetime = .keepAlways
-      add(shot)
-    }
     XCTAssertTrue(button("这台手机").waitForExistence(timeout: 10))
     capture("Bot")
     tap("近况")
@@ -95,11 +98,13 @@ final class RunnerUITests: XCTestCase {
       tap("返回")
       tap("更多操作")
       tap("连接电脑")
+      tap("手动输入")
       write("http://127.0.0.1:4317")
       tap("核对电脑")
       let invalid = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "邀请或返回的数据无效"))
       XCTAssertTrue(invalid.firstMatch.waitForExistence(timeout: 5))
       XCTAssertFalse(button("确认并请求连接").exists)
+      tap("取消")
       tap("取消")
       app.terminate()
       app.launch()
@@ -115,7 +120,7 @@ final class RunnerUITests: XCTestCase {
       tap("更多操作")
       tap("职责与记忆")
       XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
-      XCTAssertEqual(app.textFields.firstMatch.value as? String, "编辑助手")
+      XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == %@", "编辑助手")).firstMatch.waitForExistence(timeout: 5))
       tap("保存")
       tap("返回")
       tap("设置")
@@ -128,6 +133,74 @@ final class RunnerUITests: XCTestCase {
     default:
       XCTFail("Run with FLUTTER_TARGET=lib/main.dart or lib/main_demo.dart")
     }
+  }
+
+  func testPolish() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["FLUTTER_TARGET"]?.hasSuffix("main.dart") == true)
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launch()
+    XCTAssertTrue(button("这台手机").waitForExistence(timeout: 10))
+    for name in ["发版助手", "设计顾问", "健身教练"] where !button(name).exists {
+      tap("更多操作")
+      tap("新建 Bot")
+      write(name)
+      tap("保存")
+      XCTAssertTrue(button(name).waitForExistence(timeout: 5))
+    }
+    capture("Home")
+    button("发版助手").swipeLeft()
+    XCTAssertTrue(button("删除").waitForExistence(timeout: 5))
+    capture("Swipe")
+    app.buttons["置顶"].tap()
+    XCTAssertTrue(button("撤销").waitForExistence(timeout: 5))
+    tap("撤销")
+    tap("更多操作")
+    tap("新建 Bot")
+    XCTAssertTrue(button("更换外观").waitForExistence(timeout: 5))
+    capture("Editor")
+    tap("更换外观")
+    XCTAssertTrue(button("好").waitForExistence(timeout: 5))
+    capture("Appearance")
+    app.terminate()
+    app.launch()
+    tap("设置")
+    tap("模型服务")
+    XCTAssertTrue(button("添加模型服务").waitForExistence(timeout: 5))
+    capture("Models")
+    tap("添加模型服务")
+    XCTAssertTrue(button("DeepSeek").waitForExistence(timeout: 5))
+    capture("Catalog")
+    tap("DeepSeek")
+    XCTAssertTrue(button("测试并添加").waitForExistence(timeout: 5))
+    capture("Account")
+    app.terminate()
+    app.launch()
+    tap("更多操作")
+    tap("连接电脑")
+    XCTAssertTrue(button("手动输入").waitForExistence(timeout: 5))
+    XCTAssertFalse(draft.exists)
+    capture("Connect")
+    tap("手动输入")
+    XCTAssertTrue(draft.waitForExistence(timeout: 5))
+    capture("Manual")
+    app.terminate()
+    app.launch()
+    tap("设置")
+    tap("通用")
+    tap("深色")
+    app.terminate()
+    app.launch()
+    tap("更多操作")
+    tap("连接电脑")
+    tap("手动输入")
+    XCTAssertTrue(draft.waitForExistence(timeout: 5))
+    capture("ManualDark")
+    app.terminate()
+    app.launch()
+    tap("设置")
+    tap("通用")
+    tap("浅色")
   }
 
   private func checkComputers() throws {

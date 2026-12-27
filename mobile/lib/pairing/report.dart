@@ -1,3 +1,5 @@
+import 'package:new_bot_mobile/settings/fields.dart';
+
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -166,10 +168,11 @@ Future<void> report(
                         Text(strings.reportHelp, style: Font.preview),
                         const SizedBox(height: 12),
                         CupertinoTextFormFieldRow(
+                          decoration: fieldSurface(context),
                           initialValue: draft,
                           onChanged: (value) => input = value,
                           maxLength: 2000,
-                          minLines: 3,
+                          minLines: 1,
                           maxLines: 7,
                           placeholder: strings.draft,
                           padding: const EdgeInsets.all(12),
@@ -207,6 +210,7 @@ Future<void> report(
                           if (destination != null) ...[
                             Text(strings.searchDisclosure, style: Font.preview),
                             CupertinoTextField(
+                              decoration: fieldSurface(context),
                               maxLength: 200,
                               onChanged: (value) => query = value,
                               placeholder: strings.webSearch,

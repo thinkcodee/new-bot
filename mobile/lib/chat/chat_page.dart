@@ -37,15 +37,18 @@ class ChatPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    final thread = device.thread(bot);
     final local = device.isLocal ? PhoneScope.of(context) : null;
+    final bot =
+        local?.bots.where((item) => item.id == this.bot.id).firstOrNull ??
+        this.bot;
+    final thread = device.thread(bot);
     final partial = local?.active == bot.id ? local?.partial ?? '' : '';
     return CupertinoPageScaffold(
       child: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) => ListenableBuilder(
             listenable: Listenable.merge([thread, handoffs]),
-            child: _header(context, strings),
+            child: _header(context, bot, local),
             builder: (context, header) {
               final jobs = device.isLocal ? handoffs?.forBot(bot.id) : null;
               final empty =
@@ -80,11 +83,25 @@ class ChatPage extends StatelessWidget {
                   if (local != null) ...[
                     DraftImage(local, bot.id),
                     if (local.recipient(bot.id) case final recipient?)
-                      Text(
-                        recipient,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Font.detail,
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        onPressed: () =>
+                            page<void>(context, ModelPage(local, bot.id)),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                recipient,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Font.detail,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(CupertinoIcons.chevron_down, size: 12),
+                          ],
+                        ),
                       )
                     else if (!local.allowed && !empty)
                       CupertinoButton(
@@ -118,9 +135,7 @@ class ChatPage extends StatelessWidget {
     );
   }
 
-  Widget _header(BuildContext context, Strings strings) {
-    final local = device.isLocal ? PhoneScope.of(context) : null;
-    final current = local?.bots.singleWhere((row) => row.id == bot.id) ?? bot;
+  Widget _header(BuildContext context, Bot current, PhoneRuntime? local) {
     return ChatHeader(
       current,
       device,

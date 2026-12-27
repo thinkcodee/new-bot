@@ -137,13 +137,17 @@ final class PhoneStore {
     required String name,
     required String duty,
     required String memory,
-  }) => _database.execute(
-    """
+    Map<String, String> options = const {},
+  }) => _transaction(() {
+    options.forEach(setOption);
+    _database.execute(
+      """
       INSERT INTO bots(id,name,draft,duty,memory) VALUES(?,?,'',?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,duty=excluded.duty,memory=excluded.memory
     """,
-    [id, name, duty, memory],
-  );
+      [id, name, duty, memory],
+    );
+  });
 
   void draft(String id, String text) =>
       _database.execute('UPDATE bots SET draft=? WHERE id=?', [text, id]);
@@ -179,6 +183,9 @@ final class PhoneStore {
     'INSERT OR REPLACE INTO options VALUES(?,?)',
     [key, value],
   );
+  void setOptions(Map<String, String> values) => _transaction(() {
+    values.forEach(setOption);
+  });
   List<Note> notes(String bot, {String query = '', String? kind}) => [
     for (final row in _database.select(
       'SELECT * FROM notes WHERE bot=? AND (? IS NULL OR kind=?) AND instr(lower(body),lower(?))>0 ORDER BY id DESC',

@@ -20,6 +20,11 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Connect a computer'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Google ML Kit'), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    await tester.ensureVisible(find.text('Enter manually'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enter manually'));
+    await tester.pumpAndSettle();
     expect(find.byType(EditableText), findsOneWidget);
     debugDefaultTargetPlatformOverride = null;
   });
@@ -45,10 +50,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Connect a computer'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Enter manually'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Enter manually'));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(EditableText),
         'NB1 ${invite.host} ${invite.pin} ${invite.nonce}',
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Check computer'));
       await tester.pumpAndSettle();
       expect(transport.saved, isNull);

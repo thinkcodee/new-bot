@@ -85,6 +85,7 @@ void main() {
     await tester.pumpWidget(NewBot(home: PhoneSettings(runtime: runtime)));
     await tester.pumpAndSettle();
     expect(find.textContaining('Qwen2.5'), findsOneWidget);
+    expect(find.textContaining('up to 60 recent messages'), findsOneWidget);
     expect(find.textContaining('system model'), findsNothing);
     expect(runtime.allowed, isFalse);
   });

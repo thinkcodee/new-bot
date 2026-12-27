@@ -1,3 +1,4 @@
+import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/pairing/task_detail.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
@@ -125,9 +126,11 @@ class _ConfirmationState extends State<_Confirmation> {
                   ),
                 const SizedBox(height: 12),
                 CupertinoTextField(
+                  decoration: fieldSurface(context),
                   controller: input,
+                  placeholder: strings.handoff,
                   maxLength: 2000,
-                  minLines: 4,
+                  minLines: 1,
                   maxLines: 9,
                   enabled: !sending,
                   onChanged: (_) => setState(() {}),

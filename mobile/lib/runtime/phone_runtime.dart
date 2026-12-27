@@ -1,8 +1,9 @@
 import 'dart:async';
-
-import 'package:new_bot_mobile/runtime/online.dart';
-
 import 'dart:convert';
+
+import 'package:new_bot_mobile/runtime/organization.dart';
+import 'package:new_bot_mobile/runtime/online.dart';
+import 'package:new_bot_mobile/runtime/accounts.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:new_bot_mobile/devices/device.dart';
@@ -26,6 +27,7 @@ final class PhoneRuntime extends ChangeNotifier {
     }
   }
   final PhoneStore store;
+  late final organization = Organization(store, notifyListeners);
   final Device phone = Device.phone();
   final Stream<String> Function(String) _generate;
   DateTime? _restoreBy(String id) {
@@ -44,7 +46,7 @@ final class PhoneRuntime extends ChangeNotifier {
   bool dismiss(String id) {
     if (id == 'chief' ||
         active == id ||
-        recipient(id) != null ||
+        hasIndividualService(id) ||
         _restoreBy(id) != null ||
         store.handoffs.forBot(id).any(isPending)) {
       return false;
@@ -74,6 +76,7 @@ final class PhoneRuntime extends ChangeNotifier {
           int.tryParse(store.option('style/${row.id}') ?? '') ?? 0,
           store.option('avatar/${row.id}'),
           store.level(row.id),
+          int.tryParse(store.option('color/${row.id}') ?? ''),
         ),
       )
       .toList();
@@ -87,20 +90,23 @@ final class PhoneRuntime extends ChangeNotifier {
   StreamIterator<String>? _generation;
   bool _revoked = false;
   Online? _online;
-  String? recipient(String id) => store.option('online/$id')?.isNotEmpty == true
-      ? store.option('online/$id')
-      : null;
-  Future<void> configure(String id, Online? provider) async {
-    if (active == id) stop();
-    change('online/$id', '');
-    if (provider == null) {
-      await Online.remove(id);
-      return;
-    }
-    await provider.save(id);
-    change('online/$id', provider.recipient);
+  (String, String)? _destination;
+  (String, String)? _route(String id) {
+    final direct = models.legacy(id);
+    if (direct != null) return (id, direct);
+    final current = models.choice(id) ?? models.main;
+    return current.offline ? null : (current.account, current.model);
   }
 
+  late final ModelBook models = ModelBook(store, () {
+    if (active case final id? when _route(id) != _destination) {
+      stop();
+    }
+    notifyListeners();
+  });
+  String? recipient(String id) => models.recipient(id);
+  bool hasIndividualService(String id) =>
+      models.legacy(id) != null || models.choice(id)?.offline == false;
   bool ready(String id) => recipient(id) != null || allowed;
 
   bool get allowed => !_revoked && store.allowed;
@@ -108,7 +114,7 @@ final class PhoneRuntime extends ChangeNotifier {
   void allow(bool enabled) {
     if (!enabled) {
       _revoked = true;
-      stop();
+      if (_destination == null) stop();
     }
     store.allowed = enabled;
     _revoked = !enabled;
@@ -142,11 +148,31 @@ final class PhoneRuntime extends ChangeNotifier {
     String duty,
     String memory, {
     int? style,
+    String? group,
+    int? color,
+    bool clearPhoto = false,
+    ({Choice? choice})? model,
   }) {
-    id ??= DateTime.now().microsecondsSinceEpoch.toString();
-    if (style != null) store.setOption('style/$id', '$style');
-    store.saveBot(id: id, name: name, duty: duty, memory: memory);
-    notifyListeners();
+    final botId = id ?? DateTime.now().microsecondsSinceEpoch.toString();
+    void save(String? encoded) => store.saveBot(
+      id: botId,
+      name: name,
+      duty: duty,
+      memory: memory,
+      options: {
+        'models': ?encoded,
+        if (style != null) 'style/$botId': '$style',
+        'group/$botId': ?group,
+        if (color != null) 'color/$botId': '$color',
+        if (clearPhoto) 'avatar/$botId': '',
+      },
+    );
+    if (model != null) {
+      models.select(botId, model.choice, save: save);
+    } else {
+      save(null);
+      notifyListeners();
+    }
   }
 
   void edit(String id, String text) {
@@ -206,13 +232,14 @@ final class PhoneRuntime extends ChangeNotifier {
     if (prompt.length > 12000) return _failed(id, LocalFailure.tooLong);
     sending = input;
     shortTask = task;
+    _destination = _route(id);
     active = id;
     failure = null;
     partial = '';
     notifyListeners();
     if (active != id || !ready(id)) return;
     Stream<String> online() async* {
-      final provider = await Online.load(id, target!);
+      final provider = await models.provider(id);
       if (active != id || target != recipient(id)) return;
       _online = provider;
       yield* provider.reply(
@@ -264,6 +291,7 @@ final class PhoneRuntime extends ChangeNotifier {
     } finally {
       if (_generation == generation) {
         _generation = null;
+        _online = null;
         active = null;
         partial = '';
         notifyListeners();

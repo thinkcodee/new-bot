@@ -10,89 +10,96 @@ class BotRow extends StatelessWidget {
     required this.bot,
     required this.thread,
     required this.onOpen,
+    this.onManage,
+    this.status,
+    this.pending = false,
   });
   final Bot bot;
   final Thread thread;
   final VoidCallback onOpen;
-
+  final VoidCallback? onManage;
+  final String? status;
+  final bool pending;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: thread,
     builder: (context, child) {
-      final strings = Strings.of(context);
+      final s = Strings.of(context);
       final preview = thread.draft.isNotEmpty
-          ? strings.draftPreview(thread.draft)
-          : null;
-      return CupertinoButton(
-        padding: EdgeInsets.zero,
-        onPressed: onOpen,
+          ? s.draftPreview(thread.draft)
+          : status;
+      final avatar = BotAvatar(bot, size: 46);
+      return Container(
+        constraints: const BoxConstraints(minHeight: 64),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: pending ? Palette.line.resolveFrom(context) : null,
+          borderRadius: cardRadius,
+        ),
         child: Row(
           children: [
-            BotAvatar(bot, size: 44),
-            const SizedBox(width: 10),
+            if (onManage != null)
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: onManage,
+                child: Semantics(label: s.moreActions, child: avatar),
+              )
+            else
+              avatar,
+            const SizedBox(width: 9),
             Expanded(
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 61),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      color: Palette.line.resolveFrom(context),
-                    ),
-                  ),
-                ),
-                child: Row(
+              child: CupertinoButton(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                alignment: Alignment.centerLeft,
+                onPressed: onOpen,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            bot.label(strings),
-                            style: Font.name.copyWith(
-                              color: Palette.ink.resolveFrom(context),
-                            ),
-                          ),
-                          if (preview != null) ...[
-                            const SizedBox(height: 5),
-                            Text(
-                              preview,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Font.preview.copyWith(
-                                color: Palette.soft.resolveFrom(context),
-                              ),
-                            ),
-                          ],
-                        ],
+                    Text(
+                      bot.label(s),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Font.body.copyWith(
+                        fontSize: 17,
+                        color: Palette.ink.resolveFrom(context),
                       ),
                     ),
-                    if (thread.unread > 0)
-                      Container(
-                        margin: const EdgeInsets.only(left: 8),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Palette.accent.resolveFrom(context),
-                          borderRadius: pillRadius,
-                        ),
-                        child: Text(
-                          '${thread.unread}',
-                          semanticsLabel: strings.unread(thread.unread),
-                          style: Font.detail.copyWith(
-                            color: Palette.surface.resolveFrom(context),
-                          ),
+                    if (preview != null)
+                      Text(
+                        preview,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Font.preview.copyWith(
+                          color: Palette.soft.resolveFrom(context),
                         ),
                       ),
                   ],
                 ),
               ),
             ),
+            if (thread.unread > 0) Unread(thread.unread),
           ],
         ),
       );
     },
+  );
+}
+
+class Unread extends StatelessWidget {
+  const Unread(this.count, {super.key});
+  final int count;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: const BoxDecoration(
+      color: Palette.accent,
+      borderRadius: pillRadius,
+    ),
+    child: Text(
+      count > 99 ? '99+' : '$count',
+      semanticsLabel: Strings.of(context).unread(count),
+      style: Font.detail.copyWith(color: CupertinoColors.white),
+    ),
   );
 }

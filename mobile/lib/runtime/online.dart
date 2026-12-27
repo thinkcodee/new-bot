@@ -4,9 +4,37 @@ import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+enum Api {
+  chat('Chat Completions', '/chat/completions'),
+  responses('Responses', '/responses'),
+  messages('Messages', '/messages');
+
+  const Api(this.label, this.path);
+  final String label, path;
+}
+
+String endpoint(String base, Api api) {
+  final uri = Uri.parse(base);
+  if (uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      RegExp(r'[\s\\\x00-\x1f]').hasMatch(base) ||
+      base.length > 1000) {
+    throw const FormatException();
+  }
+  final address = base.replaceFirst(RegExp(r'/+$'), '');
+  if (Api.values.any((a) => a != api && address.endsWith(a.path))) {
+    throw const FormatException();
+  }
+  return address.endsWith(api.path) ? address : '$address${api.path}';
+}
+
 final class Online {
-  Online(this.address, this.model, this.key);
+  Online(this.address, this.model, this.key, [this.api = Api.chat]);
   final String address, model, key;
+  final Api api;
   static const vault = FlutterSecureStorage();
   static Future<Online> load(String id, String recipient) async {
     final raw = await vault.read(key: 'provider.$id');
@@ -19,101 +47,289 @@ final class Online {
   }
 
   String get recipient => '$model · $address';
-  Future<void> save(String id) => vault.write(
-    key: 'provider.$id',
-    value: jsonEncode([address, model, key]),
-  );
-  static Future<void> remove(String id) => vault.delete(key: 'provider.$id');
   HttpClient? _client;
-  void cancel() => _client?.close(force: true);
+  bool _cancelled = false;
+
+  void cancel() {
+    _cancelled = true;
+    _client?.close(force: true);
+  }
+
+  Map<String, Object> payload(String prompt, String? image) {
+    final data = <String, Object>{'model': model, 'stream': true};
+    if (api == Api.responses) {
+      return {
+        ...data,
+        'store': false,
+        'input': [
+          {
+            'role': 'user',
+            'content': [
+              {'type': 'input_text', 'text': prompt},
+              if (image != null) {'type': 'input_image', 'image_url': image},
+            ],
+          },
+        ],
+      };
+    }
+    Object picture(String url) {
+      if (api == Api.chat) {
+        return {
+          'type': 'image_url',
+          'image_url': {'url': url},
+        };
+      }
+      final value = UriData.parse(url);
+      if (!value.isBase64 ||
+          !['image/jpeg', 'image/png'].contains(value.mimeType)) {
+        throw const FormatException();
+      }
+      return {
+        'type': 'image',
+        'source': {
+          'type': 'base64',
+          'media_type': value.mimeType,
+          'data': value.contentText,
+        },
+      };
+    }
+
+    return {
+      ...data,
+      if (api == Api.chat) 'stream_options': {'include_usage': true},
+      if (api == Api.messages) 'max_tokens': 4096,
+      'messages': [
+        {
+          'role': 'user',
+          'content': image == null
+              ? prompt
+              : [
+                  {'type': 'text', 'text': prompt},
+                  picture(image),
+                ],
+        },
+      ],
+    };
+  }
+
+  Future<HttpClientResponse> _request(
+    String url,
+    Map<String, Object>? body,
+  ) async {
+    final uri = Uri.parse(url);
+    if (_cancelled ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        key.trim().isEmpty ||
+        key.contains(RegExp(r'[\r\n]'))) {
+      throw const FormatException();
+    }
+    final client = _client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    final request = await client
+        .openUrl(body == null ? 'GET' : 'POST', uri)
+        .timeout(const Duration(seconds: 20));
+    request.followRedirects = false;
+    if (api == Api.messages) {
+      request.headers.set('x-api-key', key);
+      request.headers.set('anthropic-version', '2023-06-01');
+    } else {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+    }
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.add(utf8.encode(jsonEncode(body)));
+    }
+    final response = await request.close().timeout(const Duration(seconds: 60));
+    if (response.statusCode != 200) throw const FormatException();
+    return response;
+  }
+
+  static Stream<String> _read(Stream<List<int>> source) {
+    var bytes = 0;
+    return source
+        .timeout(const Duration(seconds: 60))
+        .map((chunk) {
+          bytes += chunk.length;
+          if (bytes > 4000000) throw const FormatException();
+          return chunk;
+        })
+        .transform(utf8.decoder);
+  }
+
+  Future<Object?> _json(String url, [Map<String, Object>? data]) async {
+    try {
+      final body = await _read(await _request(url, data)).join();
+      return jsonDecode(body);
+    } finally {
+      _close();
+    }
+  }
+
+  Future<List<String>> models() async {
+    if (!address.endsWith(api.path)) throw const FormatException();
+    final result = await _json(
+      '${address.substring(0, address.length - api.path.length)}/models',
+    );
+    if (result case {'data': List<Object?> entries}) {
+      final ids = {
+        for (final row in entries)
+          if (row case {'id': String id}
+              when id.trim().isNotEmpty &&
+                  id.length <= 200 &&
+                  !id.contains(key))
+            id.trim(),
+      }.take(2000).toList();
+      if (ids.isNotEmpty) return ids;
+    }
+    throw const FormatException();
+  }
+
+  Future<String> search(String query) async {
+    if (address != 'https://api.deepseek.com/chat/completions' ||
+        api != Api.chat ||
+        query.trim().isEmpty ||
+        query.length > 200) {
+      throw const FormatException();
+    }
+    final result = await _json('https://api.deepseek.com/v1/tools/search', {
+      'query': query,
+      'count': 8,
+    });
+    if (result case {'results': List<Object?> hits}) {
+      final lines = <String>[];
+      for (final hit in hits.take(8)) {
+        if (hit case {'title': String title, 'url': String url}) {
+          final text = hit['summary'] == ''
+              ? hit['snippet']
+              : hit['summary'] ?? hit['snippet'];
+          final uri = Uri.tryParse(url);
+          if (uri == null ||
+              !['https', 'http'].contains(uri.scheme) ||
+              uri.host.isEmpty ||
+              title.length > 500 ||
+              url.length > 2048) {
+            continue;
+          }
+          lines.add(
+            [
+              title,
+              url,
+              if (text is String)
+                text.length > 800 ? text.substring(0, 800) : text,
+            ].join('\n'),
+          );
+        }
+      }
+      final body = lines.join('\n\n');
+      if (!body.contains(key)) return body;
+    }
+    throw const FormatException();
+  }
+
+  void _close() {
+    _client?.close(force: true);
+    _client = null;
+  }
+
+  Future<void> test() async {
+    final result = await reply('Reply OK.').last;
+    if (result.trim().isEmpty) throw const FormatException();
+  }
+
   Stream<String> reply(
     String prompt, {
     String? image,
     void Function(int)? usage,
   }) async* {
-    final uri = Uri.parse(address);
-    if (uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        model.isEmpty ||
-        key.isEmpty) {
-      throw const FormatException();
-    }
-    final client = _client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15);
+    if (model.trim().isEmpty) throw const FormatException();
     try {
-      final request = await client.postUrl(uri);
-      request.followRedirects = false;
-      request.headers.contentType = ContentType.json;
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-      request.add(
-        utf8.encode(
-          jsonEncode({
-            'model': model,
-            'stream': true,
-            'stream_options': {'include_usage': true},
-            'messages': [
-              {
-                'role': 'user',
-                'content': image == null
-                    ? prompt
-                    : [
-                        {'type': 'text', 'text': prompt},
-                        {
-                          'type': 'image_url',
-                          'image_url': {'url': image},
-                        },
-                      ],
-              },
-            ],
-          }),
-        ),
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 60),
-      );
-      if (response.statusCode != 200) throw const FormatException();
-      yield* decode(response, usage);
+      final response = await _request(address, payload(prompt, image));
+      yield* decode(response, usage, api);
     } finally {
-      client.close(force: true);
-      _client = null;
+      _close();
     }
   }
 
   static Stream<String> decode(
     Stream<List<int>> source,
-    void Function(int)? usage,
-  ) async* {
+    void Function(int)? usage, [
+    Api api = Api.chat,
+  ]) async* {
     var text = '';
-    var bytes = 0;
-    await for (final line
-        in source
-            .timeout(const Duration(seconds: 60))
-            .map((chunk) {
-              bytes += chunk.length;
-              if (bytes > 4000000) throw const FormatException();
-              return chunk;
-            })
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())) {
+    var input = 0;
+    var output = 0;
+    await for (final line in _read(source).transform(const LineSplitter())) {
       if (!line.startsWith('data:')) continue;
       final data = line.substring(5).trim();
-      if (data == '[DONE]') return;
-      final part = jsonDecode(data);
-      if (part case {'usage': {'total_tokens': int count}}) {
-        usage?.call(count);
+      if (data == '[DONE]' && api == Api.chat) return;
+      final Object? part = jsonDecode(data);
+      if (part case {'error': Object()}) throw const FormatException();
+      switch (api) {
+        case Api.chat:
+          if (part case {'usage': {'total_tokens': int count}}) {
+            usage?.call(count);
+          }
+          if (part case {
+            'choices': [{'finish_reason': 'length' || 'content_filter'}, ...],
+          }) {
+            throw const FormatException();
+          }
+          if (part case {
+            'choices': [{'delta': {'content': String delta}}, ...],
+          }) {
+            text += delta;
+            yield text;
+          }
+        case Api.responses:
+          switch (part) {
+            case {'type': 'response.output_text.delta', 'delta': String delta}:
+              text += delta;
+              yield text;
+            case {'type': 'response.completed', 'response': final response}:
+              if (response case {'usage': {'total_tokens': int count}}) {
+                usage?.call(count);
+              }
+              return;
+            case {
+              'type': 'error' || 'response.failed' || 'response.incomplete',
+            }:
+              throw const FormatException();
+          }
+        case Api.messages:
+          switch (part) {
+            case {
+              'type': 'message_start',
+              'message': {'usage': {'input_tokens': int count}},
+            }:
+              input = count;
+            case {
+              'type': 'content_block_delta',
+              'delta': {'type': 'text_delta', 'text': String delta},
+            }:
+              text += delta;
+              yield text;
+            case {
+              'type': 'message_delta',
+              'delta': {'stop_reason': 'max_tokens' || 'refusal'},
+            }:
+              throw const FormatException();
+            case {
+              'type': 'message_delta',
+              'usage': {'output_tokens': int count},
+            }:
+              output = count;
+            case {'type': 'message_stop'}:
+              usage?.call(input + output);
+              return;
+            case {'type': 'error'}:
+              throw const FormatException();
+          }
       }
-      if (part case {
-        'choices': [{'finish_reason': 'length' || 'content_filter'}, ...],
-      }) {
-        throw const FormatException();
-      }
-      if (part case {'choices': [{'delta': {'content': String delta}}, ...]}) {
-        text += delta;
-        yield text;
-      }
+      if (text.length > 500000) throw const FormatException();
     }
     throw const FormatException();
   }

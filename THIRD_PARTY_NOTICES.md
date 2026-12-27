@@ -71,7 +71,7 @@ SOFTWARE.
 
 ## LobeHub Icons
 
-The colour model maker marks in `src/settings/ModelLogo.tsx`, and the coding agent and Figma marks in
+The colour model maker marks in `src/settings/ModelLogo.tsx` and `mobile/assets/services/`, and the coding agent and Figma marks in
 `src/settings/ConnectorLogo.tsx`, are taken from LobeHub Icons
 (https://github.com/lobehub/lobe-icons, package `@lobehub/icons-static-svg`), used under the MIT License. Each mark
 is a trademark of its maker and is shown only to say which maker's model a row is about.

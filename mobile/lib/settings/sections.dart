@@ -29,13 +29,17 @@ class PageTitle extends StatelessWidget {
 }
 
 class DetailPage extends StatelessWidget {
-  const DetailPage(this.title, this.children, {super.key});
+  const DetailPage(this.title, this.children, {super.key, this.trailing});
+  final Widget? trailing;
   final String title;
   final List<Widget> children;
   @override
   Widget build(BuildContext context) => CupertinoPageScaffold(
     backgroundColor: Palette.side.resolveFrom(context),
-    navigationBar: CupertinoNavigationBar(middle: Text(title)),
+    navigationBar: CupertinoNavigationBar(
+      middle: Text(title),
+      trailing: trailing,
+    ),
     child: SafeArea(
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),

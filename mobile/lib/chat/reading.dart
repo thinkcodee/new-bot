@@ -1,3 +1,4 @@
+import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -67,6 +68,7 @@ Future<bool> confirm(
   String title,
   String message, {
   Widget? preview,
+  bool destructive = false,
   Listenable? guard,
   bool Function()? valid,
 }) async {
@@ -86,6 +88,7 @@ Future<bool> confirm(
                 child: Text(strings.cancel),
               ),
               CupertinoDialogAction(
+                isDestructiveAction: destructive,
                 onPressed: () => Navigator.pop(context, true),
                 child: Text(title),
               ),
@@ -161,6 +164,7 @@ class _RevisionState extends State<_Revision> {
               ),
             Expanded(
               child: CupertinoTextField(
+                decoration: fieldSurface(context),
                 controller: text,
                 expands: true,
                 minLines: null,

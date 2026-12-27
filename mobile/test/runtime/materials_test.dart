@@ -8,7 +8,8 @@ import 'package:new_bot_mobile/chat/materials.dart';
 import 'package:new_bot_mobile/chat/local_actions.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
-import 'package:new_bot_mobile/runtime/model_page.dart';
+import 'package:new_bot_mobile/runtime/accounts.dart';
+import 'package:new_bot_mobile/settings/account_form.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
@@ -84,13 +85,20 @@ void main() {
     tester,
   ) async {
     local.edit('chief', 'Do not send');
-    await tester.pumpWidget(NewBot(home: ModelPage(local, 'chief')));
+    await tester.pumpWidget(NewBot(home: AccountForm(local, Service.custom)));
     await tester.pumpAndSettle();
-    for (final row in ['http://example.org', 'model', 'fake'].asMap().entries) {
+    for (final row in [
+      'Local',
+      'http://example.org',
+      'fake',
+      'model',
+    ].asMap().entries) {
       await tester.enterText(find.byType(EditableText).at(row.key), row.value);
     }
-    await press(tester, 'Test and enable');
-    expect(find.textContaining('Online generation failed'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    await press(tester, 'Test and add');
+    expect(find.textContaining('Enter an HTTPS'), findsOneWidget);
     expect(local.recipient('chief'), isNull);
     expect(store.bots.first.draft, 'Do not send');
   });

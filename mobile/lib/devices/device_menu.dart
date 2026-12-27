@@ -14,13 +14,14 @@ class DeviceMenu extends StatelessWidget {
     required this.onChanged,
     required this.child,
     this.activity,
+    this.connect,
   });
 
   final List<Device> devices;
   final Device current;
   final ValueChanged<Device> onChanged;
   final Widget child;
-  final VoidCallback? activity;
+  final VoidCallback? activity, connect;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -48,6 +49,7 @@ class DeviceMenu extends StatelessWidget {
         current: current,
         top: top,
         activity: activity,
+        connect: connect,
       ),
       transitionBuilder: (context, animation, secondary, child) {
         final eased = animation.drive(CurveTween(curve: menuCurve));
@@ -75,12 +77,13 @@ class _DeviceChoices extends StatelessWidget {
     required this.current,
     required this.top,
     this.activity,
+    this.connect,
   });
 
   final List<Device> devices;
   final Device current;
   final double top;
-  final VoidCallback? activity;
+  final VoidCallback? activity, connect;
 
   @override
   Widget build(BuildContext context) {
@@ -115,6 +118,14 @@ class _DeviceChoices extends StatelessWidget {
                         activity!();
                       },
                       child: Text(Strings.of(context).allDevices),
+                    ),
+                  if (connect != null)
+                    CupertinoButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        connect!();
+                      },
+                      child: Text(Strings.of(context).connectComputer),
                     ),
                   for (final device in devices)
                     ListenableBuilder(

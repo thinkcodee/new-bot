@@ -1,3 +1,4 @@
+import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
@@ -256,10 +257,11 @@ class _CommunityState extends State<Community> {
       ], label: s.faq),
       Caption(s.feedback),
       CupertinoTextField(
+        decoration: fieldSurface(context),
         controller: input,
         placeholder: s.feedbackHint,
         padding: const EdgeInsets.all(14),
-        minLines: 4,
+        minLines: 1,
         maxLines: 8,
         maxLength: 4000,
         onChanged: (_) => setState(() => saved = false),

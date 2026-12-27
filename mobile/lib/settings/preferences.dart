@@ -3,12 +3,9 @@ import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
-import 'package:new_bot_mobile/runtime/model_page.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
-import 'package:new_bot_mobile/runtime/phone_settings.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
-import 'package:new_bot_mobile/storage/phone_store.dart';
 
 Map<String, String> themes(Strings s) => {
   'light': s.light,
@@ -129,44 +126,6 @@ class Alerts extends StatelessWidget {
       ]),
       Section([toggle(Alert.sound, s.sound)]),
       Caption(s.foregroundHint),
-    ]);
-  }
-}
-
-class Models extends StatelessWidget {
-  const Models({super.key});
-  @override
-  Widget build(BuildContext context) {
-    final s = Strings.of(context);
-    final local = PhoneScope.of(context)!;
-    return DetailPage(s.modelServices, [
-      Section([
-        Entry(
-          s.localModel,
-          icon: CupertinoIcons.device_phone_portrait,
-          subtitle: local.store.engine == LocalEngine.qwen
-              ? 'Qwen2.5 0.5B'
-              : s.system,
-          hint: local.allowed ? s.enabled : s.inactive,
-          open: () => page<void>(context, PhoneSettings(runtime: local)),
-        ),
-      ], label: s.phone),
-      Section(
-        [
-          for (final bot in local.bots)
-            Entry(
-              bot.label(s),
-              leading: BotAvatar(bot, size: 32),
-              subtitle:
-                  local.recipient(bot.id) ??
-                  (local.allowed ? s.localModel : s.inactive),
-              open: () => page<void>(context, ModelPage(local, bot.id)),
-            ),
-        ],
-        label: s.modelPerBot,
-        inset: 58,
-      ),
-      Caption(s.modelExplain),
     ]);
   }
 }
