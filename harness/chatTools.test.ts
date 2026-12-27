@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
 import { DEFAULT_LIMITS } from '../shared/limits'
+import { trustOf } from '../shared/trust'
 import { chatTools } from './chatTools'
 import { applyFlowChange } from './flowChange'
 import { createStore } from './store'
@@ -70,5 +71,25 @@ it('allows multiple edits of the same flow in a single turn', async () => {
   await tools.save_flow.execute?.({ ...RELEASE, steps: ['发布', '核对'] }, OPTIONS)
   await tools.save_flow.execute?.({ ...RELEASE, steps: ['发布', '核对', '汇报'] }, OPTIONS)
   expect(store.readBotFlows('publisher')[0].steps).toEqual(['发布', '核对', '汇报'])
+  store.close()
+})
+
+it('ranks the roster from the same visible scoring entries as the island, without loading entire transcripts', async () => {
+  const { store, tools } = setup()
+  const saved = { saved: 'f1', isNew: true, mention: 'report' }
+  const result = { kind: 'task-result', taskId: 't1', title: 'report', text: 'done', status: 'done' } as const
+  for (let index = 0; index < 5; index++) store.append('chief', { kind: 'user', text: 'question' })
+  store.deleteMessages('chief', [1])
+  store.append('publisher', { kind: 'tool', name: 'save_flow', output: saved })
+  store.append('publisher', { kind: 'tool', name: 'save_flow', output: { ...saved, isNew: false } })
+  store.append('publisher', { kind: 'tool', name: 'read_file', output: 'x'.repeat(16_000) })
+  store.append('publisher', result)
+  store.append('publisher', { ...result, flowId: 'f1' })
+  store.append('publisher', { ...result, flowId: 'f1', taskId: 't2' })
+  store.append('publisher', { ...result, flowId: 'f2', taskId: 't3', status: 'failed' })
+  const expected = ['publisher', 'chief'].map((id) => trustOf(store.range(id, 1)))
+  const readAll = vi.spyOn(store, 'range')
+  expect(await tools.list_bot_levels.execute?.({}, OPTIONS)).toMatchObject(expected)
+  expect(readAll).not.toHaveBeenCalled()
   store.close()
 })

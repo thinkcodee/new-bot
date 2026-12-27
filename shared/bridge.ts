@@ -57,7 +57,7 @@ export interface AppBridge {
   searchChats: (request: ChatSearchRequest) => Promise<ChatSearchResult> // user and bot messages across active roster bots
   deleteMessages: (botId: string, seqs: number[]) => Promise<void> // user and bot messages of its chat; gone from every read, the model's included
   previews: () => Promise<Record<string, Preview>> // of every bot, for the sidebar before its chat is read
-  panel: (botId: string) => Promise<PanelData> // the right-hand panel of one bot
+  panel: (botId: string, scope?: 'chat') => Promise<PanelData> // 'chat' omits the file listing, returning an empty library
   collaborations?: (botId: string) => Promise<Collaboration[]>
   answerCollaboration?: (
     botId: string,

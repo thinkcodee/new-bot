@@ -9,6 +9,7 @@ import { type Navigation, NavigationContext } from '../NavigationContext'
 import type { Decision } from '../../shared/decisions'
 import type { Decisions } from '../useDecisions'
 import { BotIsland } from './BotIsland'
+import { createDebugContext } from './debugContext'
 
 afterEach(cleanup)
 
@@ -50,6 +51,13 @@ const context: ContextView = {
   compactAbove: 80,
   tokensPerChar: 0.5,
   measured: null,
+}
+
+function debugFor(botId = MAIN_BOT.id) {
+  const debugContext = createDebugContext()
+  debugContext.watch(botId, Promise.resolve(null), vi.fn())
+  debugContext.update(botId, context)
+  return debugContext
 }
 
 const turn: Trace = {
@@ -107,7 +115,7 @@ function islandOf(props: Partial<ComponentProps<typeof BotIsland>> = {}) {
       flows={[]}
       isBusy={false}
       isDebug
-      context={context}
+      debugContext={debugFor(props.bot?.id)}
       traces={[]}
       notice={undefined}
       onDismissNotice={vi.fn()}
@@ -149,7 +157,7 @@ it('shows how much context the chat sends, in debug mode only', () => {
       flows={[]}
       isBusy={false}
       isDebug={false}
-      context={context}
+      debugContext={debugFor()}
       traces={[]}
       notice={undefined}
       onDismissNotice={vi.fn()}
@@ -215,7 +223,7 @@ it('opens on the context again once the turn it was opened on is over', async ()
       flows={[]}
       isBusy={false}
       isDebug
-      context={context}
+      debugContext={debugFor()}
       traces={[{ ...turn, endedAt: 9000 }]}
       notice={undefined}
       onDismissNotice={vi.fn()}
@@ -263,10 +271,13 @@ it('keeps the context in sight while background tasks run, names the one it runs
     requestedBy: null,
     isRoutine: false,
   }
-  island({ tasks: [task] }, { openTask })
+  const writer = { ...MAIN_BOT, id: 'writer', name: '写手' }
+  island({ bot: writer, bots: [MAIN_BOT, writer], tasks: [task] }, { openTask })
   expect(screen.getByRole('button', { name: /上下文\s*1\.5k/ })).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /^整理竞品\s*0:0\d$/ }))
-  expect(openTask).toHaveBeenCalledWith({ botId: MAIN_BOT.id, taskId: 't1' })
+  const line = screen.getByRole('button', { name: /^整理竞品\s*0:0\d$/ })
+  expect(line.querySelector('[data-avatar-of]')).toHaveAttribute('data-avatar-of', writer.id)
+  await user.click(line)
+  expect(openTask).toHaveBeenCalledWith({ botId: writer.id, taskId: 't1' })
 })
 
 it('opens a learned flow in the chat of the bot that learned it, whichever chat is open', async () => {
@@ -326,9 +337,13 @@ it('gives the line to what waits on the user, folds the task beside it and lists
   island({ isDebug: false, tasks: [task], decisions: { ...NOTHING_WAITS, pending: [asking(4)] } }, { openTask })
   expect(screen.queryByText('CEO')).not.toBeInTheDocument()
   expect(screen.queryByText('整理竞品')).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /^第 4 件要不要做？/ }))
+  const folded = screen.getByRole('button', { name: /^第 4 件要不要做？/ })
+  expect(folded.querySelector('[data-avatar-of]')).toHaveAttribute('data-avatar-of', MAIN_BOT.id)
+  await user.click(folded)
   expect(screen.getByText('2 件事')).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /^整理竞品/ }))
+  const expanded = screen.getByRole('button', { name: /^整理竞品/ })
+  expect(expanded.querySelector('[data-avatar-of]')).toHaveAttribute('data-avatar-of', MAIN_BOT.id)
+  await user.click(expanded)
   expect(openTask).toHaveBeenCalledWith({ botId: MAIN_BOT.id, taskId: 't1' })
 })
 
@@ -359,7 +374,7 @@ it('opens on a new ask of its own chat, and lets one of another chat go unseen',
       flows={[]}
       isBusy={false}
       isDebug={false}
-      context={context}
+      debugContext={debugFor()}
       traces={[]}
       notice={{ kind: 'ask', id: 8, botId: 'writer', seq: 4 }}
       onDismissNotice={onDismissNotice}
@@ -396,7 +411,9 @@ it('counts the tasks it runs, the ones queued and the silent ones, and lists the
     { ...task, id: 't3', status: 'waiting' as const },
   ]
   island({ tasks }, { openTask })
-  await user.click(screen.getByRole('button', { name: '2 个在跑 · 1 个排队 · 1 个没动静' }))
+  const summary = screen.getByRole('button', { name: '2 个在跑 · 1 个排队 · 1 个没动静' })
+  expect(summary.querySelectorAll('[data-avatar-of]')).toHaveLength(3)
+  await user.click(summary)
   expect(openTask).not.toHaveBeenCalled()
   expect(screen.getByRole('button', { name: /^整理竞品\s*排队中$/ })).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: /^写周报\s*0:0\d$/ }))

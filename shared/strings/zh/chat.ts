@@ -130,6 +130,7 @@ export const chat = {
   share: {
     looks: { bot: 'Bot 色', plain: '简洁', dark: '深色' },
     drawFailed: '画不出图片',
+    tooLarge: '图片太大，无法导出。请少选几条消息，分次分享，或复制文字。',
     title: '分享图片',
     close: '关闭',
     style: '样式',

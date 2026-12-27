@@ -1,10 +1,10 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import { pipeline } from 'node:stream/promises'
 import { BACKUP_PROVIDERS, type BackupConnection, type BackupProviderId } from '../shared/backup'
 import { strings } from '../shared/strings'
 import { decodeXml, httpRequest } from './backupHttp'
 import type { BackupStore } from './backupStore'
+import { fileHash } from './fileHash'
 
 type ObjectStorageConnection = Extract<BackupConnection, { kind: 'object-storage' }>
 
@@ -19,6 +19,7 @@ export function createObjectStore(
   provider: BackupProviderId,
   connection: ObjectStorageConnection,
   secret: string,
+  signal?: AbortSignal,
 ): BackupStore {
   const known = BACKUP_PROVIDERS[provider]
   if (known.kind !== 'object-storage') throw new Error(strings().backup.errors.unknownTarget)
@@ -40,7 +41,7 @@ export function createObjectStore(
   ) => {
     const path = `/${key.split('/').map(encodeRfc3986).join('/')}`
     const payloadHash =
-      body === undefined ? EMPTY_HASH : Buffer.isBuffer(body) ? sha256(body) : await fileHash(body.file)
+      body === undefined ? EMPTY_HASH : Buffer.isBuffer(body) ? sha256(body) : await fileHash(body.file, signal)
     const headers = signV4({
       method,
       host,
@@ -55,7 +56,7 @@ export function createObjectStore(
     })
     const search = canonicalQuery(query)
     const url = new URL(`https://${host}${path}${search ? `?${search}` : ''}`)
-    const response = await httpRequest({ method, url, headers, body, toFile })
+    const response = await httpRequest({ method, url, headers, body, toFile, signal })
     return { ...response, isOk: response.status >= 200 && response.status < 300 }
   }
 
@@ -172,12 +173,6 @@ const encodeRfc3986 = (text: string) =>
 
 const hmac = (key: Buffer, text: string) => crypto.createHmac('sha256', key).update(text).digest()
 const sha256 = (data: Buffer) => crypto.createHash('sha256').update(data).digest('hex')
-
-async function fileHash(file: string): Promise<string> {
-  const hash = crypto.createHash('sha256')
-  await pipeline(fs.createReadStream(file), hash)
-  return hash.digest('hex')
-}
 
 function storageError(status: number, body: Buffer): Error {
   const words = strings().backup.errors

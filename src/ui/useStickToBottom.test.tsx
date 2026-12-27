@@ -16,9 +16,9 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-function Scroller({ chat }: { chat: string }) {
+function Scroller({ chat, ready = true }: { chat: string; ready?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
-  useStickToBottom(ref, chat)
+  useStickToBottom(ref, chat, ready)
   return (
     <div ref={ref} data-testid="scroller">
       <div />
@@ -127,4 +127,57 @@ it('opens the next chat where it was asked to, and stays there when content grow
   expect(scroller.scrollTop).toBe(80)
   rerender(<Returner chat="c" />)
   expect(scroller.scrollTop).toBe(500)
+})
+
+it('scrolls to loaded history even when it replaces an equally tall chat within one frame', () => {
+  const contentHeight = { value: 900 }
+  const { rerender } = render(<Scroller chat="a" />)
+  const element = screen.getByTestId('scroller')
+  layOut(element, contentHeight)
+  contentHeight.value = 0
+  rerender(<Scroller chat="b" ready={false} />)
+  contentHeight.value = 900
+  // Both commits happened between resize deliveries. No net size change to observe.
+  rerender(<Scroller chat="b" />)
+  expect(element.scrollTop).toBe(900)
+})
+
+it('keeps the same distance from the end when the reader has already scrolled up in a preview', () => {
+  const { rerender } = render(<Scroller chat="a" ready={false} />)
+  const element = screen.getByTestId('scroller')
+  const height = { value: 900 }
+  layOut(element, height)
+  element.scrollTop = 600
+  fireEvent.scroll(element)
+  height.value = 88_100
+  rerender(<Scroller chat="a" />)
+  expect(element.scrollTop).toBe(87_800)
+  height.value += 200
+  act(() => resized())
+  expect(element.scrollTop).toBe(87_800)
+  rerender(<Scroller chat="b" />)
+  expect(element.scrollTop).toBe(height.value)
+})
+
+it('restores a return position after an evicted conversation has reloaded, only for that chat', () => {
+  let startNextAt = (_top: number) => {}
+  function Returner({ chat, ready }: { chat: string; ready: boolean }) {
+    const ref = useRef<HTMLDivElement>(null)
+    startNextAt = useStickToBottom(ref, chat, ready).startNextAt
+    return <div ref={ref} data-testid="scroller" />
+  }
+  const { rerender } = render(<Returner chat="a" ready />)
+  const element = screen.getByTestId('scroller')
+  const height = { value: 100 }
+  layOut(element, height)
+  startNextAt(600)
+  rerender(<Returner chat="b" ready={false} />)
+  element.scrollTop = 0
+  height.value = 1200
+  rerender(<Returner chat="b" ready />)
+  expect(element.scrollTop).toBe(600)
+  startNextAt(450)
+  rerender(<Returner chat="c" ready={false} />)
+  rerender(<Returner chat="d" ready />)
+  expect(element.scrollTop).toBe(1200)
 })

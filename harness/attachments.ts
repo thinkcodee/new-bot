@@ -16,11 +16,15 @@ export function saveAttachments(workspace: Workspace, files: AttachmentFile[]): 
 const safeName = (name: string) => path.basename(name).replace(/[^\p{L}\p{N}._ ()-]/gu, '_')
 
 /** A user message with attachments: every file is named by its library path, and images go along as images. */
-export function withAttachments(workspace: Workspace, text: string, attachments: string[]): (TextPart | FilePart)[] {
+export function withAttachments(
+  workspace: Workspace | null,
+  text: string,
+  attachments: string[],
+): (TextPart | FilePart)[] {
   const note = `（用户附上的文件，已存进本地资料库：${attachments.join('、')}）`
   return [
     { type: 'text', text: text ? `${text}\n\n${note}` : note },
-    ...attachments.flatMap((file) => image(workspace, file)),
+    ...(workspace ? attachments.flatMap((file) => image(workspace, file)) : []),
   ]
 }
 

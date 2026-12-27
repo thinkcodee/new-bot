@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { Bot } from '../../shared/bot'
 import { Dialog } from '../ui/Dialog'
-import { elementToPng } from '../ui/elementToPng'
+import { elementToPng, isPngTooLarge } from '../ui/elementToPng'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
 import { saveFile } from '../ui/saveFile'
@@ -10,7 +10,7 @@ import { COPIED_LABEL, useCopy } from '../ui/useCopy'
 import { useElementSize } from '../ui/useElementSize'
 import { useFlash } from '../ui/useFlash'
 import type { SelectableMessage } from './selection'
-import { type CardLook, ShareCard } from './ShareCard'
+import { type CardLook, minimumCardHeight, ShareCard } from './ShareCard'
 import { strings } from '../../shared/strings'
 
 const EXPORT_SCALE = 3
@@ -28,7 +28,28 @@ interface Props {
 }
 
 /** The picked messages as an image: a preview of the card, its look, and copying or saving it as a PNG. */
-export function ShareDialog({ bot, messages, bubbleColor, onClose }: Props) {
+export function ShareDialog(props: Props) {
+  const titleId = useId()
+  const words = strings().chat.share
+  if (!isPngTooLarge(0, minimumCardHeight(props.messages), EXPORT_SCALE)) return <SharePreview {...props} />
+  return (
+    <Dialog labelledBy={titleId} onClose={props.onClose} className="w-[360px] rounded-xl bg-surface p-5">
+      <h2 id={titleId} className="text-lg font-semibold">
+        {words.title}
+      </h2>
+      <p role="alert" className="mt-2 text-md leading-relaxed text-soft">
+        {words.tooLarge}
+      </p>
+      <div className="mt-5 flex justify-end">
+        <button type="button" onClick={props.onClose} className="h-9 rounded-full bg-bubble px-4 text-md">
+          {words.close}
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+function SharePreview({ bot, messages, bubbleColor, onClose }: Props) {
   const words = strings().chat.share
   const titleId = useId()
   const cardRef = useRef<HTMLDivElement>(null)
@@ -36,8 +57,17 @@ export function ShareDialog({ bot, messages, bubbleColor, onClose }: Props) {
   const [look, setLook] = useState<CardLook>('bot')
   const [copied, copy] = useCopy()
   const [saveFailed, flashSaveFailed] = useFlash<true>()
-  const image = () =>
-    cardRef.current ? elementToPng(cardRef.current, EXPORT_SCALE) : Promise.reject(new Error(words.drawFailed))
+  const isTooLarge = size !== null && isPngTooLarge(size.width, size.height, EXPORT_SCALE)
+  const [isDrawing, setIsDrawing] = useState(false)
+  const image = async () => {
+    if (!cardRef.current) throw new Error(words.drawFailed)
+    setIsDrawing(true)
+    try {
+      return await elementToPng(cardRef.current, EXPORT_SCALE)
+    } finally {
+      setIsDrawing(false)
+    }
+  }
 
   return (
     <Dialog
@@ -71,8 +101,14 @@ export function ShareDialog({ bot, messages, bubbleColor, onClose }: Props) {
           </div>
         </dl>
         <div className="mt-auto grid gap-2">
+          {isTooLarge && (
+            <p role="alert" className="text-sm text-danger">
+              {words.tooLarge}
+            </p>
+          )}
           <button
             type="button"
+            disabled={isTooLarge || isDrawing}
             onClick={() => copy(image())}
             className="flex h-10 items-center justify-center gap-2 rounded-full bg-ink text-md font-medium text-canvas"
           >
@@ -81,6 +117,7 @@ export function ShareDialog({ bot, messages, bubbleColor, onClose }: Props) {
           </button>
           <button
             type="button"
+            disabled={isTooLarge || isDrawing}
             onClick={() =>
               image().then(
                 (blob) => saveFile(blob, words.fileName(bot.name)),

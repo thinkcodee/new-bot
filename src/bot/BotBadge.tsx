@@ -1,12 +1,13 @@
 import { motion, useAnimate, useMotionValue, useReducedMotion, useSpring } from 'motion/react'
-import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { APP_NAME } from '../../shared/appIdentity'
 import { type Bot, botCreatedAt, type Shape, workNumberOf } from '../../shared/bot'
-import type { Entry, PanelData } from '../../shared/bridge'
+import type { PanelData } from '../../shared/bridge'
 import type { OutfitId } from '../../shared/outfit'
 import { calendarDay, TIMEZONE } from '../../shared/timezone'
-import { levelEffectOf, type Trust, tierOf, trustOf } from '../../shared/trust'
+import { levelEffectOf, type Trust, tierOf } from '../../shared/trust'
+import { type TrustSource, useTrust } from '../useTrust'
 import { ELAPSED_REFRESH_MS } from '../elapsedLabel'
 import { TrustRing } from '../island/TrustRing'
 import { useNow } from '../ui/useNow'
@@ -29,9 +30,8 @@ const LEAN = { stiffness: 150, damping: 14 } as const
 const SCAN_S = 0.5
 const BAR_SLOT = 4
 
-interface Props {
+interface Props extends TrustSource {
   bot: Bot
-  entries: Entry[] // its chat: the level, the conversations, and the joining day of a built-in bot
   panel: PanelData // what its desk on the back is drawn from
   // absent on a paired device: the computer keeps the sidebar, so the name and the look are shown, not changed
   onRename?: (name: string) => void
@@ -43,11 +43,12 @@ interface Props {
 
 /** The top of the panel: the bot's staff badge on a lanyard, its band in the colour of the tier. It swings in and leans after
  * the pointer; swiping its barcode turns it over to the bot's desk, and it always starts on its front. */
-export function BotBadge({ bot, entries, panel, onRename, onPickLook, onPickAvatar, onPickOutfit, onOpenTab }: Props) {
+export function BotBadge(props: Props) {
+  const { bot, entries, panel, onRename, onPickLook, onPickAvatar, onPickOutfit, onOpenTab } = props
   const words = strings().bot.badge
-  const trust = useMemo(() => trustOf(entries), [entries])
+  const trust = useTrust(props)
   const now = useNow(ELAPSED_REFRESH_MS)
-  const joinedAt = botCreatedAt(bot.id) ?? entries[0]?.at ?? now
+  const joinedAt = botCreatedAt(bot.id) ?? props.historyStats?.joinedAt ?? entries[0]?.at ?? now
   const days = calendarDay(now) - calendarDay(joinedAt) + 1
   const isReducedMotion = useReducedMotion()
   const lean = useMotionValue(0)
@@ -241,7 +242,7 @@ function Band({ shape, level }: { shape: Shape; level: number }) {
       <ShapePattern shape={shape} className="opacity-15" />
       <Slot />
       <span className="absolute inset-x-3.5 top-[26px] flex justify-between text-xs font-semibold tracking-[0.14em] opacity-85">
-        <span>{APP_NAME.toUpperCase()}</span>
+        <span>{APP_NAME}</span>
         <span>{strings().bot.badge.staffId}</span>
       </span>
     </div>

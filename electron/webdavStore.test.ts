@@ -74,6 +74,18 @@ it('makes the folders it needs, one level at a time', async () => {
   )
 })
 
+it('interrupts a stalled cloud request on shutdown', async () => {
+  const controller = new AbortController()
+  const store = createWebdavStore(connection('New Bot'), 'app-password', controller.signal)
+  fake.server.removeAllListeners('request')
+  fake.server.once('request', () => controller.abort())
+  try {
+    await expect(store.read('key.json')).rejects.toThrow()
+  } finally {
+    fake.server.closeAllConnections()
+  }
+})
+
 it('writes, lists, reads and removes files in the folder', async () => {
   const store = createWebdavStore(connection('new-bot'), 'app-password')
   await store.check()

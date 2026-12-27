@@ -27,6 +27,7 @@ export const app = {
   accents: { black: '黑色', bot: 'Bot 颜色' },
   failures: {
     saveSidebar: '保存侧边栏失败',
+    readPanel: '读取 Bot 面板失败',
     readChat: '读取对话记录失败',
     switchDebug: '切换调试模式失败',
     readContext: '读取上下文失败',

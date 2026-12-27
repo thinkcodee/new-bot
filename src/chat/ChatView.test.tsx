@@ -10,11 +10,19 @@ import { ChatView } from './ChatView'
 import { createDrafts } from './drafts'
 import { createStreamedReplies } from './streamedReplies'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  Reflect.deleteProperty(globalThis, 'IntersectionObserver')
+})
 // jsdom loads no Tailwind: the box needs its line height to tell one line from several
 document.head.insertAdjacentHTML('beforeend', '<style>[role="textbox"] { line-height: 24px }</style>')
 
-function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: number; query?: string; nonce: number }) {
+function renderChat(
+  entries: Entry[],
+  queued: string[] = [],
+  focus?: { seq: number; query?: string; nonce: number },
+  hasHistory = true,
+) {
   const drafts = createDrafts()
   const streamedReplies = createStreamedReplies()
   const onSend = vi.fn(() => true)
@@ -54,8 +62,8 @@ function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: numb
       />
     </NavigationContext>
   )
-  const initial = { ...EMPTY_THREAD, entries, queued }
-  const { rerender } = render(view(initial, MAIN_BOT))
+  const initial = { ...EMPTY_THREAD, entries, queued, hasHistory: true }
+  const { rerender } = render(view({ ...initial, hasHistory }, MAIN_BOT))
   return {
     user: userEvent.setup(),
     drafts,
@@ -65,6 +73,69 @@ function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: numb
       rerender(view({ ...initial, entries, queued }, bot, nextFocus)),
   }
 }
+
+function mockViewport() {
+  Object.defineProperty(globalThis, 'IntersectionObserver', {
+    configurable: true,
+    value: vi.fn(function observer() {
+      return { observe() {}, disconnect() {} }
+    }),
+  })
+}
+
+const transcript = Array.from(
+  { length: 120 },
+  (_, index): Entry => ({
+    kind: 'user',
+    seq: index + 1,
+    at: index + 1,
+    text: `第 ${index + 1} 条`,
+  }),
+)
+
+it('opens a long chat at its tail and can jump straight to an unmounted search hit', () => {
+  mockViewport()
+  const { update } = renderChat(transcript)
+  expect(screen.getByText('第 120 条')).toBeInTheDocument()
+  expect(screen.queryByText('第 1 条')).not.toBeInTheDocument()
+  update(transcript, [], MAIN_BOT, { seq: 1, nonce: 1 })
+  expect(screen.getByText('第 1 条')).toBeInTheDocument()
+  update(transcript, [], MAIN_BOT, { seq: 56, nonce: 2 })
+  expect(screen.getByText('第 56 条')).toBeInTheDocument()
+})
+
+it('keeps keyboard focus on the first message as a 33rd message starts a new page', () => {
+  mockViewport()
+  const { update } = renderChat(transcript.slice(0, 32))
+  const first = screen.getAllByRole('button', { name: '更多' })[0]
+  first.focus()
+  update(transcript.slice(0, 33))
+  expect(first).toHaveFocus()
+  expect(screen.getByText('第 33 条')).toBeInTheDocument()
+})
+
+it('does not treat preview pages as the beginning of the full history', () => {
+  mockViewport()
+  const { update } = renderChat(transcript.slice(-32), [], undefined, false)
+  expect(screen.getByText('第 120 条')).toBeInTheDocument()
+  update(transcript)
+  expect(screen.queryByText('第 1 条')).not.toBeInTheDocument()
+  expect(screen.getByText('第 120 条')).toBeInTheDocument()
+})
+
+it('selects and deletes the full transcript even when only a window is mounted', async () => {
+  mockViewport()
+  const { user, onDelete } = renderChat(transcript)
+  expect(screen.queryByText('第 1 条')).not.toBeInTheDocument()
+  await user.click(screen.getAllByRole('button', { name: '更多' })[0])
+  await user.click(screen.getByRole('menuitem', { name: '多选' }))
+  await user.keyboard('{Control>}a{/Control}')
+  const bar = screen.getByRole('toolbar', { name: '多选操作' })
+  expect(bar).toHaveTextContent('已选 120 条')
+  await user.click(within(bar).getByRole('button', { name: '删除' }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '删除' }))
+  expect(onDelete).toHaveBeenCalledWith(transcript.map((entry) => entry.seq))
+})
 
 it('deletes only visible picks in chat order after a selected message disappears and a new one arrives', async () => {
   const entries: Entry[] = [

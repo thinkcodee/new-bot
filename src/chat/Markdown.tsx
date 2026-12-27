@@ -1,7 +1,7 @@
 import type { ElementContent } from 'hast'
 import { AnimatePresence } from 'motion/react'
 import { type ComponentProps, memo, type ReactNode, useMemo, useState } from 'react'
-import ReactMarkdown, { type Components, defaultUrlTransform, type ExtraProps } from 'react-markdown'
+import ReactMarkdown, { type Components, defaultUrlTransform, type ExtraProps, type Options } from 'react-markdown'
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly'
 import remarkGfm from 'remark-gfm'
 import { imageType } from '../../shared/attachment'
@@ -22,6 +22,7 @@ import { remarkWindowsPaths } from './remarkWindowsPaths'
 import { MarkdownTable, ReportTable } from './MarkdownTable'
 import { rehypeReply } from './rehypeReply'
 import { remarkHighlight } from './remarkHighlight'
+import { remarkStreamingTable } from './remarkStreamingTable'
 import { strings } from '../../shared/strings'
 
 /** Bot replies are Markdown. No raw HTML is rendered, so model output cannot inject markup. */
@@ -62,20 +63,22 @@ export const Markdown = memo(function Markdown({
   }, [tokens, onExpandTable])
   return (
     <div className="reply-markdown">
-      <ReactMarkdown
-        remarkPlugins={plugins}
-        rehypePlugins={REHYPE_PLUGINS}
-        urlTransform={urlTransform}
-        components={components}
-      >
-        {text}
-      </ReactMarkdown>
+      <MarkdownBlocks text={text} plugins={plugins} components={components} />
     </div>
   )
 })
 
 const REHYPE_PLUGINS = [rehypeReply]
 const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly, remarkWindowsPaths, remarkNumberedList]
+
+export function StreamingMarkdown({ text }: { text: string }) {
+  const plugins = useMemo(() => [...REMARK_PLUGINS, remarkStreamingTable()], [])
+  return (
+    <div className="reply-markdown">
+      <MarkdownBlocks text={text} plugins={plugins} components={STREAM_COMPONENTS} />
+    </div>
+  )
+}
 
 const MENTION_SCHEMES = ['bot:', 'flow:', 'skill:', 'app:', 'file:']
 const WINDOWS_PATH = /^[a-z]:(?:[\\/]|%5c)/i
@@ -86,6 +89,40 @@ const COMPONENTS: Components = {
   table: MarkdownTable,
   img: Image,
   a: Link,
+}
+
+const MarkdownBlocks = memo(function MarkdownBlocks({
+  text,
+  plugins = REMARK_PLUGINS,
+  components,
+}: {
+  text: string
+  plugins?: Options['remarkPlugins']
+  components: Components
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={plugins}
+      rehypePlugins={REHYPE_PLUGINS}
+      urlTransform={urlTransform}
+      components={components}
+    >
+      {text}
+    </ReactMarkdown>
+  )
+})
+
+const TABLE_CONTENTS: Components = { ...COMPONENTS, table: ({ children }) => <>{children}</> }
+const STREAM_COMPONENTS: Components = {
+  ...COMPONENTS,
+  table: ({ node, children }) => {
+    const source = node?.properties.tableSource
+    return (
+      <MarkdownTable>
+        {typeof source === 'string' ? <MarkdownBlocks text={source} components={TABLE_CONTENTS} /> : children}
+      </MarkdownTable>
+    )
+  },
 }
 
 function Image({ src, alt }: ComponentProps<'img'>) {
@@ -161,6 +198,7 @@ function FileLink({ path, children }: { path: string; children: ReactNode }) {
     <>
       <button
         type="button"
+        data-open={menuAt !== null || undefined}
         title={path}
         onClick={open}
         onContextMenu={(event) => {

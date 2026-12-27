@@ -18,7 +18,12 @@ vi.mock('electron', () => ({
 }))
 vi.mock('./previousInstallation', () => ({ findPreviousInstallation: vi.fn() }))
 
-const installation = { path: '/Applications/Nengyong Bot.app', trash: vi.fn() }
+const installation = {
+  name: 'Nengyong Bot',
+  path: '/Applications/Nengyong Bot.app',
+  keep: vi.fn(),
+  trash: vi.fn(),
+} as const
 let root: string
 let home: string
 let previous: string
@@ -44,10 +49,11 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-it('shows the exact old app and Dock instructions once, with keeping it as the default', async () => {
+it('shows the exact old app and Dock instructions and remembers the default keep choice', async () => {
   vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false })
   await offer()
-  await offer()
+  expect(findPreviousInstallation).toHaveBeenCalledWith(home)
+  expect(installation.keep).toHaveBeenCalledOnce()
   expect(dialog.showMessageBox).toHaveBeenCalledOnce()
   expect(dialog.showMessageBox).toHaveBeenCalledWith(
     window,
@@ -68,8 +74,28 @@ it('only moves the verified bundle when explicitly requested', async () => {
   vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 1, checkboxChecked: false })
   await offer()
   expect(installation.trash).toHaveBeenCalledOnce()
+  expect(installation.keep).not.toHaveBeenCalled()
   expect(fs.statSync(previous).isFile()).toBe(true)
   expect(dialog.showErrorBox).not.toHaveBeenCalled()
+})
+
+it('offers a verified New Bot.app even if this user never migrated from a beta', async () => {
+  fs.unlinkSync(previous)
+  const old = { ...installation, name: 'New Bot', path: '/Applications/New Bot.app' } as const
+  vi.mocked(findPreviousInstallation).mockResolvedValueOnce(old)
+  vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+  await offer()
+  expect(dialog.showMessageBox).toHaveBeenCalledWith(
+    window,
+    expect.objectContaining({ message: expect.stringContaining(old.name), detail: expect.stringContaining(old.path) }),
+  )
+  expect(installation.trash).not.toHaveBeenCalled()
+})
+
+it('leaves the beta installation alone without evidence of a completed migration', async () => {
+  fs.unlinkSync(previous)
+  await offer()
+  expect(dialog.showMessageBox).not.toHaveBeenCalled()
 })
 
 it('explains a failed move without preventing startup or suppressing a retry', async () => {

@@ -16,7 +16,7 @@ export function UnchangedReports({ group, focusNonce, isSelecting, onRead, child
   const [closedAt, setClosedAt] = useState<number>()
   const expanded = isSelecting || isOpen || (focusNonce !== undefined && closedAt !== focusNonce)
   return (
-    <div className="mt-4 flex flex-col items-start gap-3 first:mt-0">
+    <div className="mt-4 flex flex-col items-start gap-3 [&:first-child]:group-first/page:mt-0">
       <button
         type="button"
         aria-expanded={expanded}

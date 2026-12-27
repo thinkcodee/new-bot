@@ -1,7 +1,20 @@
+import { APP_NAME, LEGACY_NAME, PREVIOUS_NAMES } from '../../appIdentity'
 import type { Strings } from '../../strings'
 
 export const releases: Strings['releases'] = {
   versions: {
+    '1.0.4': {
+      title: 'Task avatars and faster chats',
+      others: [
+        `${PREVIOUS_NAMES[0]} is now ${APP_NAME}. Your chats, accounts and backups stay in place. Keep your existing data folder names`,
+        'Version 1.0.4 upgrades the database on first launch. Version 1.0.3 can’t open the upgraded database or restore backups made after the upgrade. To go back, use a copy you exported before updating',
+        `On a Mac, you can keep ${PREVIOUS_NAMES[0]}, ${LEGACY_NAME} or both after a manual install. The app remembers each choice`,
+        'The island skips notifications when a bot in another chat simply says it started a task. You’ll still get notifications for results and questions',
+        'If the app can’t read your saved model accounts, it offers “View recovery steps” instead of asking you to reenter your API keys',
+        'Sharing a chat as an image is faster. If the image is too large, the app suggests sharing fewer messages at a time or copying the text',
+        'Database backups now run in the background. If you quit or import data while the app is preparing a restore, it cancels the restore and cleans up temporary files first',
+      ],
+    },
     '1.0.3': {
       title: 'Bot handoffs and follow-ups',
       others: [
@@ -10,7 +23,7 @@ export const releases: Strings['releases'] = {
         'After a restore or data import, follow-ups waiting for a trigger need your approval again to avoid running twice. Restarting the app or moving the data folder keeps your approvals',
         'If moving the data folder, importing or exporting fails, the error appears below the relevant buttons',
         'A slim scrollbar helps you find your place in long chats',
-        'Choose Website in Settings → Community & feedback to open the New Bot website in your browser',
+        `Choose Website in Settings → Community & feedback to open the ${APP_NAME} website in your browser`,
       ],
     },
     '1.0.2': {
@@ -28,7 +41,7 @@ export const releases: Strings['releases'] = {
       title: 'Bot settings, archives and Tavily',
       others: [
         'During setup, change the Base URL on the Connect a model screen to use an OpenAI-compatible service and choose your main model. Changing the URL clears any API key you just typed',
-        'Check your usage replaces the theme step in the guide. If you already completed that step, you keep your progress. Starring New Bot on GitHub is optional and doesn’t affect graduation',
+        `Check your usage replaces the theme step in the guide. If you already completed that step, you keep your progress. Starring ${APP_NAME} on GitHub is optional and doesn’t affect graduation`,
         'Open Settings → Community & feedback to follow us on WeChat or report and track issues on GitHub',
         'If you press Esc or click outside a dialog while setting up a model account, Tavily or a connector, reopen the same form on that settings page to pick up where you left off',
         'When you drag to select text in a dialog, releasing the mouse outside it keeps the dialog open',
@@ -39,9 +52,9 @@ export const releases: Strings['releases'] = {
       ],
     },
     '1.0.0': {
-      title: 'New Bot’s first stable release',
+      title: `${APP_NAME}’s first stable release`,
       others: [
-        'Nengyong Bot is now New Bot. When you upgrade, the app copies data from the old default folder to the new one, verifies the copy and keeps the original. If both folders contain data, you choose which one to open',
+        `${LEGACY_NAME} is now ${APP_NAME}. When you upgrade, the app copies data from the old default folder to the new one, verifies the copy and keeps the original. If both folders contain data, you choose which one to open`,
         'You can upgrade directly from the beta and restore older backups. After upgrading, you’ll only get updates for stable releases',
         'Send “Stop” or “Do not write files” on its own in the chat that started a task. When it’s clear which task you mean, the bot prioritizes the request. Changing or stopping a task from another chat requires your confirmation',
         'Stop a running or queued task from its card in chat. Click a completed or failed task to read the full result, even offline',
@@ -118,7 +131,7 @@ export const releases: Strings['releases'] = {
     '1.0.0-beta.2': {
       title: 'New avatars, new outfits',
       others: [
-        'Only one copy of Nengyong Bot can open an app folder at a time. A second one says so and quits, so the background tasks of the first are not taken as interrupted and their results still come back',
+        `Only one copy of ${APP_NAME} can open an app folder at a time. A second one says so and quits, so the background tasks of the first are not taken as interrupted and their results still come back`,
         'One command in a background task runs for at most 5 minutes; past that the command is stopped and the task carries on. In debug mode, change it under Command timeout in Settings · Limits',
         'Stopping a task from the panel just as it ends no longer shows an error',
       ],
@@ -138,6 +151,21 @@ export const releases: Strings['releases'] = {
     },
   },
   highlights: {
+    taskAvatars: {
+      title: 'See which bot is handling each task',
+      text: 'Bots now specify who will run a task when they start it. Look for the assigned bot’s avatar on the task card, on its island, in Activity and in the live task view. Tasks handed to a coding agent still show its logo.',
+      alt: 'Two task cards show Feedback’s orange cat sorting 23 reports and Release helper’s green rice ball checking merged pull requests',
+    },
+    longChats: {
+      title: 'Switch between long chats faster',
+      text: 'When you switch between long chats, recent messages load first. Chats and tasks also use less memory. As new messages arrive, the task result you’re reading stays open and keyboard focus stays in place.',
+      alt: 'A feedback table stays open above a new reply. It shows 12 reports of slow sync this week, up 7 from last week',
+    },
+    typedReplies: {
+      title: 'Keep unanswered questions open',
+      text: 'If two questions both offer “No”, typing just “No” leaves both open. Clarify in the same turn with “No screenshots in the notes” and the bot can close just that question. You can still decide whether to attach feedback to the report. Choose “Reopen options” to bring a closed question back.',
+      alt: 'The screenshot question has closed and offers “Reopen options”. The question about attaching feedback to the report is still waiting for an answer',
+    },
     flowChange: {
       title: 'Hand recurring work to another bot',
       text: 'Name the bot in chat and describe the change. Try “Update Release helper’s flow to include resolved issues in every set of release notes.” Review the changes to existing flows on desktop. If both bots need to update their flows, your approval saves both changes together.',
@@ -306,7 +334,7 @@ export const releases: Strings['releases'] = {
     phone: {
       title: 'Connect a phone or tablet and use the bots on your computer',
       text: 'Turn on LAN access under Settings · Devices, then scan the code with the camera of a phone or tablet on the same Wi-Fi, or open the address on the page in its browser. The phone shows a 4-digit pairing code; enter it in the box that pops up on the computer and you are connected. From there you can chat with your bots, check their panels, switch routines on and off, stop tasks and open mini apps, and add the page to the home screen to open it like an app. Chat history, keys and the library stay on the computer, and settings and the sidebar are still changed only there. The Devices page lists every paired device and whether it is online, and you can remove one at any time; turning LAN access off disconnects every device at once.',
-      alt: 'Nengyong Bot on a phone: on the left the list of bots, marking the ones at work and the one whose task failed; on the right an open chat',
+      alt: `${APP_NAME} on a phone: on the left the list of bots, marking the ones at work and the one whose task failed; on the right an open chat`,
     },
     models: {
       title: 'Model services: connect many providers, switch models by asking',

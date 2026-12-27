@@ -77,14 +77,12 @@ export function snippetOf(text: string, query: string): SnippetPart[] {
   if (!pattern) return [{ text: clipStart(plain), marked: false }]
   const first = pattern.exec(plain)
   if (!first) return [{ text: clipStart(plain), marked: false }]
-  const prefixChars = [...plain.slice(0, first.index)]
-  const suffixChars = [...plain.slice(first.index + first[0].length)]
-  const hasLeading = prefixChars.length > SNIPPET_BEFORE_CHARS
-  const hasTrailing = suffixChars.length > SNIPPET_AFTER_CHARS
-  const before = hasLeading ? prefixChars.slice(-SNIPPET_BEFORE_CHARS).join('') : prefixChars.join('')
-  const after = hasTrailing ? suffixChars.slice(0, SNIPPET_AFTER_CHARS).join('') : suffixChars.join('')
-  const excerpt = `${hasLeading ? '…' : ''}${before}${first[0]}${after}${hasTrailing ? '…' : ''}`
-  return markMatches(excerpt, pattern)
+  // A Unicode code point takes at most two UTF-16 units. Expanding the entire reply can allocate megabytes per hit.
+  const start = Math.max(0, first.index - SNIPPET_BEFORE_CHARS * 2)
+  const before = [...plain.slice(start, first.index)].slice(-SNIPPET_BEFORE_CHARS).join('')
+  const after = clipStart(plain.slice(first.index + first[0].length), SNIPPET_AFTER_CHARS)
+  const leading = before.length < first.index ? '…' : ''
+  return markMatches(`${leading}${before}${first[0]}${after}`, pattern)
 }
 
 /** Splits `text` into plain and matched runs for highlighting inside a rendered message. */
@@ -105,10 +103,9 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function clipStart(plain: string): string {
-  const limit = SNIPPET_BEFORE_CHARS + SNIPPET_AFTER_CHARS
-  const chars = [...plain]
-  return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : plain
+function clipStart(plain: string, limit = SNIPPET_BEFORE_CHARS + SNIPPET_AFTER_CHARS): string {
+  const clipped = [...plain.slice(0, limit * 2)].slice(0, limit).join('')
+  return clipped.length < plain.length ? `${clipped}…` : plain
 }
 
 function markMatches(excerpt: string, pattern: RegExp): SnippetPart[] {

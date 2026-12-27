@@ -8,8 +8,8 @@ import { strings } from '../../shared/strings'
 interface Props {
   count: number
   isAll: boolean
-  copyText: string // the picked messages as text, a paragraph each
-  onSelectAll: () => void // all of them, or none once all are picked
+  copyText: () => string // the picked messages as text, a paragraph each
+  onSelectAll?: () => void // all of them, or none once all are picked
   onShare: () => void
   onDelete: () => void
   onExit: () => void
@@ -40,7 +40,12 @@ export function SelectBar({ count, isAll, copyText, onSelectAll, onShare, onDele
         </motion.b>
         {words.selectedAfter}
       </span>
-      <button type="button" onClick={onSelectAll} className="h-[30px] rounded-full px-2.5 text-md text-soft">
+      <button
+        type="button"
+        disabled={!onSelectAll}
+        onClick={onSelectAll}
+        className="h-[30px] rounded-full px-2.5 text-md text-soft disabled:opacity-40"
+      >
         {isAll ? words.selectNone : words.selectAll}
       </button>
       <span className="flex-1" />
@@ -48,7 +53,7 @@ export function SelectBar({ count, isAll, copyText, onSelectAll, onShare, onDele
         icon={copied === 'done' ? 'check' : 'copy'}
         label={copied ? COPIED_LABEL[copied] : words.copy}
         disabled={isEmpty}
-        onClick={() => copy(copyText)}
+        onClick={() => copy(copyText())}
       />
       <BarButton icon="share" label={words.share} disabled={isEmpty} onClick={onShare} />
       <BarButton icon="trash" label={words.delete} isDanger disabled={isEmpty} onClick={onDelete} />

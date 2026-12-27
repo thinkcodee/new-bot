@@ -1,9 +1,8 @@
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
-import { type ReactNode, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import type { Bot } from '../../shared/bot'
-import type { Entry } from '../../shared/bridge'
 import { strings } from '../../shared/strings'
-import { trustOf } from '../../shared/trust'
+import { type TrustSource, useTrust } from '../useTrust'
 import { BotAvatar } from '../bot/BotAvatar'
 import { AskCard } from '../island/AskCard'
 import { AskDialog } from '../island/AskDialog'
@@ -15,7 +14,7 @@ import { useLightDismiss } from '../ui/useLightDismiss'
 interface Props {
   bot: Bot
   bots: Bot[] // whose duty or skills a card is about
-  entries: Entry[]
+  thread: TrustSource
   decisions: Decisions
 }
 
@@ -23,8 +22,8 @@ interface Props {
  * The chat's title on a phone, in place of the island: a phone has an island of its own right above it. What waits on
  * the user is a blue count beside it, which drops the island's card below it.
  */
-export function PhoneTitle({ bot, bots, entries, decisions }: Props) {
-  const { level } = useMemo(() => trustOf(entries), [entries])
+export function PhoneTitle({ bot, bots, thread, decisions }: Props) {
+  const { level } = useTrust(thread)
   const ref = useRef<HTMLDivElement>(null)
   const [looking, setLooking] = useState<{ botId: string; seq: number } | null>(null)
   const { pending, shown, ignored } = decisions

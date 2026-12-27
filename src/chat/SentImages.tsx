@@ -22,6 +22,8 @@ export function SentImages({ images }: { images: PreviewImage[] }) {
       {second ? (
         <button
           type="button"
+          aria-haspopup="dialog"
+          aria-expanded={isPreviewing}
           aria-label={words.viewImages(images.length)}
           onClick={open}
           className="group/stack relative mx-3.5 mt-2.5 mb-3.5 block h-[159px] w-[212px] rounded-xl bg-none"
@@ -46,8 +48,21 @@ export function SentImages({ images }: { images: PreviewImage[] }) {
           </StackCard>
         </button>
       ) : (
-        <button type="button" aria-label={words.viewImage(first.name)} onClick={open} className="block rounded-2xl">
-          <img src={first.src} alt={first.name} className="max-h-60 max-w-[280px] rounded-2xl shadow-ring" />
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={isPreviewing}
+          aria-label={words.viewImage(first.name)}
+          onClick={open}
+          className="block rounded-2xl"
+        >
+          <img
+            src={first.src}
+            alt={first.name}
+            loading="lazy"
+            decoding="async"
+            className="max-h-60 max-w-[280px] rounded-2xl shadow-ring"
+          />
         </button>
       )}
     </>
@@ -60,7 +75,7 @@ function StackCard({ image, className, children }: { image: PreviewImage; classN
     <span
       className={`absolute inset-0 overflow-hidden rounded-xl bg-bubble shadow-card ring-2 ring-canvas transition-transform duration-300 ease-sharp ${className}`}
     >
-      <img src={image.src} alt="" className="size-full object-cover object-top" />
+      <img src={image.src} alt="" loading="lazy" decoding="async" className="size-full object-cover object-top" />
       {children}
     </span>
   )

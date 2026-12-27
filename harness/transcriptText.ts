@@ -12,7 +12,7 @@ export function toMessages(
   transcriptId: string,
   entries: Entry[],
   state: HarnessState,
-  workspace: Workspace,
+  workspace: Workspace | null,
 ): ModelMessage[] {
   return entries.flatMap((e): ModelMessage[] => {
     switch (e.kind) {

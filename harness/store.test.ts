@@ -34,6 +34,18 @@ it('keeps entries in order across a reopen and continues their numbering', () =>
   expect(texts(reopened.history('chief'))).toEqual(['a', 'b'])
 })
 
+it('invalidates transcript revisions on external writes that preserve the last sequence', () => {
+  const store = createStore(file)
+  try {
+    store.append('chief', { kind: 'user', text: 'old' })
+    const before = store.transcriptRevision('chief')
+    raw("update entries set data = json_set(data, '$.text', 'new') where transcript_id = 'chief'")
+    expect(store.transcriptRevision('chief')).not.toBe(before)
+  } finally {
+    store.close()
+  }
+})
+
 it('rolls back a whole turn if removing the queued input fails', () => {
   const store = createStore(file)
   const input = { kind: 'user' as const, text: '改用乙方案' }
@@ -251,6 +263,18 @@ it('syncs the roster with the bots of a saved sidebar', () => {
   expect(store.get().roster).toEqual(['chief'])
 })
 
+it('persists a read timestamp without rewriting the bot brains', () => {
+  const store = createStore(file)
+  const sidebar = SidebarState.parse({ bots: [MAIN_BOT] })
+  store.saveSidebar(sidebar)
+  raw(
+    "create trigger no_brain_write before insert on kv when new.key = 'state' begin select raise(abort, 'unnecessary write'); end",
+  )
+  store.saveSidebar({ ...sidebar, seenAt: { chief: 42 } })
+  expect(store.sidebar()?.seenAt).toEqual({ chief: 42 })
+  store.close()
+})
+
 it('backs up into a database that opens with the same data', () => {
   const store = createStore(file)
   store.append('chief', { kind: 'user', text: 'a' })
@@ -260,10 +284,10 @@ it('backs up into a database that opens with the same data', () => {
   expect(texts(createStore(copy).history('chief'))).toEqual(['a'])
 })
 
-it('refuses a file that is not a New Bot database', () => {
+it('refuses a file that is not a NewBot database', () => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, 'hello')
-  expect(() => checkDatabase(file)).toThrow('不是 New Bot 的数据')
+  expect(() => checkDatabase(file)).toThrow('不是 NewBot 的数据')
 })
 
 it('refuses a database written by a newer version', () => {
@@ -477,6 +501,47 @@ it('indexes existing decisions and skill uses on upgrade while skipping unreadab
   const store = createStore(file)
   expect(store.decisionCount('chief')).toBe(1)
   expect(store.skillUsage(['chief'])).toEqual(new Map([['chief/report', { uses: 1, lastUsedAt: 40 }]]))
+  store.close()
+})
+
+it('uses only indexed level inputs after an upgrade and skips unreadable or deleted messages', () => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const previous = new DatabaseSync(file)
+  previous.exec(`create table entries (bot_id text not null, seq integer not null, data text not null, primary key (bot_id, seq)) strict;
+    create table kv (key text primary key, value text not null) strict;
+    pragma user_version = 1;`)
+  const insert = previous.prepare("insert into entries values ('chief', ?, ?)")
+  insert.run(1, 'not json')
+  insert.run(2, JSON.stringify({ kind: 'user', seq: 2, at: 10, text: 'keep' }))
+  insert.run(3, JSON.stringify({ kind: 'user', seq: 3, at: 20, text: 'remove' }))
+  insert.run(4, JSON.stringify({ kind: 'user', seq: 4, at: 30 }))
+  previous.close()
+  const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+  const store = createStore(file)
+  const sql = prepare.mock.calls.find(([statement]) => statement.includes('trust_input'))?.[0]
+  prepare.mockRestore()
+  store.deleteMessages('chief', [3])
+  expect(store.trust('chief').messages).toBe(1)
+  expect(store.trust('other').messages).toBe(0)
+  store.close()
+  const upgraded = new DatabaseSync(file, { readOnly: true })
+  try {
+    const plan = upgraded.prepare(`explain query plan ${sql}`).all()
+    expect(plan.some((row) => String(row.detail).includes('trust_inputs'))).toBe(true)
+  } finally {
+    upgraded.close()
+  }
+})
+
+it('keeps same-millisecond saves ahead of tasks at the same sequence, then orders tasks by id', () => {
+  vi.useFakeTimers()
+  const store = createStore(file)
+  for (const id of ['z', 'a', 'other-task']) {
+    store.saveTask(task({ id, botId: id === 'other-task' ? 'other' : 'chief' }))
+    store.append(id, { kind: 'tool', name: 'edit_file', output: { edited: 'note.md' } })
+  }
+  store.append('chief', { kind: 'file-edit', path: 'note.md', content: 'saved' })
+  expect(store.libraryChanges('chief', 'note.md').map((item) => item.transcriptId)).toEqual(['chief', 'a', 'z'])
   store.close()
 })
 

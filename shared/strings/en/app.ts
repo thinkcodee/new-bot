@@ -29,6 +29,7 @@ export const app: Strings['app'] = {
   accents: { black: 'Black', bot: 'Bot color' },
   failures: {
     saveSidebar: 'Could not save the sidebar',
+    readPanel: 'Could not load the bot panel',
     readChat: 'Could not read the chat',
     switchDebug: 'Could not switch debug mode',
     readContext: 'Could not read the context',

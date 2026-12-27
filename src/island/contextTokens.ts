@@ -19,16 +19,16 @@ export function contextTokens(context: ContextView): ContextTokens {
   return { system, transcript, tools, total: context.measured?.input ?? system + transcript + tools }
 }
 
-/** The tokens a run sends right now: the input of its latest counted step, or the context it started from. */
-export function liveTokens(trace: Trace | undefined, context: ContextView | null): number | undefined {
-  const counted = trace?.steps.findLast((step) => step.usage)?.usage
-  return counted?.input ?? (context ? contextTokens(context).total : undefined)
-}
-
 /** How much of the model's window a context takes up. */
 export interface ContextFill {
   tokens: number
   windowTokens: number
+}
+
+/** The input of the latest counted step, or the context the run started from. */
+export function liveFill(trace: Trace | undefined, fill: ContextFill | undefined): ContextFill | undefined {
+  const counted = trace?.steps.findLast((step) => step.usage)?.usage
+  return counted && fill ? { ...fill, tokens: counted.input } : fill
 }
 
 export function fullnessOf({ tokens, windowTokens }: ContextFill): 'roomy' | 'filling' | 'full' {
