@@ -25,7 +25,14 @@ export function CustomTab({ bot, thread, bridge, onSuggest, promptDrafts }: Prop
   return (
     <>
       <CustomPrompt bot={bot} bridge={bridge} drafts={promptDrafts} />
-      <CustomModels botId={bot.id} models={panel.models} entries={entries} bridge={bridge} onSuggest={onSuggest} />
+      <CustomModels
+        botId={bot.id}
+        models={panel.models}
+        entries={entries}
+        lastFallback={thread.lastFallback}
+        bridge={bridge}
+        onSuggest={onSuggest}
+      />
     </>
   )
 }
@@ -34,11 +41,12 @@ interface ModelsProps {
   botId: string
   models: BotModels
   entries: Entry[]
+  lastFallback?: Thread['lastFallback']
   bridge: BotModelBridge
   onSuggest: (texts: string[]) => void
 }
 
-export function CustomModels({ botId, models, entries, bridge, onSuggest }: ModelsProps) {
+export function CustomModels({ botId, models, entries, lastFallback, bridge, onSuggest }: ModelsProps) {
   const words = strings().bot.models
   return (
     <>
@@ -59,7 +67,7 @@ export function CustomModels({ botId, models, entries, bridge, onSuggest }: Mode
       <PanelCard>
         <ul aria-label={words.title} className="divide-y divide-line">
           {BotModelTarget.options.map((target) => {
-            const warning = modelWarning(models, target, entries)
+            const warning = modelWarning(models, target, entries, lastFallback)
             return (
               <li key={target} className="p-1.5">
                 <BotModelPicker

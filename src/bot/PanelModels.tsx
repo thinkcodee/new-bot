@@ -2,15 +2,17 @@ import type { BotModels, Entry } from '../../shared/bridge'
 import { BotModelTarget } from '../../shared/modelServices'
 import { strings } from '../../shared/strings'
 import { ModelLogo } from '../settings/ModelLogo'
+import type { Thread } from '../harnessState'
 import { Icon } from '../ui/Icon'
 import { PanelCard, PanelSectionTitle } from './PanelCard'
 
 interface Props {
   models: BotModels
   entries: Entry[]
+  lastFallback?: Thread['lastFallback']
 }
 
-export function PanelModels({ models, entries }: Props) {
+export function PanelModels({ models, entries, lastFallback }: Props) {
   const words = strings().bot.models
   const main = models.main ?? words.notSet
 
@@ -18,7 +20,7 @@ export function PanelModels({ models, entries }: Props) {
     const choice = models[target]
     const label = words[target]
     const model = choice?.model ?? main
-    const warning = modelWarning(models, target, entries)
+    const warning = modelWarning(models, target, entries, lastFallback)
     const note = target === 'chat' ? words.askedInChat : words.tasksAskedInChat
     const defaultNote = target === 'chat' ? words.followsMain : words.tasksFollowMain
     return (
@@ -49,15 +51,19 @@ export function PanelModels({ models, entries }: Props) {
   )
 }
 
-export function modelWarning(models: BotModels, target: BotModelTarget, entries: Entry[]) {
+export function modelWarning(
+  models: BotModels,
+  target: BotModelTarget,
+  entries: Entry[],
+  lastFallback?: Thread['lastFallback'],
+) {
   const choice = models[target]
   if (!choice) return
   const words = strings().bot.models
   if (choice.isGone) return words.accountGone(models.main)
   if (target !== 'chat') return
-  const last = entries.findLast((entry) => entry.kind === 'bot')
-  if (last?.kind === 'bot' && last.fallbackFrom === choice.model)
-    return words.fellBack(last.model ?? models.main ?? words.notSet)
+  const last = entries.findLast((entry) => entry.kind === 'bot') ?? lastFallback
+  if (last?.fallbackFrom === choice.model) return words.fellBack(last.model ?? models.main ?? words.notSet)
 }
 
 /** The model a task, routine or flow is set to, where its row says what it runs on: no tag means the 后台任务 row's. */

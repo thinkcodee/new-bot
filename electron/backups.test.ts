@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { dialog } from 'electron'
+import { app, dialog } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createStore } from '../harness/store'
 import { type BackupTargetInput, LOCAL_BACKUP } from '../shared/backup'
@@ -10,6 +10,7 @@ import { strings } from '../shared/strings'
 import { createBackups } from './backups'
 import { createFolderStore } from './backupStore'
 import { DATABASE_FILE, LIBRARY_DIR } from './dataDir'
+import * as hashing from './fileHash'
 import { createShutdown } from './shutdown'
 
 // the cloud is a folder per WebDAV folder name; a folder named broken cannot be reached
@@ -26,6 +27,7 @@ vi.mock('./objectStore', () => ({
     createFolderStore(path.join(cloud.root, connection.folder)),
 }))
 vi.mock('electron', () => ({
+  app: { quit: vi.fn() },
   safeStorage: {
     isEncryptionAvailable: () => true,
     encryptString: (text: string) => Buffer.from(`sealed:${text}`),
@@ -54,16 +56,24 @@ function computer(note: string, stopTasks: () => Promise<boolean> | undefined = 
   store.append('chief', { kind: 'user', text: note })
   fs.writeFileSync(path.join(dataDir, LIBRARY_DIR, 'note.md'), note)
   const restart = vi.fn()
-  const reopen = () =>
-    createBackups({
+  const reopen = () => {
+    const shutdown = createShutdown({
+      closeAccess: () => {},
+      stopBackup: (): Promise<void> | undefined => backups.stop(),
+      stopTasks,
+      restart,
+    })
+    const backups = createBackups({
       home,
       dataDir,
       appDir: path.join(home, 'app'),
       store,
       emit: () => {},
       window: () => null,
-      changeData: createShutdown({ closeAccess: () => {}, stopTasks, restart }).changeData,
+      changeData: shutdown.changeData,
     })
+    return { ...backups, ...shutdown }
+  }
   return { home, dataDir, store, restart, reopen, handlers: reopen().handlers }
 }
 
@@ -81,6 +91,68 @@ it('backs up to this computer and says when', async () => {
   await handlers.runBackup()
   expect(handlers.getBackup().local.lastAt).not.toBeNull()
   expect(fs.readdirSync(path.join(home, 'backups', 'snapshots'))).toHaveLength(1)
+})
+
+it.each(['creating a directory', 'copying the database'])('waits for cleanup on quit while %s', async (phase) => {
+  const { home, reopen, store } = computer('第一台电脑')
+  const backups = reopen()
+  const folder = fs.mkdtempSync(path.join(home, 'temporary-'))
+  const create = vi.spyOn(fs.promises, 'mkdtemp').mockResolvedValueOnce(folder)
+  const hash = vi.spyOn(hashing, 'fileHash')
+  const quitting = Promise.withResolvers<boolean>()
+  vi.mocked(app.quit).mockImplementationOnce(() => quitting.resolve(fs.existsSync(folder)))
+  const { onQuit } = createShutdown({
+    closeAccess: vi.fn(),
+    stopBackup: backups.stop,
+    stopTasks: vi.fn(),
+    restart: vi.fn(),
+  })
+  const pending = backups.handlers.runBackup()
+  if (phase === 'copying the database') await Promise.resolve()
+  const preventDefault = vi.fn()
+  onQuit({ preventDefault })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  expect(await quitting.promise).toBe(false)
+  await pending
+  await backups.handlers.runBackup()
+  expect(create).toHaveBeenCalledOnce()
+  expect(hash).not.toHaveBeenCalled()
+  expect(backups.handlers.getBackup().local).toEqual({ failure: null, lastAt: null })
+  store.close()
+})
+
+it('waits for a pending hash and removes the plaintext database before importing data', async () => {
+  const { home, reopen, store } = computer('第一台电脑')
+  const backups = reopen()
+  const folder = fs.mkdtempSync(path.join(home, 'temporary-'))
+  vi.spyOn(fs.promises, 'mkdtemp').mockResolvedValueOnce(folder)
+  const hashingStarted = Promise.withResolvers<void>()
+  const done = Promise.withResolvers<string>()
+  vi.spyOn(hashing, 'fileHash').mockImplementationOnce(() => {
+    hashingStarted.resolve()
+    return done.promise
+  })
+  const change = vi.fn(() => fs.existsSync(folder))
+  const restart = vi.fn()
+  const { changeData } = createShutdown({
+    closeAccess: vi.fn(),
+    stopBackup: backups.stop,
+    stopTasks: vi.fn(),
+    restart,
+  })
+  const pending = backups.handlers.runBackup()
+  await hashingStarted.promise
+  expect(fs.existsSync(path.join(folder, DATABASE_FILE))).toBe(true)
+  const importing = changeData('import', change)
+  await Promise.resolve()
+  expect(change).not.toHaveBeenCalled()
+  done.resolve('a'.repeat(64))
+  await importing
+  expect(change).toHaveReturnedWith(false)
+  expect(restart).toHaveBeenCalledOnce()
+  await pending
+  expect(backups.handlers.getBackup().local).toEqual({ failure: null, lastAt: null })
+  store.close()
 })
 
 it('reports a failed backup and allows retry when the temporary directory cannot be created', async () => {
@@ -315,6 +387,43 @@ it('restores the day picked from this computer, keeping the current data beside 
   expect(restart).toHaveBeenCalled()
   expect(fs.readFileSync(path.join(dataDir, LIBRARY_DIR, 'note.md'), 'utf8')).toBe('备份时的周报')
   expect(fs.readdirSync(path.dirname(dataDir)).some((name) => name.startsWith('data.before-import-'))).toBe(true)
+})
+
+it.each(['quit', 'import'])('cancels a restore and removes both plaintext copies before %s', async (action) => {
+  const { home, store, restart, reopen } = computer('before backup')
+  const { handlers, onQuit, changeData } = reopen()
+  await handlers.runBackup()
+  const [snapshot] = await handlers.backupSnapshots(LOCAL_BACKUP)
+  store.append('chief', { kind: 'user', text: 'after backup' })
+  const temporary = fs.mkdtempSync(path.join(home, 'temporary-'))
+  vi.spyOn(os, 'tmpdir').mockReturnValue(temporary)
+  const copied = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const copy = fs.promises.copyFile
+  const copies = vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (source, target, flags) => {
+    await copy(source, target, flags)
+    if (path.basename(String(target)) !== DATABASE_FILE) return
+    copied.resolve()
+    await resume.promise
+  })
+  const finish = vi.fn(() => fs.readdirSync(temporary))
+  const preventDefault = vi.fn()
+  if (action === 'quit') vi.mocked(app.quit).mockImplementationOnce(finish)
+  const restoring = handlers.restoreBackup(LOCAL_BACKUP, snapshot.id)
+  await copied.promise
+  expect(fs.readdirSync(temporary, { recursive: true }).map((file) => path.basename(String(file)))).toEqual(
+    expect.arrayContaining([DATABASE_FILE, 'decoded']),
+  )
+  const pending = action === 'quit' ? onQuit({ preventDefault }) : changeData('import', finish)
+  resume.resolve()
+  await Promise.all([restoring, pending])
+  if (action === 'quit') expect(preventDefault).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(finish).toHaveReturnedWith([]))
+  expect(restart).toHaveBeenCalledTimes(action === 'quit' ? 0 : 1)
+  expect(copies).toHaveBeenCalledTimes(2)
+  expect(store.history('chief').at(-1)).toMatchObject({ text: 'after backup' })
+  await expect(handlers.restoreBackup(LOCAL_BACKUP, snapshot.id)).rejects.toThrow(strings().backup.errors.busy)
+  store.close()
 })
 
 it('lets the old command finish saving before replacing the library', async () => {

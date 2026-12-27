@@ -108,12 +108,7 @@ export function mobileWorkspace(
   }
   function history(request: Inspect) {
     const { botId, query, section } = request
-    const last =
-      section === 'message'
-        ? Number(request.id)
-        : request.before
-          ? request.before - 1
-          : (store.lastEntry(botId)?.seq ?? 0)
+    const last = section === 'message' ? Number(request.id) : request.before ? request.before - 1 : store.lastSeq(botId)
     if (!Number.isSafeInteger(last) || last < 0) throw invalid()
     const start = section === 'message' ? last : Math.max(1, last - (query ? 499 : 39))
     const items: Item[] = []

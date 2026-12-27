@@ -2,11 +2,11 @@ import { z } from 'zod'
 import type { Entry } from '../../shared/bridge'
 import { askOf } from '../../shared/decisions'
 import { FlowSaved } from '../../shared/flow'
-import { taskCardOf } from '../../shared/taskCard'
+import { type TaskReply, taskReplyAfter } from '../taskReply'
 import type { Trace } from '../../shared/debug'
 import type { Asleep } from '../asleep'
 import { fieldOf } from './changes'
-import { pointsOf, trustOf } from '../../shared/trust'
+import { trustGain, type TrustTally } from '../../shared/trust'
 
 /** Something the island shows for a moment and then drops: news the open chat does not show by itself. */
 export type Notice =
@@ -36,6 +36,8 @@ export type NoticeEvent =
       activeId: string
       entry: Entry
       before: Entry[]
+      beforePreview?: TaskReply
+      tally?: TrustTally
       isDebug: boolean
       asleep: Asleep | null
     }
@@ -72,31 +74,15 @@ function noticesFor(event: Extract<NoticeEvent, { kind: 'entry' }>): NewNotice[]
   const { botId, activeId, entry, before, isDebug, asleep } = event
   if (before.some((known) => known.seq === entry.seq)) return []
   if (botId !== activeId) {
-    if (entry.kind !== 'bot' || isTaskStartReply(before)) return []
+    if (entry.kind !== 'bot' || taskReplyAfter(before, event.beforePreview) === 'acknowledgement') return []
     return [{ kind: 'reply', botId, text: entry.text }]
   }
-  const points = pointsOf(entry, before)
+  const gain = trustGain(entry, before, event.tally)
   const woke: NewNotice[] = asleep ? [{ kind: 'woke', botId, asleep, at: entry.at }] : []
-  const news = [...woke, ...newsOf(entry, botId, isDebug, points)]
-  if (!points) return news
-  const from = trustOf(before).level
-  const level = trustOf([...before, entry]).level
+  const news = [...woke, ...newsOf(entry, botId, isDebug, gain?.points ?? 0)]
+  if (!gain) return news
+  const { from, level } = gain
   return level > from ? [...news, { kind: 'level-up', botId, from, level }] : news
-}
-
-function isTaskStartReply(before: Entry[]): boolean {
-  let hasStartedTask = false
-  for (let index = before.length - 1; index >= 0; index--) {
-    const entry = before[index]
-    if (entry.kind === 'task-result') return false
-    if (entry.kind !== 'tool') break
-    if (askOf(entry)) return false
-    const card = taskCardOf(entry)
-    if (!card) continue
-    if (card.name !== 'start_task') return false
-    hasStartedTask = true
-  }
-  return hasStartedTask
 }
 
 function newsOf(entry: Entry, botId: string, isDebug: boolean, points: number): NewNotice[] {

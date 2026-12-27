@@ -57,6 +57,7 @@ export function ReplyImage({ path, name }: { path: string; name: string }) {
       </span>
       <button
         type="button"
+        data-open={source.kind === 'picking' || undefined}
         disabled={source.kind === 'picking'}
         onClick={pick}
         className="-ml-1 rounded-sm px-1 font-medium text-accent"
@@ -76,7 +77,11 @@ export function ReplyImage({ path, name }: { path: string; name: string }) {
 
 function PickedImage({ file, onError }: { file: File; onError: () => void }) {
   const src = useObjectUrl(file)
-  return src && <InlineImage src={src} name={file.name} onError={onError} />
+  return (
+    <span data-picked-image="" className="contents">
+      {src && <InlineImage src={src} name={file.name} onError={onError} />}
+    </span>
+  )
 }
 
 function InlineImage({ src, name, onError }: { src: string; name: string; onError: () => void }) {
@@ -88,11 +93,13 @@ function InlineImage({ src, name, onError }: { src: string; name: string; onErro
       </AnimatePresence>
       <button
         type="button"
+        aria-haspopup="dialog"
+        aria-expanded={isPreviewing}
         aria-label={strings().chat.messages.viewImage(name)}
         onClick={() => setIsPreviewing(true)}
         className="block max-w-60 rounded-lg"
       >
-        <img src={src} alt={name} onError={onError} className="max-h-40 rounded-lg" />
+        <img src={src} alt={name} loading="lazy" decoding="async" onError={onError} className="max-h-40 rounded-lg" />
       </button>
     </>
   )

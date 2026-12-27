@@ -33,7 +33,7 @@ export interface Section {
 }
 
 export const SECTION_NAME_MAX = 80
-const MAX_CREATED_BOTS = 200
+export const MAX_CREATED_BOTS = 200
 
 const StoredSection = z.object({
   id: z.string(),

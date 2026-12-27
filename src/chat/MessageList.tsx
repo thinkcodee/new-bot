@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, type RefObject, useState } from 'react'
 import { imageType } from '../../shared/attachment'
 import type { Collaboration } from '../../shared/collaboration'
 import { plainText } from '../../shared/plainText'
@@ -7,7 +7,8 @@ import { CollaborationCard } from '../CollaborationCard'
 import { Icon } from '../ui/Icon'
 import { MiniAppCard } from '../miniApp/MiniAppCard'
 import { type MessageFocus, useNavigation } from '../NavigationContext'
-import { type Loaded, settle } from '../ipcErrorMessage'
+import { MessagePages } from './MessagePages'
+import { TaskResult } from './TaskResult'
 import { canControlTask } from '../../shared/bridge'
 import { AmendTaskButton } from '../task/AmendTaskButton'
 import { timeLabel } from '../timeLabel'
@@ -17,7 +18,7 @@ import { useTasks } from '../TasksContext'
 import { ENTER } from '../ui/motion'
 import { type MiniApp, miniAppIdsIn } from '../../shared/miniApp'
 import type { Message } from './chatMessages'
-import { Markdown } from './Markdown'
+import { Markdown, StreamingMarkdown } from './Markdown'
 import { useMentions } from './MentionContext'
 import { MentionText } from './MentionText'
 import { MessageActions } from './MessageActions'
@@ -31,6 +32,12 @@ import { strings } from '../../shared/strings'
 
 interface Props {
   messages: Message[]
+  hasHistory: boolean
+  before?: number
+  onLoadEarlier?: () => Promise<boolean>
+  scrollRef: RefObject<HTMLElement | null>
+  snapshot: RefObject<ReadonlyMap<number, number>>
+  initialPages?: ReadonlyMap<number, number>
   receipts: Map<number, Collaboration[]>
   botId: string
   focus?: MessageFocus
@@ -45,40 +52,88 @@ interface Props {
   onReopenAsk: (seq: number) => void
 }
 
-// Keyed by bot: the thread fades in on switch; only messages added after mount slide up.
-export function MessageList({ messages, receipts, ...rest }: Props) {
-  const initialCount = useRef(messages.length)
+export function MessageList({
+  messages,
+  receipts,
+  initialPages,
+  snapshot,
+  hasHistory,
+  before,
+  onLoadEarlier,
+  ...rest
+}: Props) {
+  const [initial, setInitial] = useState(hasHistory ? { count: messages.length, before } : null)
+  if (hasHistory && (!initial || initial.before !== before)) setInitial({ count: messages.length, before })
   const { bots } = useMentions()
+  const [openGroups, setOpenGroups] = useState<string[]>([])
+  const toggleGroup = (id: string) =>
+    setOpenGroups((current) => (current.includes(id) ? current.filter((each) => each !== id) : [...current, id]))
   return (
-    <motion.div
-      className="flex flex-col gap-1.5 pt-6"
-      data-testid="messages"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.15 }}
-    >
-      {messages.map((message, index) => (
-        <Fragment key={index}>
-          <MessageItem
-            message={message}
-            previous={messages[index - 1]}
-            animateIn={index >= initialCount.current}
-            {...rest}
-          />
-          {message.kind === 'user' &&
-            !rest.selection &&
-            receipts.get(message.seq)?.map((item) => (
-              <div key={item.id} className="my-1 w-[min(460px,92%)] self-start">
-                <CollaborationCard item={item} botId={rest.botId} bots={bots} />
-              </div>
-            ))}
-        </Fragment>
-      ))}
-    </motion.div>
+    <div className="pt-6" data-testid="messages">
+      {onLoadEarlier && (
+        <button
+          type="button"
+          onClick={() => void onLoadEarlier()}
+          className="mx-auto block rounded-full px-3 py-1.5 text-sm text-muted"
+        >
+          {strings().chat.view.loadEarlier}
+        </button>
+      )}
+      <MessagePages
+        messages={messages}
+        isReady={hasHistory}
+        scrollRef={rest.scrollRef}
+        initialPages={initialPages}
+        snapshot={snapshot}
+        target={rest.focus?.seq}
+      >
+        {(message, index, atTail) => {
+          const anchor =
+            message.kind === 'unchanged' && openGroups.length
+              ? message.items.find((item) => item.kind === 'task-result' && openGroups.includes(item.taskId))
+              : undefined
+          const opened = anchor?.kind === 'task-result' ? anchor.taskId : undefined
+          return (
+            <Fragment key={opened ? `unchanged:${opened}` : messageKey(message, index)}>
+              <MessageItem
+                message={message}
+                openGroup={opened}
+                onToggleGroup={toggleGroup}
+                previous={messages[index - 1]}
+                animateIn={atTail && initial !== null && index >= initial.count}
+                {...rest}
+              />
+              {message.kind === 'user' &&
+                !rest.selection &&
+                receipts.get(message.seq)?.map((item) => (
+                  <div key={item.id} className="my-1 w-[min(460px,92%)] self-start">
+                    <CollaborationCard item={item} botId={rest.botId} bots={bots} />
+                  </div>
+                ))}
+            </Fragment>
+          )
+        }}
+      </MessagePages>
+    </div>
   )
 }
 
-type ItemProps = Omit<Props, 'messages' | 'receipts'> & { message: Message; previous?: Message; animateIn: boolean }
+function messageKey(message: Message, index: number) {
+  if ('seq' in message && message.seq !== undefined) return `${message.kind}:${message.seq}`
+  if (message.kind === 'unchanged' || message.kind === 'task-result') return `${message.kind}:${message.taskId}`
+  return `${message.kind}:${index}`
+}
+
+type ItemProps = Omit<
+  Props,
+  'messages' | 'receipts' | 'initialPages' | 'snapshot' | 'hasHistory' | 'before' | 'onLoadEarlier'
+> & {
+  message: Message
+  previous?: Message
+  openGroup?: string
+  onToggleGroup: (id: string) => void
+  animateIn: boolean
+}
 
 function MessageItem(props: ItemProps) {
   const { message, focus, selection, onRead } = props
@@ -86,15 +141,24 @@ function MessageItem(props: ItemProps) {
   const hasFocus = focus && message.items.some((item) => item.kind === 'bot' && item.seq === focus.seq)
   return (
     <UnchangedReports
-      key={message.taskId}
       group={message}
+      isOpen={props.openGroup !== undefined}
+      onToggle={() => props.onToggleGroup(props.openGroup ?? message.taskId)}
       focusNonce={hasFocus ? focus.nonce : undefined}
       isSelecting={selection !== null}
       onRead={onRead}
     >
-      {message.items.map((item, index) => (
-        <MessageItem {...props} key={index} message={item} previous={message.items[index - 1]} animateIn={false} />
-      ))}
+      <MessagePages messages={message.items} scrollRef={props.scrollRef} target={focus?.seq}>
+        {(item, index) => (
+          <MessageItem
+            {...props}
+            key={messageKey(item, index)}
+            message={item}
+            previous={message.items[index - 1]}
+            animateIn={false}
+          />
+        )}
+      </MessagePages>
     </UnchangedReports>
   )
 }
@@ -135,13 +199,16 @@ function SingleMessage({
   switch (message.kind) {
     case 'note':
       return (
-        <motion.div {...enter} className="my-4 max-w-[min(600px,62%)] self-center text-xs text-muted first:mt-0">
+        <motion.div
+          {...enter}
+          className="my-4 max-w-[min(600px,62%)] self-center text-xs text-muted [&:first-child]:group-first/page:mt-0"
+        >
           {message.text}
         </motion.div>
       )
     case 'task-result':
       return (
-        <motion.div {...enter} className="mt-4 max-w-[560px] text-sm text-soft first:mt-0">
+        <motion.div {...enter} className="mt-4 max-w-[560px] text-sm text-soft [&:first-child]:group-first/page:mt-0">
           <TaskResult key={message.taskId} botId={botId} message={message} />
         </motion.div>
       )
@@ -255,85 +322,6 @@ function SingleMessage({
   }
 }
 
-function TaskResult({ botId, message }: { botId: string; message: Extract<Message, { kind: 'task-result' }> }) {
-  const { taskConclusion, reviewRoutineReports } = useTasks()
-  const words = strings().chat.messages
-  const [isOpen, setIsOpen] = useState(false)
-  const [full, setFull] = useState<Loaded<string> | 'loading'>()
-  const [review, setReview] = useState<Loaded<void> | 'loading'>()
-  async function read() {
-    if (message.resultSeq === undefined) return
-    setFull('loading')
-    setFull(await settle(taskConclusion(botId, message.resultSeq)))
-  }
-  return (
-    <>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 wrap-anywhere">
-        {message.model || message.result ? (
-          <button
-            type="button"
-            aria-expanded={isOpen}
-            onClick={() => {
-              if (!isOpen && !full) void read()
-              setIsOpen(!isOpen)
-            }}
-            className="group -mx-1 inline-flex max-w-full items-center gap-1 rounded-sm px-1 text-left"
-          >
-            {message.text}
-            <span className="shrink-0 transition-transform duration-150 group-aria-expanded:rotate-90">
-              <Icon name="chevron" size={13} />
-            </span>
-          </button>
-        ) : (
-          <span>{message.text}</span>
-        )}
-        <time className="text-xs whitespace-nowrap text-muted tabular-nums">{message.time}</time>
-      </div>
-      {isOpen && message.result && (
-        <div className="mt-2 max-h-80 overflow-y-auto rounded-lg bg-surface px-3 py-2 text-ink shadow-ring">
-          {full === 'loading' ? (
-            <div role="status" className="text-xs text-muted">
-              {words.readingConclusion}
-            </div>
-          ) : (
-            <>
-              {full?.kind === 'failed' && (
-                <div role="alert" className="mb-2 text-xs text-soft">
-                  {full.message}
-                  <button type="button" onClick={read} className="ml-1 rounded-sm px-1 text-ink underline">
-                    {words.retryConclusion}
-                  </button>
-                </div>
-              )}
-              <Markdown text={full?.kind === 'loaded' ? full.value : message.result} />
-            </>
-          )}
-        </div>
-      )}
-      {isOpen && message.report?.kind === 'kept' && <p className="mt-2 text-xs">{words.reviewKept}</p>}
-      {isOpen && message.report?.kind === 'unchanged' && <p className="mt-2 text-xs">{words.unchangedDetail}</p>}
-      {isOpen && message.reviewSeqs && reviewRoutineReports && (
-        <div className="mt-2 text-xs">
-          <button
-            type="button"
-            disabled={review === 'loading'}
-            className="-mx-1 rounded-sm px-1 py-0.5 text-accent"
-            onClick={async () => {
-              if (!message.reviewSeqs) return
-              setReview('loading')
-              setReview(await settle(reviewRoutineReports(botId, message.reviewSeqs)))
-            }}
-          >
-            {review === 'loading' ? words.reviewing : words.reviewReports(message.reviewSeqs.length)}
-          </button>
-          {review !== 'loading' && review?.kind === 'failed' && <p role="alert">{review.message}</p>}
-        </div>
-      )}
-      {isOpen && message.model && <div className="mt-1 text-xs wrap-anywhere">{words.taskModel(message.model)}</div>}
-    </>
-  )
-}
-
 function StartedTask({
   message,
   enter,
@@ -435,7 +423,7 @@ function StartedTask({
 }
 
 function StreamedReply({ replies, botId }: { replies: StreamedReplies; botId: string }) {
-  return <Markdown text={useStreamedReply(replies, botId)} />
+  return <StreamingMarkdown text={useStreamedReply(replies, botId)} />
 }
 
 const CARDS_PER_REPLY = 2

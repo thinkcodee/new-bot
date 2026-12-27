@@ -41,7 +41,7 @@ interface Snooze {
 export function TaskLive({ bot, task, tasks, flow, onFill }: Props) {
   const botId = bot.id
   const now = useNow(TICK_MS)
-  const { processOf, mainModel, runningLimit, stop } = useTasks()
+  const { processOf, taskOf, mainModel, runningLimit, stop } = useTasks()
   const [snooze, setSnooze] = useState<Snooze | null>(null)
   const [view, setView] = useState<View>('steps')
   const [isConfirming, setIsConfirming] = useState(false)
@@ -51,7 +51,7 @@ export function TaskLive({ bot, task, tasks, flow, onFill }: Props) {
   const stallAfterMs = snooze && snooze.heardAt === task.heardAt ? snooze.stallAfterMs : STALL_AFTER_MS
   const phase = taskPhase(task, process, now, stallAfterMs)
   const runner = runnerOf(task, mainModel)
-  const earlier = earlierInSession(tasks, task)
+  const earlier = earlierInSession(tasks, task, (id) => taskOf(botId, id))
   const words = strings().task
   return (
     <section aria-label={task.title} className="flex h-full flex-col">

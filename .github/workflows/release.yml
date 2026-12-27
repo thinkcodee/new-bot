@@ -48,6 +48,9 @@ jobs:
       - run: npm ci
       - if: runner.os == 'Linux'
         run: npm run check
+      - name: Check desktop performance on all four workloads
+        if: runner.os == 'macOS'
+        run: npm run perf -- --all --shared
       - name: Check Windows shells and CLI process handling
         if: runner.os == 'Windows'
         run: npm test -- harness/command.test.ts harness/commandShell.test.ts harness/processTree.test.ts harness/runCodingAgent.test.ts

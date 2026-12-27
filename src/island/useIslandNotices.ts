@@ -1,6 +1,7 @@
 import { useReducer } from 'react'
 import type { Entry } from '../../shared/bridge'
 import type { Trace } from '../../shared/debug'
+import type { Thread } from '../harnessState'
 import type { Asleep } from '../asleep'
 import { islandNotices, NO_NOTICES } from './islandNotices'
 
@@ -16,7 +17,19 @@ export function useIslandNotices() {
       before: Entry[],
       isDebug: boolean,
       asleep: Asleep | null,
-    ) => dispatch({ kind: 'entry', botId, activeId, entry, before, isDebug, asleep }),
+      { beforePreview, historyStats }: Pick<Thread, 'beforePreview' | 'historyStats'>,
+    ) =>
+      dispatch({
+        kind: 'entry',
+        botId,
+        activeId,
+        entry,
+        before,
+        isDebug,
+        asleep,
+        beforePreview,
+        tally: historyStats?.tally,
+      }),
     onTrace: (botId: string, activeId: string, trace: Trace, before: Trace | undefined) =>
       dispatch({ kind: 'trace', botId, activeId, trace, before }),
     seen: (botId: string) => dispatch({ kind: 'seen', botId }),

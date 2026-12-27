@@ -110,7 +110,7 @@ export function createRemoteBridge(): { bridge: AppBridge; connection: Connectio
     searchChats: desktopOnly,
     deleteMessages: (botId, seqs) => call('deleteMessages', [botId, seqs]),
     previews: () => call('previews', []),
-    panel: (botId) => call('panel', [botId]),
+    panel: (botId, scope) => call('panel', scope ? [botId, scope] : [botId]),
     getCustomPrompt: desktopOnly,
     setCustomPrompt: desktopOnly,
     setBotModel: desktopOnly,

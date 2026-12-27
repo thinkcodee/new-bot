@@ -1,7 +1,7 @@
 import { generateText } from 'ai'
 import { z } from 'zod'
 import type { Entry, HarnessEvent } from '../shared/bridge'
-import type { Decision } from '../shared/decisions'
+import { type Decision, matchingQuestions } from '../shared/decisions'
 import { recentQuestions } from './prompt'
 import { modelIdOf, type ModelObject } from './runModel'
 import { sessionHeaders } from './sessionHeaders'
@@ -38,6 +38,7 @@ export function createQuestionReviewer(store: Store, emit: (event: HarnessEvent)
         : [],
     )
     if (!messages.length || inputs.some(({ seq }) => store.wasDeleted(botId, seq))) return
+    if (messages.length === 1 && matchingQuestions(pending, messages[0]).length > 1) return
     const candidates = recentQuestions(pending)
     if (!candidates.length) return
     const open = new Set(store.decisions(botId).map(({ seq }) => seq))

@@ -84,6 +84,22 @@ it('opens a chat on a tap and goes back to the list', async () => {
   expect(screen.getByRole('heading', { name: 'NewBot' })).toBeInTheDocument()
 })
 
+it('keeps the phone title at the full level while an older chat reloads', async () => {
+  const entries = Array.from({ length: 80 }, (_, seq) => ({ kind: 'user' as const, at: Date.now(), seq, text: '好' }))
+  const history = vi.fn(async (botId: string) => (botId === 'chief' ? entries : []))
+  const { emit } = renderPhone({ ...createDemoBridge(), history })
+  await emit({ kind: 'open-bot', botId: 'chief' })
+  await screen.findByText('Lv.3')
+  for (const botId of ['secretary', 'content', 'repo', 'support', 'travel', 'fitness'])
+    await emit({ kind: 'open-bot', botId })
+  const read = Promise.withResolvers<typeof entries>()
+  history.mockReturnValueOnce(read.promise)
+  await emit({ kind: 'open-bot', botId: 'chief' })
+  expect(screen.getByText('Lv.3')).toBeInTheDocument()
+  await act(async () => read.resolve(entries.slice(-40)))
+  expect(await screen.findByText('Lv.2')).toBeInTheDocument()
+})
+
 it('keeps what was typed to a bot after going back to the list and opening it again', async () => {
   renderPhone()
   await userEvent.click(screen.getByRole('button', { name: /GitHub 数据日报/ }))

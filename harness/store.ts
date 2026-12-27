@@ -13,9 +13,11 @@ import { TaskProcess } from '../shared/taskProcess'
 import { checkVersion, migrate } from './migrations'
 import { parseRows } from './parseRows'
 import { createCollaborationStore } from './collaborationStore'
-import { chatHistory } from './chatHistory'
+import { createChatHistory } from './chatHistory'
 import { createChatSearch } from './chatSearch'
+import { createLibraryStore } from './libraryStore'
 import { type BotBrain, type EntryInput, HarnessState, Task, type UsageCall, UsageRun } from './types'
+import { usageSource } from './usage'
 
 // The manager starts with a fixed duty as the main bot; every other bot is shaped by its name and the user.
 const defaultPurpose = (id: string) => (id === MAIN_BOT_ID ? strings().harness.store.mainBotDuty : '')
@@ -62,15 +64,6 @@ export function createStore(file: string) {
   const writeValue = db.prepare(
     'insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value',
   )
-  // case, not and: sqlite may evaluate json_extract first, and it throws on a hand-edited row that is not JSON
-  // a user's save of a library file is noted in the chat without its text, which only the version history reads
-  const readHistory = db.prepare(
-    `select case when json_valid(data) then case when json_extract(data, '$.kind') = 'file-edit' then json_remove(data, '$.content') else data end else data end as data
-     from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then
-       json_extract(data, '$.kind') <> 'tool' or json_extract(data, '$.name') in
-         ('save_flow', 'install_skill', 'propose_duty', 'ask_user', 'start_task', 'stop_task', 'amend_task')
-     end order by seq`,
-  )
   const readLastEntryAt = db.prepare(
     `select json_extract(data, '$.at') as at from entries where transcript_id = ? and ${NOT_DELETED} and json_valid(data) order by seq desc limit 1`,
   )
@@ -78,7 +71,7 @@ export function createStore(file: string) {
     `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'bot' end order by seq desc limit 1`,
   )
   const readDecisionEntries = db.prepare(
-    `select data from entries where transcript_id = ? and decision_input = 1 and ${NOT_DELETED} order by seq`,
+    `select data from entries indexed by decision_inputs where transcript_id = ? and seq < ? and decision_input = 1 and ${NOT_DELETED} order by seq`,
   )
   const readLastLegacyReply = db.prepare(
     `select data from entries where transcript_id = ? and seq <= ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote') is null end order by seq desc limit 1`,
@@ -95,14 +88,6 @@ export function createStore(file: string) {
      where used_skill is not null and coalesce(tasks.bot_id, entries.transcript_id) in (select value from json_each(?))
      group by used_skill`,
   )
-  // Old Windows entries use backslashes. Compare both spellings without rewriting the original transcripts.
-  const libraryPath = (field: string) => (path.sep === '\\' ? `replace(${field}, char(92), '/')` : field)
-  const readLibraryWrites = db.prepare(
-    `select ${libraryPath(CHANGED_FILE)} as file, json_extract(data, '$.at') as at from entries where ${OF_BOT} and case when json_valid(data) then ${LIBRARY_CHANGE} end order by at, seq`,
-  )
-  const readLibraryChanges = db.prepare(
-    `select transcript_id, data from entries where ${OF_BOT} and case when json_valid(data) then (${LIBRARY_CHANGE}) and ${libraryPath(CHANGED_FILE)} = ${libraryPath('?')} end order by json_extract(data, '$.at'), seq`,
-  )
   const readRange = db.prepare(
     `select data from entries where transcript_id = ? and seq between ? and ? and ${NOT_DELETED} order by seq`,
   )
@@ -115,8 +100,10 @@ export function createStore(file: string) {
   )
   const insertDeleted = db.prepare('insert into deleted (transcript_id, seq) select ?, value from json_each(?)')
   const countDeleted = db.prepare('select count(*) as count from deleted where transcript_id = ? and seq <= ?')
-  const deletedThrough = (id: string, seq: number) => Number(countDeleted.get(id, seq)?.count)
+  const deletedThrough = (id: string, seq = Number.MAX_SAFE_INTEGER) => Number(countDeleted.get(id, seq)?.count)
+  const dataVersion = db.prepare('pragma data_version')
   const nextSeq = db.prepare('select coalesce(max(seq), 0) + 1 as seq from entries where transcript_id = ?')
+  const lastSeq = (id: string) => Number(nextSeq.get(id)?.seq) - 1
   const insertEntry = db.prepare('insert into entries (transcript_id, seq, data) values (?, ?, ?)')
   const insertQueued = db.prepare('insert into queued (bot_id, run_id, data) values (?, ?, ?)')
   const readBatches = db.prepare('select bot_id, run_id from queued group by bot_id, run_id order by min(id)')
@@ -145,7 +132,13 @@ export function createStore(file: string) {
     'insert into usage (at, run_id, transcript_id, bot_id, model, input, cached, output) values (?, ?, ?, ?, ?, ?, ?, ?)',
   )
   const readUsageRuns = db.prepare(
-    'select min(at) as at, run_id as runId, transcript_id as transcriptId, bot_id as botId, model, sum(input) as input, sum(cached) as cached, sum(output) as output from usage where at >= ? group by run_id, transcript_id, bot_id, model',
+    `with runs as (
+       select min(at) as at, run_id as runId, transcript_id as transcriptId, bot_id as botId, model,
+         sum(input) as input, sum(cached) as cached, sum(output) as output
+       from usage where at >= ? group by run_id, transcript_id, bot_id, model
+     )
+     select runs.*, tasks.data from runs left join tasks
+       on runs.transcriptId <> runs.botId and tasks.id = runs.transcriptId`,
   )
   const readFirstUsage = db.prepare('select min(at) as at from usage')
   const deleteEntries = db.prepare(
@@ -238,9 +231,17 @@ export function createStore(file: string) {
   function syncRoster(bots: Pick<Bot, 'id' | 'name'>[]): NewBot[] {
     const ids = new Set(bots.map((b) => b.id))
     const pending = state.pending.filter((p) => !ids.has(p.id))
+    const roster = [...ids, ...pending.map((bot) => bot.id)]
+    if (
+      pending.length === state.pending.length &&
+      roster.length === state.roster.length &&
+      roster.every((id, index) => id === state.roster[index]) &&
+      bots.every((bot) => state.bots[bot.id]?.name === bot.name)
+    )
+      return pending
     const next = { ...state.bots }
     for (const b of bots) next[b.id] = next[b.id] ? { ...next[b.id], name: b.name } : newBrain(b.id, b.name)
-    save({ ...state, bots: next, roster: [...ids, ...pending.map((p) => p.id)], pending })
+    save({ ...state, bots: next, roster, pending })
     return pending
   }
 
@@ -259,11 +260,11 @@ export function createStore(file: string) {
   const legacyThrough = (botId: string) => Number(value(`legacyReplyThrough:${botId}`) ?? 0)
   const dutyVersion = (botId: string) => state.bots[botId]?.duty.version
 
-  function decisionEntries(botId: string) {
-    const entries = parseRows(Entry, readDecisionEntries.all(botId)).map((entry) =>
+  function decisionEntries(botId: string, before = Number.MAX_SAFE_INTEGER) {
+    const entries = parseRows(Entry, readDecisionEntries.all(botId, before)).map((entry) =>
       checkDutyVersion(entry, dutyVersion),
     )
-    const through = legacyThrough(botId)
+    const through = Math.min(legacyThrough(botId), before - 1)
     if (through) {
       const [reply] = parseRows(Entry, readLastLegacyReply.all(botId, through))
       if (reply?.kind === 'user') entries.push({ ...reply, isLegacyReply: true })
@@ -272,6 +273,17 @@ export function createStore(file: string) {
   }
 
   const decisionsOf = (botId: string) => pendingDecisions(decisionEntries(botId), Date.now())
+
+  const transcriptRevision = (id: string) =>
+    db.isTransaction ? null : [dataVersion.get()?.data_version, nextSeq.get(id)?.seq, deletedThrough(id)].join(':')
+  const chats = createChatHistory(db, {
+    notDeleted: NOT_DELETED,
+    legacyThrough,
+    dutyVersion,
+    task,
+    decisionEntries,
+    transcriptRevision,
+  })
 
   return {
     mobile: mobileReceipts(db, transaction),
@@ -282,18 +294,19 @@ export function createStore(file: string) {
     update: (fn: (s: HarnessState) => HarnessState) => save(fn(state)),
     updateBot,
     deletedThrough,
+    transcriptRevision,
     wasDeleted: (id: string, seq: number) => Boolean(readDeleted.get(id, seq)),
     seqsAfter: (id: string, after: number) => readSeqs.all(id, after).map((row) => Number(row.seq)),
-    history(transcriptId: string) {
-      const entries = parseRows(Entry, readHistory.all(transcriptId))
-      return chatHistory(entries, transcriptId, legacyThrough(transcriptId), dutyVersion, task)
-    },
+    history: chats.history,
+    historyPage: chats.historyPage,
+    trust: chats.trust,
     search: createChatSearch(db),
     /** Entries `from`..`to` by seq (to the end by default), tool records included. */
     range: (transcriptId: string, from: number, to = Number.MAX_SAFE_INTEGER) =>
       parseRows(Entry, readRange.all(transcriptId, from, to)),
+    lastSeq,
     lastEntry(transcriptId: string): Entry | undefined {
-      const seq = Number(nextSeq.get(transcriptId)?.seq) - 1
+      const seq = lastSeq(transcriptId)
       return parseRows(Entry, readRange.all(transcriptId, seq, seq))[0]
     },
     preview(transcriptId: string): Preview {
@@ -306,17 +319,7 @@ export function createStore(file: string) {
       const rows = SkillUsage.array().parse(readSkillUsage.all(JSON.stringify(botIds)))
       return new Map(rows.map(({ skill, ...usage }) => [skill, usage]))
     },
-    /** Each file a bot's tasks wrote or edited, or the user saved in its library, and when: oldest first. */
-    libraryWrites: (botId: string) =>
-      readLibraryWrites.all(botId, botId).flatMap((row) => {
-        const parsed = LibraryWrite.safeParse(row)
-        return parsed.success ? [parsed.data] : []
-      }),
-    /** Those records of one file, whole, with the transcript of each. */
-    libraryChanges: (botId: string, file: string) =>
-      readLibraryChanges
-        .all(botId, botId, file)
-        .flatMap((row) => parseRows(Entry, [row]).map((entry) => ({ transcriptId: String(row.transcript_id), entry }))),
+    ...createLibraryStore(db),
     /** The asks in a chat still waiting on the user, read from only the entries that tell. */
     decisions: decisionsOf,
     restorableQuestions: (botId: string) => restorableQuestions(decisionEntries(botId), Date.now()),
@@ -398,7 +401,11 @@ export function createStore(file: string) {
       insertUsage.run(at, runId, transcriptId, botId, model, input, cached, output)
     },
     /** The calls since `at`, summed per run and model. */
-    usageRuns: (at: number) => UsageRun.array().parse(readUsageRuns.all(at)),
+    usageRuns: (at: number) =>
+      readUsageRuns.all(at).map((row) => ({
+        ...UsageRun.parse(row),
+        source: usageSource(row.data === null ? undefined : parseRows(Task, [row])[0]),
+      })),
     firstUsageAt(): number | null {
       const at = readFirstUsage.get()?.at
       return typeof at === 'number' ? at : null
@@ -432,6 +439,7 @@ export function createStore(file: string) {
         collaborations.removeBot(botId)
         deleteDeleted.run(botId, botId)
         deleteEntries.run(botId, botId)
+        chats.forget(botId)
         deleteQueued.run(botId)
         deleteProcesses.run(botId)
         deleteTasks.run(botId)
@@ -465,14 +473,6 @@ export function createStore(file: string) {
 export type Store = ReturnType<typeof createStore>
 
 const SkillUsage = z.object({ skill: z.string(), uses: z.number(), lastUsedAt: z.number() })
-
-// the library's records: a bot's write_file and edit_file calls, in its chat or its tasks, and the user's saves
-const OF_BOT = '(transcript_id = ? or transcript_id in (select id from tasks where bot_id = ?))'
-const LIBRARY_CHANGE =
-  "(json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') in ('write_file', 'edit_file')) or json_extract(data, '$.kind') = 'file-edit'"
-const CHANGED_FILE =
-  "coalesce(json_extract(data, '$.output.written'), json_extract(data, '$.output.edited'), json_extract(data, '$.path'))"
-const LibraryWrite = z.object({ file: z.string(), at: z.number() }) // a failed write has no file: it is skipped
 
 /** Throws a readable reason unless `file` is a database this version can open. */
 export function checkDatabase(file: string) {

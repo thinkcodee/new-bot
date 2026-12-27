@@ -1,7 +1,7 @@
 {
   "name": "new-bot",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "A team of AI assistants on your desktop: the main bot takes the work and hands it out, every other bot owns one job",
   "author": {
     "name": "Zhu Kunpeng",
@@ -26,6 +26,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "bench": "vitest bench --run --reporter=verbose --no-file-parallelism",
+    "perf": "node scripts/performance/run.mjs",
     "check": "biome check && tsc -b && vitest run",
     "app": "node scripts/dev.mjs",
     "app:prod": "vite build && vite build -c vite.electron.config.ts && electron .",

@@ -4,11 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { app, shell } from 'electron'
-import { APP_ID, APP_NAME, PREVIOUS_NAMES } from '../shared/appIdentity'
+import { APP_ID, APP_NAME, LEGACY_NAME, PREVIOUS_NAMES } from '../shared/appIdentity'
+import { exists } from './upgradeRecord'
 
 const run = promisify(execFile)
 
-export async function findPreviousInstallation() {
+export async function findPreviousInstallation(home: string) {
   if (os.platform() !== 'darwin' || !app.isPackaged) return null
   const exe = app.getPath('exe')
   const current = ['/Applications', path.join(os.homedir(), 'Applications')]
@@ -16,6 +17,8 @@ export async function findPreviousInstallation() {
     .find((bundle) => exe === path.join(bundle, 'Contents', 'MacOS', APP_NAME))
   if (!current || fs.realpathSync(exe) !== exe) return null
   for (const name of PREVIOUS_NAMES) {
+    const kept = path.join(home, name === LEGACY_NAME ? 'keep-previous-app' : `keep-previous-app-${name}`)
+    if (exists(kept)) continue
     const previous = path.join(path.dirname(current), name + '.app')
     const identity = bundleIdentity(previous, name)
     if (!identity) continue
@@ -33,6 +36,9 @@ export async function findPreviousInstallation() {
     return {
       name,
       path: previous,
+      keep() {
+        fs.writeFileSync(kept, '', { flag: 'wx' })
+      },
       async trash() {
         if (!(await canTrash())) throw new Error('Previous installation changed or in use')
         await shell.trashItem(previous)

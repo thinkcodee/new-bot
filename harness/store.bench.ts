@@ -4,9 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, it } from 'vitest'
 import { MAIN_BOT_ID } from '../shared/bot'
+import { searchChatsFor } from './chatSearch'
 import { createSkills } from './skills'
 import { createStore } from './store'
 import type { Task } from './types'
+import { usageView } from './usage'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'store-bench-'))
 const store = createStore(path.join(dir, 'bench.db'))
@@ -49,6 +51,16 @@ beforeAll(() => {
         status: 'done',
         createdAt: index,
         endedAt: index + 1,
+      })
+      store.addUsage({
+        at: index,
+        runId: id,
+        transcriptId: id,
+        botId,
+        model: 'reporter',
+        input: 100,
+        cached: 20,
+        output: 30,
       })
       store.append(botId, { kind: 'user', text: `Please review report ${index}` })
       const question = index % 100 === 0
@@ -96,9 +108,18 @@ const operations: [string, () => void][] = [
       for (const id of bots) store.tasksOf(id, 20)
     },
   ],
+  ['full chat history from 3,000 entries', () => store.history(MAIN_BOT_ID)],
+  ['latest chat page from 3,000 entries', () => store.historyPage(MAIN_BOT_ID)],
+  ['earlier chat page from 3,000 entries', () => store.historyPage(MAIN_BOT_ID, 1500)],
   ['latest 25 tasks requested by the main bot', () => store.tasksRequestedBy(MAIN_BOT_ID, 25)],
   ['unfinished tasks', () => store.unfinishedTasks()],
   ['skill usage for the main bot panel', () => skills.views(MAIN_BOT_ID)],
+  ['library writes across 1,000 tasks', () => store.libraryWrites(MAIN_BOT_ID)],
+  ['versions of one library file across 1,000 tasks', () => store.libraryChanges(MAIN_BOT_ID, 'report-10.md')],
+  ['short search over 20,000 hits', () => searchChatsFor(store.search, { query: 're' }, bots)],
+  ['trigram search over 20,000 hits', () => searchChatsFor(store.search, { query: 'report' }, bots)],
+  ['levels across 30,000 chat entries', () => bots.map(store.trust)],
+  ['usage across 10,000 tasks', () => usageView(store, (model) => ({ model, price: null, isCustom: false }), 1000)],
   ['update one running task', () => store.saveTask({ ...active, heardAt: Date.now() })],
 ]
 

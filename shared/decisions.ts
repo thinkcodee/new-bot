@@ -60,10 +60,14 @@ export interface Decision {
   ask: Ask
 }
 
+export function matchingQuestions(pending: Decision[], text: string) {
+  const answer = text.trim()
+  return pending.filter(({ ask }) => ask.kind === 'question' && ask.question.answers.includes(answer))
+}
+
 /** A typed option settles one question, recorded as the same quote as clicking it. */
 export function questionForAnswer(pending: Decision[], text: string): number | null {
-  const answer = text.trim()
-  const matches = pending.filter(({ ask }) => ask.kind === 'question' && ask.question.answers.includes(answer))
+  const matches = matchingQuestions(pending, text)
   return matches.length === 1 ? matches[0].seq : null
 }
 

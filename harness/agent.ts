@@ -13,6 +13,7 @@ import { newId } from '../shared/newId'
 import { withTaskCard } from '../shared/taskCard'
 import { saveAttachments } from './attachments'
 import { createBotSettings } from './botSettings'
+import { createChatTranscript } from './chatTranscript'
 import { chatTurnTools } from './chatTurnTools'
 import { collaborationNote, createCollaborations } from './collaborations'
 import { createCompaction } from './compaction'
@@ -32,7 +33,6 @@ import { applyTaskControl, type TaskControl } from './taskControl'
 import { createTaskRunner } from './tasks'
 import { taskView } from './taskViews'
 import { clip } from './textWindow'
-import { toMessages } from './transcriptText'
 import { withRoutineReport } from './routineReports'
 import { streamingThrottle } from './streamingThrottle'
 import { runTurn } from './turn'
@@ -75,6 +75,7 @@ const queuedTexts = (inputs: EntryInput[]) =>
 
 export function createHarness(options: HarnessOptions) {
   const { store, workspace, getModel, limits } = options
+  const { read: readTranscript, clear: clearTranscripts, withoutDeletedQuote } = createChatTranscript(store)
   let isDebug = false // context and trace events cost a copy of the prompt and of every step: sent only while someone looks
   const emit = (event: HarnessEvent) => {
     if (isDebug || (event.kind !== 'context' && event.kind !== 'trace')) options.emit(event)
@@ -99,23 +100,18 @@ export function createHarness(options: HarnessOptions) {
   const tokensPerChar = new Map<string, number>() // per bot, from the API's count of its last turn
   const { compact, recentWindow, lineOf } = createCompaction(store, limits)
 
-  function withoutDeletedQuote<T extends EntryInput>(botId: string, input: T): T {
-    if (input.kind !== 'user' || !input.quote || !store.wasDeleted(botId, input.quote.seq)) return input
-    return { ...input, quote: undefined }
-  }
-
   function refreshContext(botId: string) {
     if (isDebug && !replies.has(botId) && store.get().bots[botId])
-      emit({ kind: 'context', botId, context: chatInput(botId).context })
+      emit({ kind: 'context', botId, context: chatInput(botId, null).context })
   }
 
   /** Use the latest summary, but keep the model and prompt this turn started with, even if compaction took a while. */
-  function chatInput(botId: string, control?: TaskControl, inputs: Entry[] = []) {
+  function chatInput(botId: string, images: Workspace | null, control?: TaskControl, inputs: Entry[] = []) {
     const state = store.get()
     const reply = replies.get(botId)
     const { model: chatModel, customPrompt } = reply?.brain ?? state.bots[botId]
     const bot = { ...state.bots[botId], model: chatModel, customPrompt }
-    const entries = store.range(botId, bot.summarizedUpTo + 1).map((entry) => withoutDeletedQuote(botId, entry))
+    const { messages: prior, transcript } = readTranscript(botId, images, isDebug)
     const current = limits()
     const active = store.unfinishedTasks()
     const own = active.filter((task) => task.requestedBy === botId)
@@ -172,8 +168,9 @@ export function createHarness(options: HarnessOptions) {
     ]
       .filter(Boolean)
       .join('\n')
-    const messages: ModelMessage[] = [...toMessages(botId, entries, state, workspace), { role: 'user', content: note }]
-    const parts = { model, windowTokens: options.windowTokensOf(model), sections, entries, messages, tools }
+    const messages: ModelMessage[] = [...prior, { role: 'user', content: note }]
+    const windowTokens = options.windowTokensOf(model)
+    const parts = { model, windowTokens, sections, transcript, messages, tools }
     const context = describeContext(
       { ...parts, ...recentWindow() },
       tokensPerChar.get(botId) ?? GUESSED_TOKENS_PER_CHAR,
@@ -202,7 +199,8 @@ export function createHarness(options: HarnessOptions) {
       const model = runModel(main, brain.model, options.models)
       const compaction = await compact(botId, main, runId, stop.signal)
       stop.signal.throwIfAborted()
-      const { system, messages, tools, context, requiredAsk, pending, isCurrent } = chatInput(botId, control, read)
+      const turn = chatInput(botId, workspace, control, read)
+      const { system, messages, tools, context, requiredAsk, pending, isCurrent } = turn
       let counted: ContextView = context
       emit({ kind: 'context', botId, context })
       const maxSteps = limits().chatSteps
@@ -352,9 +350,10 @@ export function createHarness(options: HarnessOptions) {
     checkFollowUps: tasks.checkFollowUps,
     answerCollaboration: collaborations.answerCollaboration,
     /** For debug mode: null for a bot the harness does not know (yet). */
-    context: (botId: string): ContextView | null => (store.get().bots[botId] ? chatInput(botId).context : null),
+    context: (botId: string): ContextView | null => (store.get().bots[botId] ? chatInput(botId, null).context : null),
     setDebug(isOn: boolean) {
       isDebug = isOn
+      if (!isOn) clearTranscripts()
     },
     /** Deletes a bot let go, with everything the harness keeps of it. */
     deleteBot(botId: string) {
@@ -367,6 +366,7 @@ export function createHarness(options: HarnessOptions) {
         for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true })
         options.skills.removeBot(botId)
       })
+      clearTranscripts()
       for (const id of partners) emit({ kind: 'collaborations', botId: id })
       mobile.running(botId)?.stop.abort()
       questionReviews.cancel(botId)

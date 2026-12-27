@@ -82,6 +82,7 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
       mobile.close()
       access.close()
     },
+    stopBackup: (): Promise<void> | undefined => backups.stop(),
     stopTasks: core.harness.stopAllTasks,
     restart,
   })

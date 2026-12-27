@@ -589,6 +589,22 @@ describe('harness turn', () => {
     expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([3])
   })
 
+  it.each([2, 13])('keeps all %i questions open for a shared option without clarification', async (count) => {
+    const model = new MockLanguageModelV4({
+      doStream: [step('你说的是哪一件？')],
+      doGenerate: reviewResult(`[{"seq":${count},"evidence":"不用"}]`),
+    })
+    const { store, harness } = setup(model)
+    for (let seq = 1; seq <= count; seq++) {
+      const answers = seq === 1 || seq === count ? ['好', '不用'] : ['确认', '取消']
+      store.append('chief', { kind: 'tool', name: 'ask_user', output: { question: `做第${seq}件吗？`, answers } })
+    }
+    await harness.send('chief', ' 不用 ')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(model.doGenerateCalls).toHaveLength(0)
+    expect(store.decisionCount('chief')).toBe(count)
+  })
+
   it('reviews a shared option together with the words that identify its question in the same turn', async () => {
     const model = new MockLanguageModelV4({
       doStream: [step('那就不补日报。')],
@@ -754,7 +770,7 @@ describe('harness turn', () => {
 
   it('quotes a typed answer matching exactly one pending question and leaves the rest open', async () => {
     const model = new MockLanguageModelV4({
-      doStream: [step('收到'), step('收到'), step('收到')],
+      doStream: [step('收到'), step('收到')],
       doGenerate: reviewResult('[]'),
     })
     const { store, harness } = setup(model)
@@ -765,14 +781,12 @@ describe('harness turn', () => {
       store.append('chief', { kind: 'tool', name: 'ask_user', output: { question, answers: [option, '不用'] } })
     await harness.send('chief', '明天几点开会？')
     await vi.waitFor(() => expect(store.usageRuns(0)[0]?.input).toBe(2))
-    await harness.send('chief', '不用')
-    await vi.waitFor(() => expect(store.usageRuns(0).map(({ input }) => input)).toEqual([2, 2]))
     expect(store.decisionCount('chief')).toBe(2)
     await harness.send('chief', ' 换方案 ')
     const reply = store.history('chief').findLast((entry) => entry.kind === 'user')
     expect(reply).toMatchObject({ quote: { seq: 2, text: '换方案吗？' } })
     expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([1])
-    expect(model.doGenerateCalls).toHaveLength(2)
+    expect(model.doGenerateCalls).toHaveLength(1)
   })
 
   it('recovers a duty card from a text-only draft without ever showing the unsupported claim', async () => {
@@ -3088,7 +3102,15 @@ describe('background tasks', () => {
     expect(chatCalls(model)[2].prompt.slice(0, first.length)).toEqual(first)
   })
 
-  it.each([{}, { bot_id: 'secretary' }, { botID: 'secretary' }, { botId: '' }, { botId: '   ' }])(
+  it('requires botId in the start_task schema sent to the model', async () => {
+    const model = scriptedModel({ chat: [now('你好。')], task: [] })
+    const { harness } = setup(model)
+    await harness.send('chief', '你好')
+    const task = chatCalls(model)[0].tools?.find((tool) => tool.name === 'start_task')
+    expect(task).toMatchObject({ inputSchema: { required: expect.arrayContaining(['botId']) } })
+  })
+
+  it.each([{}, { bot_id: 'secretary' }, { botID: 'secretary' }, { botId: '' }, { botId: '   ' }, { botId: null }])(
     'does not start a task without an explicit botId (%j)',
     async (target) => {
       const input = { title: '查日程', brief: '让秘书查明天的日程', ...target }
@@ -3642,6 +3664,78 @@ describe('debug reports', () => {
     const { harness } = setup(new MockLanguageModelV4({ doStream: [step('好。')] }))
     await harness.send('chief', '你好')
     expect(events.filter((e) => e.kind === 'context' || e.kind === 'trace')).toEqual([])
+  })
+
+  it('reuses only unchanged debug transcripts, respecting deletions, compaction and debug toggles', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    store.append('chief', { kind: 'user', text: 'old' })
+    const range = vi.spyOn(store, 'range')
+    const view = () => harness.context('chief')?.transcript
+    try {
+      expect(view()?.to).toBe(1)
+      expect(view()?.to).toBe(1)
+      expect(range).toHaveBeenCalledTimes(1)
+      store.append('chief', { kind: 'user', text: 'new', quote: { seq: 1, text: 'old' } })
+      expect(view()?.messages[1]?.text).toContain('old')
+      store.deleteMessages('chief', [1])
+      expect(view()?.messages[0]?.text).toBe('new')
+      store.updateBot('chief', { summary: 'summary', summarizedUpTo: 2 })
+      expect(view()?.to).toBe(0)
+      harness.setDebug(false)
+      harness.setDebug(true)
+      expect(view()?.to).toBe(0)
+      expect(range).toHaveBeenCalledTimes(5)
+    } finally {
+      range.mockRestore()
+      store.close()
+    }
+  })
+
+  it('updates the speaker in debug transcripts when another bot is renamed', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    try {
+      store.append('chief', { kind: 'from-bot', from: 'secretary', text: 'hello' })
+      const first = () => harness.context('chief')?.transcript.messages[0]?.text
+      expect(first()).toContain('秘书')
+      store.updateBot('secretary', { name: '发版助理' })
+      expect(first()).toContain('发版助理')
+    } finally {
+      store.close()
+    }
+  })
+
+  it('never reuses a rolled-back debug transcript when a new message takes the same sequence', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    const first = () => harness.context('chief')?.transcript.messages[0]?.text
+    try {
+      const rollback = () =>
+        store.transaction(() => {
+          store.append('chief', { kind: 'user', text: 'temporary' })
+          expect(first()).toBe('temporary')
+          throw new Error('rollback')
+        })
+      expect(rollback).toThrow('rollback')
+      store.append('chief', { kind: 'user', text: 'committed' })
+      expect(first()).toBe('committed')
+    } finally {
+      store.close()
+    }
+  })
+
+  it('keeps attachment names in debug context without reopening the image on each visit', () => {
+    const { harness, store } = debugSetup(new MockLanguageModelV4({ doStream: [] }))
+    const image = path.join(dir, 'library', 'picture.png')
+    fs.writeFileSync(image, 'picture')
+    store.append('chief', { kind: 'user', text: 'Look', attachments: ['picture.png'] })
+    const read = vi.spyOn(fs, 'readFileSync')
+    try {
+      expect(harness.context('chief')?.transcript.messages[0]?.text).toContain('picture.png')
+      expect(harness.context('chief')?.transcript.messages[0]?.text).toContain('picture.png')
+      expect(read).not.toHaveBeenCalledWith(fs.realpathSync(image))
+    } finally {
+      read.mockRestore()
+      store.close()
+    }
   })
 
   it('reports a chat turn step by step: each call with its input and output, and the API count', async () => {
@@ -4231,6 +4325,33 @@ describe('phone sessions', () => {
     operation: '0123456789abcdef0123456789abcdef',
     text: 'Draft a note',
   } as const
+
+  it('updates the phone level for older messages without loading the full chat', () => {
+    const { store, harness } = setup(null)
+    store.saveSidebar(SidebarState.parse({ bots: [MAIN_BOT] }))
+    for (let index = 0; index < 25; index++) store.append('chief', { kind: 'user', text: 'Question' })
+    for (let index = 0; index < 80; index++) store.append('chief', { kind: 'bot', text: 'Reply' })
+    store.deleteMessages('chief', [105])
+    const history = vi.spyOn(store, 'history')
+    const range = vi.spyOn(store, 'range')
+    expect(harness.mobile.thread('chief', phone).profile?.level).toBe(2)
+    store.deleteMessages('chief', [1])
+    expect(harness.mobile.thread('chief', phone).profile?.level).toBe(1)
+    expect(history).not.toHaveBeenCalled()
+    expect(range).not.toHaveBeenCalledWith('chief', 1)
+    store.close()
+  })
+
+  it('keeps older messages available on the phone after the latest message is deleted', () => {
+    const { store, harness } = setup(null)
+    store.append('chief', { kind: 'user', text: 'Previous message' })
+    store.append('chief', { kind: 'bot', text: 'Deleted reply' })
+    store.deleteMessages('chief', [2])
+    const page = harness.mobile.act(phone, { kind: 'inspect', section: 'history', botId: 'chief' })
+    expect(page).toMatchObject({ kind: 'page', items: [{ body: 'Previous message' }] })
+    store.close()
+  })
+
   it('accepts one copy of a message and runs a text-only turn with no desktop tools or private context', async () => {
     const model = new MockLanguageModelV4({ doStream: async () => step('Ready') })
     const { store, harness } = setup(model)

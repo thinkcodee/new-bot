@@ -52,15 +52,16 @@ export function SidebarList({
   const [filter, setFilter] = useState<{ kind: Filter; matchedWhenPressed: string[] } | null>(null)
   const { needle } = search
 
-  const isMatch = (kind: Filter, bot: Bot) =>
-    kind === 'unread' ? (sidebar.unread[bot.id] ?? 0) > 0 : dotKindOf(statusOf(bot.id)) === kind
-  const matching = (kind: Filter) => inSidebarOrder(sidebar).filter((bot) => isMatch(kind, bot))
-  const counts: Record<Filter, number> = {
-    unread: unreadTotal(sidebar),
-    busy: matching('busy').length,
-    failed: matching('failed').length,
-    deciding: matching('deciding').length,
+  const counts: Record<Filter, number> = { unread: unreadTotal(sidebar), busy: 0, failed: 0, deciding: 0 }
+  const status = new Map<string, ReturnType<typeof dotKindOf>>()
+  for (const bot of sidebar.bots) {
+    const kind = dotKindOf(statusOf(bot.id))
+    if (kind && kind !== 'waiting') counts[kind]++
+    status.set(bot.id, kind)
   }
+  const isMatch = (kind: Filter, bot: Bot) =>
+    kind === 'unread' ? (sidebar.unread[bot.id] ?? 0) > 0 : status.get(bot.id) === kind
+  const matching = (kind: Filter) => inSidebarOrder(sidebar).filter((bot) => isMatch(kind, bot))
   const toggleFilter = (kind: Filter) =>
     setFilter((current) =>
       current?.kind === kind ? null : { kind, matchedWhenPressed: matching(kind).map((bot) => bot.id) },
@@ -133,7 +134,7 @@ export function SidebarList({
       {!needle && filter && (
         <FilteredBots
           label={FILTER_LABELS[filter.kind]}
-          count={matching(filter.kind).length}
+          count={filter.kind === 'unread' ? matching('unread').length : counts[filter.kind]}
           bots={inSidebarOrder(sidebar).filter(
             (bot) => isMatch(filter.kind, bot) || filter.matchedWhenPressed.includes(bot.id),
           )}

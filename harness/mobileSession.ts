@@ -4,7 +4,6 @@ import type { Task } from './types'
 import type { Entry, HarnessEvent, Quote } from '../shared/bridge'
 import type { MobileAction, SharedThread } from '../shared/mobileSession'
 import type { Limits } from '../shared/limits'
-import { trustOf } from '../shared/trust'
 import { newId } from '../shared/newId'
 import { strings } from '../shared/strings'
 import { runTurn } from './turn'
@@ -66,13 +65,13 @@ export function createMobileSession({
     if (!bot) return
     const key = String(last) + '/' + store.deletedThrough(id, last)
     const old = levels.get(id)
-    const level = old?.key === key ? old.level : trustOf(store.history(id)).level
+    const level = old?.key === key ? old.level : store.trust(id).level
     levels.set(id, { key, level })
     return { shape: bot.shape, color: bot.color, level }
   }
   function thread(id: string, grant?: string): SharedThread {
     const reply = replies.get(id) ?? running(id)
-    const last = store.lastEntry(id)?.seq ?? 0
+    const last = store.lastSeq(id)
     const entries = store.range(id, Math.max(1, last - 60))
     const messages = entries
       .flatMap((entry) =>

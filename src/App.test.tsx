@@ -2,7 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAIN_BOT, secretary } from '../shared/bot'
-import { type HarnessEvent, type McpConfigView, type AppBridge, type TaskView } from '../shared/bridge'
+import {
+  type HarnessEvent,
+  type McpConfigView,
+  type AppBridge,
+  type HistoryPage,
+  type TaskView,
+} from '../shared/bridge'
 import { BYTES_PER_MB, DEFAULT_LIMITS, type Limits, MESSAGE_MAX_CHARS } from '../shared/limits'
 import type { ModelServicesView } from '../shared/modelServices'
 import { strings } from '../shared/strings'
@@ -10,6 +16,7 @@ import { TIMEZONE } from '../shared/timezone'
 import type { UsageView } from '../shared/usage'
 import { App } from './App'
 import { DEMO_SIDEBAR } from './demo/demoData'
+import { demoContext } from './demo/demoDebug'
 import { renderDemoApp } from './demo/renderDemoApp'
 import { RELEASES } from './settings/releases'
 import { dutyOf } from '../shared/duty'
@@ -43,9 +50,9 @@ describe('App on the demo bridge', () => {
   it('ignores blank messages', async () => {
     const { user } = renderDemoApp()
     await screen.findByText('可以') // the history has loaded
-    const before = screen.getByTestId('messages').children.length
+    const before = screen.getByTestId('messages').textContent
     await user.type(screen.getByRole('textbox', { name: /说点什么/ }), '   {enter}')
-    expect(screen.getByTestId('messages').children.length).toBe(before)
+    expect(screen.getByTestId('messages').textContent).toBe(before)
   })
 
   it('restores selection, sidebar and panel after a reload', async () => {
@@ -302,6 +309,16 @@ const failedTask = (): TaskView => ({
 
 let bridge: AppBridge
 const renderApp = () => render(<App bridge={bridge} initialSidebar={DEMO_SIDEBAR} />)
+
+async function revisitChief() {
+  for (const botId of ['secretary', 'content', 'repo', 'support', 'travel', 'fitness'])
+    await emit({ kind: 'open-bot', botId })
+  const reload = Promise.withResolvers<Awaited<ReturnType<typeof bridge.history>>>()
+  vi.mocked(bridge.history).mockReturnValueOnce(reload.promise)
+  await emit({ kind: 'open-bot', botId: 'chief' })
+  await waitFor(() => expect(vi.mocked(bridge.history).mock.results.at(-1)?.value).toBe(reload.promise))
+  return reload
+}
 
 beforeEach(() => {
   bridge = fakeBridge()
@@ -954,6 +971,21 @@ describe('App on a scripted bridge', () => {
       },
     })
 
+  it('keeps the status on an old chat card after closing its live view and reads its steps afresh on demand', async () => {
+    const user = userEvent.setup()
+    const task = { ...failedTask(), requestedBy: 'chief', isRoutine: false }
+    vi.mocked(bridge.taskProcess).mockResolvedValue({ task, process: null })
+    renderApp()
+    await showTaskCard(1, task)
+    const card = () => within(screen.getByTestId('messages')).getByRole('button', { name: '查看任务 整理反馈' })
+    await user.click(card())
+    await user.click(await screen.findByRole('button', { name: '近况' }))
+    await emit({ kind: 'open-bot', botId: 'chief' })
+    expect(card()).toHaveTextContent('连不上 GitHub')
+    await user.click(card())
+    expect(bridge.taskProcess).toHaveBeenCalledTimes(2)
+  })
+
   it('shows the executor from a delegated chat card through the live view and recent tasks', async () => {
     const user = userEvent.setup()
     const task: TaskView = { ...failedTask(), status: 'running', endedAt: null, requestedBy: 'chief', isRoutine: false }
@@ -1094,6 +1126,110 @@ describe('App on a scripted bridge', () => {
     await emit({ kind: 'tasks', botId: 'chief', tasks: [{ ...current, continues: 't0' }, earlier] })
     await emit({ kind: 'tasks', botId: 'chief', tasks: [{ ...current, continues: 't0' }, earlier] })
     expect(vi.mocked(bridge.taskProcess).mock.calls.filter(([, id]) => id === 't0')).toHaveLength(1)
+  })
+
+  it('keeps the open session when it leaves the task list and gives its last step priority over a late read', async () => {
+    const user = userEvent.setup()
+    const earlier = { ...failedTask(), id: 'prior', title: '前序工作' }
+    const task = { ...failedTask(), continues: earlier.id }
+    const active = { ...task, status: 'running', endedAt: null } as const
+    const pending = Promise.withResolvers<Awaited<ReturnType<AppBridge['taskProcess']>>>()
+    bridge.taskProcess = vi.fn(async (_botId, taskId) =>
+      taskId === task.id ? pending.promise : { task: earlier, process: null },
+    )
+    renderApp()
+    await user.click(screen.getByRole('button', { name: '展开面板' }))
+    await emit({ kind: 'tasks', botId: 'chief', tasks: [active, earlier] })
+    const panel = within(screen.getByRole('complementary', { name: 'Bot 详情' }))
+    await user.click(panel.getByRole('button', { name: '查看任务 整理反馈' }))
+    const process = {
+      taskId: task.id,
+      steps: [{ kind: 'say' as const, at: Date.now(), text: '最后一步', isAgent: false }],
+      dropped: 0,
+    }
+    await emit(
+      { kind: 'tasks', botId: 'chief', tasks: [task, earlier] },
+      { kind: 'task-process', botId: 'chief', process },
+    )
+    await act(async () => pending.resolve({ task: active, process: { ...process, steps: [] } }))
+    expect(panel.getByText('最后一步')).toBeInTheDocument()
+    await emit({ kind: 'tasks', botId: 'chief', tasks: [] })
+    expect(panel.getByRole('heading', { name: task.title })).toBeInTheDocument()
+    expect(panel.getByRole('button', { name: '查看任务 前序工作' })).toBeInTheDocument()
+    expect(panel.getByText('最后一步')).toBeInTheDocument()
+  })
+
+  it('discards late reads from a hidden task and retries a failed read on reopening the panel', async () => {
+    const user = userEvent.setup()
+    const task = failedTask()
+    const pending = Promise.withResolvers<Awaited<ReturnType<AppBridge['taskProcess']>>>()
+    const process = {
+      taskId: task.id,
+      steps: [{ kind: 'say' as const, at: Date.now(), text: '重新读取的步骤', isAgent: false }],
+      dropped: 0,
+    }
+    vi.mocked(bridge.taskProcess)
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error('连接断开'))
+      .mockResolvedValueOnce({ task, process })
+    renderApp()
+    const show = () => user.click(screen.getByRole('button', { name: '展开面板' }))
+    const hide = () => user.click(screen.getByRole('button', { name: '收起面板' }))
+    await show()
+    await emit({ kind: 'tasks', botId: 'chief', tasks: [task] })
+    await user.click(screen.getByRole('button', { name: '查看任务 整理反馈' }))
+    await hide()
+    await show()
+    expect(await screen.findByText(/读取任务的过程失败：连接断开/)).toBeInTheDocument()
+    await hide()
+    await show()
+    expect(await screen.findByText('重新读取的步骤')).toBeInTheDocument()
+    await act(async () => pending.resolve({ task, process: { ...process, steps: [] } }))
+    expect(screen.getByText('重新读取的步骤')).toBeInTheDocument()
+    expect(bridge.taskProcess).toHaveBeenCalledTimes(3)
+  })
+
+  it('checks the final status once if a running task finishes outside the recent list', async () => {
+    const user = userEvent.setup()
+    const task = failedTask()
+    const running = { ...task, status: 'running', endedAt: null } as const
+    const first = Promise.withResolvers<Awaited<ReturnType<AppBridge['taskProcess']>>>()
+    vi.mocked(bridge.taskProcess).mockReturnValueOnce(first.promise).mockResolvedValueOnce({ task, process: null })
+    renderApp()
+    await user.click(screen.getByRole('button', { name: '展开面板' }))
+    await emit({ kind: 'tasks', botId: 'chief', tasks: [running] })
+    const panel = within(screen.getByRole('complementary', { name: 'Bot 详情' }))
+    await user.click(panel.getByRole('button', { name: '查看任务 整理反馈' }))
+    await emit({ kind: 'tasks', botId: 'chief', tasks: [] })
+    await emit({ kind: 'tasks', botId: 'chief', tasks: [] })
+    await act(async () => first.resolve({ task: running, process: null }))
+    expect(bridge.taskProcess).toHaveBeenCalledTimes(2)
+    expect(panel.getByRole('heading', { name: task.title })).toBeInTheDocument()
+    expect(panel.queryByRole('button', { name: '停下' })).not.toBeInTheDocument()
+    expect(panel.getAllByText(/连不上 GitHub/).length).toBeGreaterThan(0)
+  })
+
+  it('retains the earlier links of an open session as its tasks age out, including after hiding the panel', async () => {
+    const user = userEvent.setup()
+    const first = { ...failedTask(), id: 'first', title: '第一轮' }
+    const middle = { ...failedTask(), id: 'middle', title: '第二轮', continues: first.id }
+    const last = { ...failedTask(), continues: middle.id }
+    const tasks = [last, middle, first]
+    bridge.taskProcess = vi.fn(async (_botId, id) => {
+      const task = tasks.find((item) => item.id === id)
+      return task ? { task, process: null } : null
+    })
+    renderApp()
+    await user.click(screen.getByRole('button', { name: '展开面板' }))
+    await emit({ kind: 'tasks', botId: 'chief', tasks })
+    await user.click(screen.getByRole('button', { name: '查看任务 整理反馈' }))
+    await emit({ kind: 'tasks', botId: 'chief', tasks: [] })
+    await user.click(screen.getByRole('button', { name: '查看任务 第二轮' }))
+    expect(screen.getByRole('button', { name: '查看任务 第一轮' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '收起面板' }))
+    await user.click(screen.getByRole('button', { name: '展开面板' }))
+    expect(screen.getByRole('heading', { name: middle.title })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看任务 第一轮' })).toBeInTheDocument()
   })
 
   it('shows why a task could not be stopped', async () => {
@@ -1650,6 +1786,32 @@ describe('replying to a message', () => {
     expect(bridge.send).toHaveBeenCalledWith('chief', '等我看过再发', [], 2, null)
   })
 
+  it('restores a refused reply with attachments while the original question is outside the preview', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await ask(1, '明天发吗？', [])
+    await user.click(messages().getByRole('button', { name: '回复「明天发吗？」' }))
+    await user.upload(screen.getByLabelText('选择附件'), new File(['正文'], '清单.txt'))
+    await user.type(screen.getByRole('textbox', { name: '回复…' }), '我的草稿')
+    await emit(
+      ...Array.from(
+        { length: 37 },
+        (_, index): HarnessEvent => ({
+          kind: 'entry',
+          botId: 'chief',
+          entry: { ...stamp(index + 2), kind: 'bot', text: String(index + 2) },
+        }),
+      ),
+    )
+    const reload = await revisitChief()
+    vi.mocked(bridge.send).mockRejectedValueOnce(new Error('问题已关闭'))
+    await user.type(screen.getByRole('textbox', { name: '回复…' }), '{enter}')
+    await messages().findByText(/问题已关闭/)
+    expect(screen.getByRole('textbox', { name: '回复…' })).toHaveTextContent('我的草稿')
+    expect(screen.getByRole('button', { name: '移除 清单.txt' })).toBeInTheDocument()
+    await act(async () => reload.resolve([]))
+  })
+
   const delayedReply = async () => {
     const user = userEvent.setup()
     const file = new File(['正文'], '清单.txt', { type: 'text/plain' })
@@ -1807,6 +1969,32 @@ describe('replying to a message', () => {
 })
 
 describe('deleting, picking and sharing messages', () => {
+  it('keeps the recent chat hot and restores an older history without losing its draft or new events', async () => {
+    const entries = Array.from({ length: 80 }, (_, index) => ({
+      ...stamp(index + 1),
+      kind: 'user' as const,
+      text: `消息 ${index + 1}`,
+    }))
+    vi.mocked(bridge.history).mockImplementation(async (id) => (id === 'chief' ? entries : []))
+    renderApp()
+    await screen.findByText('消息 80')
+    await userEvent.type(screen.getByRole('textbox', { name: /跟 小满/ }), '保留草稿')
+    await emit({ kind: 'open-bot', botId: 'fitness' })
+    await emit({ kind: 'open-bot', botId: 'chief' })
+    const reads = () => vi.mocked(bridge.history).mock.calls.filter(([id]) => id === 'chief')
+    expect(reads()).toHaveLength(1)
+    const reload = await revisitChief()
+    expect(reads()).toHaveLength(2)
+    expect(screen.getByText('消息 80')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: /跟 小满/ })).toHaveTextContent('保留草稿')
+    await emit({ kind: 'entry', botId: 'chief', entry: { ...stamp(81), kind: 'user', text: '刚到' } })
+    await emit({ kind: 'deleted', botId: 'chief', seqs: [79], count: 0, preview: { reply: '', lastAt: 81 } })
+    await act(async () => reload.resolve(entries))
+    expect(screen.getAllByText('刚到')).toHaveLength(1)
+    expect(screen.queryByText('消息 79')).not.toBeInTheDocument()
+    expect(screen.getByText('消息 1')).toBeInTheDocument()
+  })
+
   const messages = () => within(screen.getByTestId('messages'))
   const chat = async () => {
     renderApp()
@@ -1819,6 +2007,65 @@ describe('deleting, picking and sharing messages', () => {
     await user.click(screen.getByRole('menuitem', { name: '多选' }))
     return screen.getByRole('toolbar', { name: '多选操作' })
   }
+
+  it('only allows selecting the entire chat once the full history is available again', async () => {
+    const user = userEvent.setup()
+    const entries = Array.from({ length: 40 }, (_, index) => ({
+      ...stamp(index + 1),
+      kind: 'user' as const,
+      text: `消息 ${index + 1}`,
+    }))
+    vi.mocked(bridge.history).mockResolvedValueOnce(entries)
+    renderApp()
+    await screen.findByText('消息 40')
+    const reload = await revisitChief()
+    const bar = await startPicking(user)
+    expect(within(bar).getByRole('button', { name: '全选' })).toBeDisabled()
+    await user.keyboard('{Meta>}a{/Meta}')
+    expect(bar).toHaveTextContent('已选 1 条')
+    await act(async () => reload.resolve(entries))
+    await user.keyboard('{Meta>}a{/Meta}')
+    expect(bar).toHaveTextContent('已选 40 条')
+  })
+
+  it('shows history before panel data arrives and defers the file list until the panel opens', async () => {
+    const panel = await fakeBridge().panel('chief')
+    const pending = Promise.withResolvers<typeof panel>()
+    vi.mocked(bridge.panel).mockReturnValueOnce(pending.promise)
+    vi.mocked(bridge.history).mockResolvedValue([{ ...stamp(1), kind: 'user', text: '先显示聊天' }])
+    renderApp()
+    expect(await messages().findByText('先显示聊天')).toBeInTheDocument()
+    expect(bridge.panel).toHaveBeenCalledExactlyOnceWith('chief', 'chat')
+    await act(async () => pending.resolve(panel))
+    await userEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    expect(bridge.panel).toHaveBeenLastCalledWith('chief')
+  })
+
+  it('keeps a live file update ahead of both delayed panel replies', async () => {
+    const panel = await fakeBridge().panel('chief')
+    const chat = Promise.withResolvers<typeof panel>()
+    const full = Promise.withResolvers<typeof panel>()
+    vi.mocked(bridge.panel).mockReturnValueOnce(chat.promise).mockReturnValueOnce(full.promise)
+    renderApp()
+    await userEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    await emit({ kind: 'library', botId: 'chief', library: [{ kind: 'doc', path: '新文件.md', writtenAt: 2 }] })
+    await act(async () => full.resolve({ ...panel, library: [{ kind: 'doc', path: '旧文件.md', writtenAt: 1 }] }))
+    await act(async () => chat.resolve(panel))
+    const detail = within(screen.getByRole('complementary', { name: 'Bot 详情' }))
+    await userEvent.click(detail.getByRole('button', { name: '资料库' }))
+    expect(await detail.findByRole('button', { name: /新文件/ })).toBeInTheDocument()
+    expect(detail.queryByRole('button', { name: /旧文件/ })).not.toBeInTheDocument()
+  })
+
+  it('continues to show history after a panel failure and retries on opening the panel', async () => {
+    vi.mocked(bridge.panel).mockRejectedValueOnce(new Error('暂时不可用'))
+    vi.mocked(bridge.history).mockResolvedValue([{ ...stamp(1), kind: 'user', text: '原来的消息' }])
+    renderApp()
+    expect(await messages().findByText(/读取 Bot 面板失败/)).toBeInTheDocument()
+    expect(messages().getByText('原来的消息')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    expect(bridge.panel).toHaveBeenLastCalledWith('chief')
+  })
 
   it('keeps messages deleted on another device out of a history read already in progress', async () => {
     const history = Promise.withResolvers<Awaited<ReturnType<typeof bridge.history>>>()
@@ -1926,6 +2173,123 @@ describe('the island at the top of the chat', () => {
 
   const debugOff = () => localStorage.setItem('app:preferences', JSON.stringify({ isDebug: false }))
 
+  it('keeps the full level, chat count and joining day on the island and badge during a history preview', async () => {
+    localStorage.setItem('app:panelOpen', 'true')
+    const entries = said(80)
+    entries[0].at -= 10 * 86_400_000
+    vi.mocked(bridge.history).mockResolvedValueOnce(entries)
+    renderApp()
+    await screen.findByText('80 次')
+    const reload = await revisitChief()
+    expect(screen.getByRole('button', { name: /小满\s*Lv\.\s*3/ })).toBeInTheDocument()
+    const badge = within(screen.getByRole('complementary', { name: 'Bot 详情' }))
+    expect(badge.getByText('Lv.3')).toBeInTheDocument()
+    expect(badge.getByText('80 次')).toBeInTheDocument()
+    expect(badge.getByText('第 11 天')).toBeInTheDocument()
+    await emit({ kind: 'deleted', botId: 'chief', seqs: [1], count: 0, preview: { reply: '', lastAt: entries[79].at } })
+    await act(async () => reload.resolve(entries))
+    expect(badge.getByText('79 次')).toBeInTheDocument()
+    expect(badge.getByText('第 1 天')).toBeInTheDocument()
+  })
+
+  it('counts a level earned while the preview is showing against the entire conversation', async () => {
+    localStorage.setItem('app:panelOpen', 'true')
+    const entries = said(74)
+    vi.mocked(bridge.history).mockResolvedValueOnce(entries)
+    renderApp()
+    await island()
+    const reload = await revisitChief()
+    await emit({ kind: 'entry', botId: 'chief', entry: { ...stamp(75), kind: 'user', text: '再来一个' } })
+    expect(screen.getByText('升到 Lv.3')).toBeInTheDocument()
+    await act(async () => reload.resolve(entries))
+    expect(screen.getByText('75 次')).toBeInTheDocument()
+  })
+
+  it('only requests a debug context for the bot the user settles on', async () => {
+    vi.useFakeTimers()
+    renderApp()
+    await emit({ kind: 'open-bot', botId: 'fitness' })
+    await emit({ kind: 'open-bot', botId: 'travel' })
+    expect(bridge.context).not.toHaveBeenCalled()
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(bridge.context).toHaveBeenCalledExactlyOnceWith('travel')
+  })
+
+  it('lets a live context supersede an outstanding automatic read before it starts', async () => {
+    vi.useFakeTimers()
+    renderApp()
+    const measured = { ...demoContext([], ''), measured: { input: 734, output: 0, cached: 0 } }
+    await emit({ kind: 'context', botId: 'chief', context: measured })
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(bridge.context).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /上下文\s*734/ })).toBeInTheDocument()
+  })
+
+  it('refreshes a cached context gauge after the user stays in a chat', async () => {
+    vi.useFakeTimers()
+    const estimate = (input: number) => ({ ...demoContext([], ''), measured: { input, output: 0, cached: 0 } })
+    vi.mocked(bridge.context).mockResolvedValueOnce(estimate(734)).mockResolvedValueOnce(estimate(826))
+    renderApp()
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    await emit({ kind: 'open-bot', botId: 'fitness' })
+    await emit({ kind: 'open-bot', botId: 'chief' })
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(screen.getByRole('button', { name: /上下文\s*734/ })).toBeInTheDocument()
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(screen.getByRole('button', { name: /上下文\s*826/ })).toBeInTheDocument()
+  })
+
+  it('keeps a measured context when the initial estimate returns after it', async () => {
+    vi.useFakeTimers()
+    const estimate = Promise.withResolvers<ReturnType<typeof demoContext>>()
+    vi.mocked(bridge.context).mockReturnValueOnce(estimate.promise)
+    renderApp()
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(bridge.context).toHaveBeenCalledWith('chief')
+    const measured = { ...demoContext([], ''), measured: { input: 734, output: 0, cached: 0 } }
+    await emit({ kind: 'context', botId: 'chief', context: measured })
+    await act(async () => estimate.resolve(demoContext([], '')))
+    expect(screen.getByRole('button', { name: /上下文\s*734/ })).toBeInTheDocument()
+  })
+
+  it('shows the previous gauge without bringing back the old prompt while a bot reloads', async () => {
+    vi.useFakeTimers()
+    const refresh = Promise.withResolvers<ReturnType<typeof demoContext>>()
+    const original = { ...demoContext([], '', 'old-model'), measured: { input: 734, output: 0, cached: 0 } }
+    vi.mocked(bridge.context).mockResolvedValueOnce(original).mockReturnValueOnce(refresh.promise)
+    renderApp()
+    const gauge = { name: /上下文\s*734/ }
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(screen.getByRole('button', gauge)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /健身教练/ }))
+    expect(screen.queryByRole('button', gauge)).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('group', { name: '置顶区' })).getByRole('button', { name: /小满/ }))
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(bridge.context).toHaveBeenCalledExactlyOnceWith('chief')
+    fireEvent.click(screen.getByRole('button', gauge))
+    expect(bridge.context).toHaveBeenCalledTimes(2)
+    expect(bridge.context).toHaveBeenLastCalledWith('chief')
+    expect(screen.queryByText(/old-model/)).not.toBeInTheDocument()
+    await act(async () => refresh.resolve(demoContext([], '', 'current-model')))
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(bridge.context).toHaveBeenCalledTimes(2)
+    expect(screen.getByText(/current-model/)).toBeInTheDocument()
+  })
+
+  it('reports context errors only for the visit that requested them', async () => {
+    vi.useFakeTimers()
+    const previous = Promise.withResolvers<null>()
+    vi.mocked(bridge.context).mockReturnValueOnce(previous.promise).mockRejectedValueOnce(new Error('current visit'))
+    renderApp()
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(bridge.context).toHaveBeenCalledWith('chief')
+    fireEvent.click(screen.getByRole('button', { name: /健身教练/ }))
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(screen.getByText(/current visit/)).toBeInTheDocument()
+    await act(async () => previous.reject(new Error('previous visit')))
+    expect(screen.queryByText(/previous visit/)).not.toBeInTheDocument()
+  })
+
   it("shows the open bot's level, and its details on a click until Esc", async () => {
     debugOff()
     bridge = { ...fakeBridge(), history: vi.fn(async () => said(25)) }
@@ -1981,6 +2345,36 @@ describe('the island at the top of the chat', () => {
     await user.click(screen.getByRole('button', { name: '打开' }))
     expect(screen.getByRole('textbox', { name: '跟 秘书Bot 说点什么' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '打开' })).not.toBeInTheDocument()
+  })
+
+  it('announces a long offscreen task result even when the bot immediately starts a retry', async () => {
+    renderApp()
+    const botId = 'secretary'
+    await emit({
+      kind: 'entry',
+      botId,
+      entry: {
+        ...stamp(1),
+        kind: 'task-result',
+        taskId: 'old',
+        title: '调研',
+        status: 'failed',
+        text: '错'.repeat(50_000),
+      },
+    })
+    await emit({
+      kind: 'entry',
+      botId,
+      entry: {
+        ...stamp(2),
+        kind: 'tool',
+        name: 'start_task',
+        input: { title: '重试' },
+        output: { taskId: 'new' },
+      },
+    })
+    await emit({ kind: 'entry', botId, entry: { ...stamp(3), kind: 'bot', text: '调研失败，已安排重试。' } })
+    expect(screen.getByText('调研失败，已安排重试。')).toBeInTheDocument()
   })
 
   it('keeps a task acknowledgement in its chat without popping up the island when both entries arrive together', async () => {
@@ -2453,4 +2847,101 @@ describe('新手指引', () => {
     expect(screen.queryByRole('button', { name: /^新手指引/ })).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '跟 小满 说点什么' })).toBeInTheDocument()
   })
+})
+
+it('reloads only the latest page after eviction and never backfills history on ordinary desktop switches', async () => {
+  vi.useFakeTimers()
+  const page = vi.fn(async (botId: string, before?: number): Promise<HistoryPage> => {
+    if (before !== undefined) return { entries: [] }
+    return {
+      entries: Array.from({ length: botId === 'chief' ? 64 : 1 }, (_, index) => ({
+        kind: 'user',
+        ...stamp(37 + index),
+        text: `${botId} ${37 + index}`,
+      })),
+      prior: {
+        beforeSeq: 37,
+        joinedAt: 1,
+        decisions: [],
+        tally: { total: 0, messages: 36, flowsSaved: 0, flowRuns: 0, completed: [] },
+      },
+    }
+  })
+  bridge.historyPage = page
+  renderApp()
+  await act(async () => vi.advanceTimersByTimeAsync(2000))
+  const others = ['content', 'repo', 'support', 'travel', 'fitness']
+  for (const botId of others) await emit({ kind: 'open-bot', botId })
+  const chief = () => within(screen.getByRole('group', { name: '置顶区' })).getByRole('button', { name: /小满/ })
+  fireEvent.click(chief())
+  await act(async () => vi.advanceTimersByTimeAsync(2000))
+  expect(screen.getByText('chief 100')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /健身教练/ }))
+  expect(screen.getByText('fitness 37')).toBeInTheDocument()
+  fireEvent.click(chief())
+  await act(async () => vi.advanceTimersByTimeAsync(2000))
+  expect(bridge.history).not.toHaveBeenCalled()
+  expect(page.mock.calls.map(([botId, before]) => [botId, before])).toEqual(
+    ['chief', ...others, 'chief'].map((botId) => [botId, undefined]),
+  )
+  expect(screen.getByText('chief 100')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '加载更早的消息' })).toBeInTheDocument()
+})
+
+it('only reads pages on desktop switches and can jump straight into an earlier hit in a cached chat', async () => {
+  const text = '分页锚点'
+  const hit = { botId: 'chief', seq: 1, kind: 'bot' as const, at: 1, snippet: [{ text, marked: true }] }
+  const latest = { kind: 'bot' as const, seq: 100, at: 100, text: '新一页' }
+  const prior = {
+    beforeSeq: 100,
+    joinedAt: 1,
+    decisions: [],
+    tally: { total: 0, messages: 0, flowsSaved: 0, flowRuns: 0, completed: [] },
+  }
+  bridge.historyPage = vi.fn(async (botId: string) =>
+    botId === 'chief' ? { entries: [latest], prior } : { entries: [] },
+  )
+  vi.mocked(bridge.history).mockResolvedValue([{ kind: 'bot', seq: 1, at: 1, text }, latest])
+  vi.mocked(bridge.searchChats).mockResolvedValue({
+    groups: [{ botId: 'chief', count: 1, latestAt: hit.at, hits: [hit] }],
+    elapsedMs: 1,
+  })
+  const user = userEvent.setup()
+  Element.prototype.scrollIntoView = vi.fn()
+  renderApp()
+  expect(await screen.findByText('新一页')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /健身教练/ }))
+  expect(bridge.historyPage).toHaveBeenCalledTimes(2)
+  expect(bridge.history).not.toHaveBeenCalled()
+  await user.type(screen.getByRole('searchbox', { name: '搜索 Bot 和聊天记录' }), text)
+  await user.click(await screen.findByText(text))
+  expect(await within(screen.getByTestId('messages')).findByText(text)).toHaveProperty('tagName', 'MARK')
+  expect(bridge.history).toHaveBeenCalledOnce()
+  expect(bridge.history).toHaveBeenCalledWith('chief')
+})
+
+it('announces earlier page failures without replacing send errors and removes the warning after a retry', async () => {
+  const user = userEvent.setup()
+  const latest = { kind: 'bot' as const, seq: 2, at: 2, text: '最新一条消息' }
+  const prior = {
+    beforeSeq: 2,
+    joinedAt: 1,
+    decisions: [],
+    tally: { total: 0, messages: 0, flowsSaved: 0, flowRuns: 0, completed: [] },
+  }
+  bridge.historyPage = vi
+    .fn(async (): Promise<HistoryPage> => ({ entries: [{ ...latest, seq: 1, text: '更早的一条消息' }] }))
+    .mockResolvedValueOnce({ entries: [latest], prior })
+    .mockRejectedValueOnce(new Error('暂时不可读'))
+  renderApp()
+  await screen.findByText('最新一条消息')
+  await emit({ kind: 'error', botId: 'chief', message: '消息暂时未发出' })
+  const earlier = () => screen.getByRole('button', { name: '加载更早的消息' })
+  await user.click(earlier())
+  expect(await screen.findByRole('alert')).toHaveTextContent('暂时不可读')
+  expect(screen.getByText(/消息暂时未发出/)).toBeInTheDocument()
+  await user.click(earlier())
+  expect(await screen.findByText('更早的一条消息')).toBeInTheDocument()
+  expect(screen.queryByText(/暂时不可读/)).not.toBeInTheDocument()
+  expect(screen.getByText(/消息暂时未发出/)).toBeInTheDocument()
 })

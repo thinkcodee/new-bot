@@ -10,7 +10,7 @@ import { strings } from '../shared/strings'
 export interface BackupCodec {
   blobName: (hash: string) => string // the name a file with this content is stored under
   encode: (from: fs.ReadStream, to: string) => Promise<void>
-  decode: (from: string, to: string) => Promise<void> // throws a readable reason when `from` was not encoded this way
+  decode: (from: string, to: string, signal?: AbortSignal) => Promise<void>
   seal: (data: Buffer) => Promise<Buffer> // for the small things: a day's list of files
   open: (data: Buffer) => Promise<Buffer>
 }
@@ -22,8 +22,8 @@ const gunzip = promisify(zlib.gunzip)
 export const PLAIN_CODEC: BackupCodec = {
   blobName: (hash) => hash,
   encode: (from, to) => pipeline(from, zlib.createGzip(), fs.createWriteStream(to)),
-  decode: (from, to) =>
-    pipeline(fs.createReadStream(from), zlib.createGunzip(), fs.createWriteStream(to)).catch((error) => {
+  decode: (from, to, signal) =>
+    pipeline(fs.createReadStream(from), zlib.createGunzip(), fs.createWriteStream(to), { signal }).catch((error) => {
       throw unreadable(error)
     }),
   seal: (data) => gzip(data),
@@ -59,7 +59,7 @@ export function sealedCodec(dataKey: Buffer): BackupCodec {
         fs.createWriteStream(to),
       )
     },
-    async decode(from, to) {
+    async decode(from, to, signal) {
       const { size } = await fs.promises.stat(from)
       if (size < HEAD_BYTES + TAG_BYTES) throw unreadable()
       const head = Buffer.alloc(HEAD_BYTES)
@@ -79,6 +79,7 @@ export function sealedCodec(dataKey: Buffer): BackupCodec {
         decipher,
         zlib.createGunzip(),
         fs.createWriteStream(to),
+        { signal },
       ).catch((error) => {
         throw unreadable(error)
       })

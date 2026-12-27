@@ -1,8 +1,8 @@
 import { AnimatePresence } from 'motion/react'
-import { type ReactNode, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useRef, useState, useSyncExternalStore } from 'react'
 import type { Bot } from '../../shared/bot'
-import { type Entry, isUnfinished, type TaskView } from '../../shared/bridge'
-import type { ContextView, Trace } from '../../shared/debug'
+import { isUnfinished, type TaskView } from '../../shared/bridge'
+import type { Trace } from '../../shared/debug'
 import type { Decision } from '../../shared/decisions'
 import type { Flow } from '../../shared/flow'
 import type { TaskProcess } from '../../shared/taskProcess'
@@ -17,7 +17,8 @@ import { AskCard } from './AskCard'
 import { AskDialog } from './AskDialog'
 import { AgendaCard } from './AgendaCard'
 import { AgendaTail } from './AgendaTail'
-import { contextTokens, liveTokens } from './contextTokens'
+import { liveFill } from './contextTokens'
+import type { DebugContext } from './debugContext'
 import { DebugCard, type DebugTab } from './DebugCard'
 import { DetailCard } from './DetailCard'
 import { Island } from './Island'
@@ -25,7 +26,7 @@ import type { Notice } from './islandNotices'
 import { AvatarRow, BusyRow, FlowSavedRow, IdleRow, NoticeRow, SkillLearnedRow, TaskEndedRow } from './IslandRows'
 import { LevelUpCard } from './LevelUpCard'
 import { ReplyCard } from './ReplyCard'
-import { trustOf } from '../../shared/trust'
+import { type TrustSource, useTrust } from '../useTrust'
 import { asleepLabel } from '../asleep'
 import { strings } from '../../shared/strings'
 
@@ -42,16 +43,15 @@ const NOTICE_MS: Record<Notice['kind'], number> = {
   woke: 3200,
 }
 
-interface Props {
+interface Props extends TrustSource {
   bot: Bot
   bots: Bot[]
-  entries: Entry[]
   tasks: TaskView[]
   processes: Record<string, TaskProcess> // by task id: what its tasks did, for the one it runs
   flows: Flow[]
   isBusy: boolean // a turn of its chat is running
   isDebug: boolean // shows the context, the runs and the changes; see DebugCard
-  context: ContextView | null
+  debugContext: DebugContext
   traces: Trace[]
   notice: Notice | undefined // the first of the queue; it waits while the island is open
   onDismissNotice: (id: number) => void
@@ -59,6 +59,7 @@ interface Props {
   decisions: Decisions // what waits on the user in this chat: a tail on the resting island, a card once opened
   accent?: string // the colour of the user's bubbles, on a card looked at in full
   onAnswerDuty?: (offer: string, isAccepted: boolean, isReviewOn: boolean) => Promise<void>
+  onLoadEarlier?: (through?: number) => Promise<boolean>
   onOpen?: () => void
 }
 
@@ -84,7 +85,7 @@ export function BotIsland(props: Props) {
     flows,
     isBusy,
     isDebug,
-    context,
+    debugContext,
     traces,
     notice,
     onDismissNotice,
@@ -92,6 +93,8 @@ export function BotIsland(props: Props) {
   } = props
   const { decisions, accent, onAnswerDuty, onOpen } = props
   const navigation = useNavigation()
+  const debug = useSyncExternalStore(debugContext.subscribe, () => (isDebug ? debugContext.of(bot.id) : undefined))
+  const context = debug?.context ?? null
   // the card the island opened on, in whose chat: the island stays as the chat turns to another bot
   const [opened, setOpened] = useState<{ botId: string; card: 'details' | 'agenda' } | null>(null)
   const [tab, setTab] = useState<DebugTab>('context')
@@ -99,7 +102,7 @@ export function BotIsland(props: Props) {
   const [settledBotId, flashAllSettled] = useFlash<string>() // the bot whose last ask was just answered
   const [looking, setLooking] = useState<{ botId: string; seq: number } | null>(null) // a card in full, in a dialog
   const ref = useRef<HTMLDivElement>(null)
-  const trust = useMemo(() => trustOf(entries), [entries])
+  const trust = useTrust(props)
   const running = tasks.filter(isUnfinished)
   const { pending, shown, ignored } = decisions
   const looked = looking?.botId === bot.id ? pending.find(({ seq }) => seq === looking.seq) : undefined
@@ -131,6 +134,7 @@ export function BotIsland(props: Props) {
     flashToggledDebug(isOn)
   }
   const openOn = (next: DebugTab) => {
+    if (isDebug) debugContext.load(bot.id)
     setTab(next)
     setOpened({ botId: bot.id, card: 'details' })
   }
@@ -210,7 +214,11 @@ export function BotIsland(props: Props) {
       return { key: `debug-toggled-${toggledDebug}`, content: <NoticeRow {...row} tone="quiet" /> }
     }
     if (card === 'details' && isDebug) {
-      const card = { bot, trust, entries, context, traces, tab, onTab: setTab, onDebugChange: toggleDebug }
+      const onTab = (next: DebugTab) => {
+        if (next === 'changes') void props.onLoadEarlier?.(0)
+        setTab(next)
+      }
+      const card = { bot, trust, entries, context, traces, tab, onTab, onDebugChange: toggleDebug }
       return { key: 'detail', content: <DebugCard {...card} /> }
     }
     if (card === 'details') {
@@ -244,13 +252,11 @@ export function BotIsland(props: Props) {
     if (isDebug && isBusy) {
       const live = chatTrace?.endedAt === null ? chatTrace : undefined
       const step = live?.steps.length ?? 0
-      const tokens = liveTokens(live, context)
-      const fill = context && tokens !== undefined ? { tokens, windowTokens: context.windowTokens } : undefined
+      const fill = liveFill(live, debug?.fill)
       const busy = { bot, trust, step, maxSteps: live?.maxSteps, fill }
       return withTail({ key: 'busy', content: <BusyRow {...busy} onClick={openTrace} /> })
     }
-    const fill =
-      isDebug && context ? { tokens: contextTokens(context).total, windowTokens: context.windowTokens } : undefined
+    const fill = debug?.fill
     if (hasAgenda)
       return withTail({ key: 'avatar', content: <AvatarRow bot={bot} trust={trust} fill={fill} onClick={expand} /> })
     return { key: 'idle', content: <IdleRow bot={bot} trust={trust} fill={fill} onClick={expand} /> }

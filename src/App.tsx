@@ -115,6 +115,8 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
   const fill = (id: string, text: string) => drafts.edit(id, fillWith(text))
   const harness = useHarness(bridge, {
     activeId: bot.id,
+    isPanelOpen: panelOpen,
+    viewedTask: panelNav.task,
     drafts,
     sidebar,
     canSave: onboarding !== 'deciding',
@@ -128,11 +130,10 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     },
     onEntry: (id, entry, before) => {
       if (entry.kind === 'bot' && (id !== bot.id || !document.hasFocus())) setSidebar((state) => addUnread(state, id))
-      notices.onEntry(id, bot.id, entry, before, preferences.isDebug, asleepOf(id, harness.thread(id), entry.at))
+      const chat = harness.thread(id)
+      notices.onEntry(id, bot.id, entry, before, preferences.isDebug, asleepOf(id, chat, entry.at), chat)
     },
-    onTrace: (id, trace, before) => {
-      if (preferences.isDebug) notices.onTrace(id, bot.id, trace, before)
-    },
+    onTrace: (id, trace, before) => preferences.isDebug && notices.onTrace(id, bot.id, trace, before),
     onBusy: activity.onBusy,
     onOpenBot: openBot,
     onRoutines: (_id, routineIds, before) => {
@@ -158,7 +159,6 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     panelNav.changeTab(tab)
   }
   const mainBot = bots.find((candidate) => candidate.id === MAIN_BOT_ID) ?? bot
-  const taskBot = bots.find((candidate) => candidate.id === guide.taskBotId) ?? mainBot
   const coach = guide.active
     ? coachOf({
         task: guide.active,
@@ -168,7 +168,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
         panelTab: panelNav.tab,
         seenTabs: guide.guide.seenTabs,
         mainBot,
-        taskBot,
+        taskBot: bots.find((candidate) => candidate.id === guide.taskBotId) ?? mainBot,
       })
     : []
   const guideTabs = guide.isOn && bot.id === MAIN_BOT_ID && (
@@ -188,11 +188,8 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     .filter(({ id }) => harness.thread(id).progress || harness.thread(id).panel.tasks.some(isUnfinished))
     .map(({ name }) => name)
   const thread = harness.thread(bot.id)
-  const {
-    request: libraryFile,
-    open: openLibraryFile,
-    close: closeLibrary,
-  } = useLibraryFile(bridge, bot.id, thread.panel.library)
+  const library = useLibraryFile(bridge, bot.id, thread.panel.library, harness.loadLibrary)
+  const { request: libraryFile, open: openLibraryFile, close: closeLibrary } = library
   const onSuggest = (texts: string[]) => drafts.edit(bot.id, suggest(texts))
   const accent = preferences.accent === 'bot' ? bot.color : undefined
   const answerDuty = (offer: string, isAccepted: boolean, isReviewOn: boolean) =>
@@ -218,7 +215,6 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     openTask(ref: TaskRef | null) {
       if (ref && ref.botId !== bot.id) openBot(ref.botId)
       panelNav.openTask(ref)
-      if (ref) harness.loadProcess(ref.botId, ref.taskId)
     },
   }
 
@@ -268,6 +264,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                   />
                 ) : (
                   <ChatView
+                    onLoadEarlier={harness.loadEarlier}
                     header={guideTabs}
                     bot={bot}
                     sidebar={sidebar}
@@ -291,15 +288,17 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                     drafts={drafts}
                     island={(decisions) => (
                       <BotIsland
+                        onLoadEarlier={harness.loadEarlier}
                         bot={bot}
                         bots={bots}
                         entries={thread.entries}
+                        historyStats={thread.historyStats}
                         tasks={thread.panel.tasks}
                         processes={thread.processes}
                         flows={thread.panel.flows}
                         isBusy={Boolean(thread.progress)}
                         isDebug={preferences.isDebug}
-                        context={thread.context}
+                        debugContext={harness.debugContext}
                         traces={thread.traces}
                         notice={notices.current}
                         onDismissNotice={notices.dismiss}

@@ -10,9 +10,10 @@ import {
   type UsageView,
 } from '../shared/usage'
 import type { Store } from './store'
-import type { UsageRun } from './types'
+import type { Task, UsageRun } from './types'
 
 const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
 
 type Unpriced = Omit<UsageRecord, 'cost'>
 
@@ -30,8 +31,8 @@ export function usageView(store: Store, priceOf: (model: string) => ModelPrice, 
   const today = calendarDay(now)
   const firstDay = today - USAGE_DAYS + 1
   // a day more than needed: the cut that counts is the calendar day in TIMEZONE, below
-  const runs = store.usageRuns(now - (USAGE_DAYS + 1) * DAY_MS).filter((run) => calendarDay(run.at) >= firstDay)
-  const { records, prices } = priceRecords(sumPerHour(store, runs), priceOf)
+  const runs = store.usageRuns(now - (USAGE_DAYS + 1) * DAY_MS)
+  const { records, prices } = priceRecords(sumPerHour(runs, firstDay), priceOf)
   const firstAt = store.firstUsageAt()
   return {
     today,
@@ -43,13 +44,20 @@ export function usageView(store: Store, priceOf: (model: string) => ModelPrice, 
   }
 }
 
-function sumPerHour(store: Store, runs: UsageRun[]): Unpriced[] {
+function sumPerHour(runs: (UsageRun & { source: UsageSource })[], firstDay: number): Unpriced[] {
   const answered = answeredBy(runs)
   const records = new Map<string, Unpriced>()
+  const hours = new Map<number, { day: number; hour: number }>()
   for (const run of runs) {
-    const day = calendarDay(run.at)
-    const hour = clockHour(run.at)
-    const source = sourceOf(store, run)
+    const bucket = Math.floor(run.at / HOUR_MS)
+    let time = hours.get(bucket)
+    if (!time) {
+      time = { day: calendarDay(run.at), hour: clockHour(run.at) }
+      hours.set(bucket, time)
+    }
+    const { day, hour } = time
+    if (day < firstDay) continue
+    const { source } = run
     const key = JSON.stringify([day, hour, run.botId, source, run.model])
     const known = records.get(key)
     const counts = { input: run.input, cached: run.cached, output: run.output }
@@ -80,9 +88,7 @@ function answeredBy(runs: UsageRun[]): Map<string, UsageRun> {
   return answered
 }
 
-function sourceOf(store: Store, run: UsageRun): UsageSource {
-  if (run.transcriptId === run.botId) return { kind: 'chat' }
-  const task = store.task(run.transcriptId)
+export function usageSource(task: Task | undefined): UsageSource {
   if (task?.source.kind === 'routine') return { kind: 'routine', name: task.title }
   if (task && task.requestedBy !== task.botId) return { kind: 'bot', from: task.requestedBy }
   return { kind: 'chat' } // a task the bot started in its chat, for the user
