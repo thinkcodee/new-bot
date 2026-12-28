@@ -1,3 +1,7 @@
+import 'package:new_bot_mobile/devices/phone_guide.dart';
+import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/storage/phone_store.dart';
+
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -17,7 +21,14 @@ import 'package:new_bot_mobile/settings/preferences.dart';
 import 'package:new_bot_mobile/theme.dart';
 
 class HomeBots extends StatefulWidget {
-  const HomeBots(this.local, this.open, this.collapsed, {super.key});
+  const HomeBots(
+    this.local,
+    this.open,
+    this.collapsed, {
+    super.key,
+    this.resume,
+  });
+  final Widget? resume;
   final PhoneRuntime local;
   final ValueChanged<Bot> open;
   final Set<String> collapsed;
@@ -132,16 +143,24 @@ class _HomeBotsState extends State<HomeBots> {
     }
   }
 
+  Future<void> _create(String key) async {
+    _close();
+    if (widget.collapsed.contains(key)) {
+      setState(() => widget.collapsed.remove(key));
+    }
+    await page<void>(context, EditBot(runtime: local, group: key));
+  }
+
   Future<void> _groupMenu(String key, String name) async {
     final s = Strings.of(context);
     final choice = await choose(context, [
       s.createBot,
-      if (key.isNotEmpty) ...[s.rename, s.deleteGroup],
+      s.rename,
+      s.deleteGroup,
     ], title: name);
     if (choice == null || !mounted) return;
     if (choice == s.createBot) {
-      widget.collapsed.remove(key);
-      await page<void>(context, EditBot(runtime: local, group: key));
+      await _create(key);
     } else if (choice == s.rename) {
       await nameGroup(context, local, key);
     } else if (await confirm(
@@ -188,149 +207,166 @@ class _HomeBotsState extends State<HomeBots> {
     return LayoutBuilder(
       builder: (context, box) {
         final extent = (box.maxWidth * .30).clamp(88.0, 119.0);
-        final canSwipe = items.length * extent <= box.maxWidth - 36;
-        return Stack(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-              child: Center(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final bot in items)
-                        SizedBox(
-                          width: extent,
-                          child: GestureDetector(
-                            onLongPress: () => _menu(bot),
-                            onHorizontalDragEnd: canSwipe
-                                ? (event) => _menu(bot)
-                                : null,
-                            child: CupertinoButton(
-                              onPressed: () => widget.open(bot),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
-                                vertical: 6,
-                              ),
-                              child: ListenableBuilder(
-                                listenable: local.phone.thread(bot),
-                                builder: (context, child) {
-                                  final thread = local.phone.thread(bot);
-                                  return Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Stack(
-                                        clipBehavior: Clip.none,
-                                        children: [
-                                          BotAvatar(bot, size: 72),
-                                          if (thread.unread > 0)
-                                            Positioned(
-                                              right: 0,
-                                              bottom: 2,
-                                              child: Unread(thread.unread),
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 9),
-                                      Text(
-                                        bot.label(s),
-                                        style: Font.body.copyWith(
-                                          fontSize: 15,
-                                          color: Palette.ink.resolveFrom(
-                                            context,
-                                          ),
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      if (thread.draft.isNotEmpty)
-                                        Text(
-                                          s.draftPreview(thread.draft),
-                                          style: Font.detail.copyWith(
-                                            color: Palette.soft.resolveFrom(
-                                              context,
-                                            ),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
+        final canSwipe = items.length * extent <= box.maxWidth - 12;
+        return Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.only(top: 8, bottom: 17),
+          margin: const EdgeInsets.fromLTRB(6, 0, 6, 5),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: Palette.ink.resolveFrom(context).withValues(alpha: .10),
+                width: 1 / MediaQuery.devicePixelRatioOf(context),
+              ),
+            ),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final bot in items)
+                  SizedBox(
+                    width: extent,
+                    child: GestureDetector(
+                      onLongPress: () => _menu(bot),
+                      onHorizontalDragEnd: canSwipe
+                          ? (event) => _menu(bot)
+                          : null,
+                      child: CupertinoButton(
+                        onPressed: () => widget.open(bot),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 6,
                         ),
-                    ],
+                        child: ListenableBuilder(
+                          listenable: local.phone.thread(bot),
+                          builder: (context, child) {
+                            final thread = local.phone.thread(bot);
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    BotAvatar(bot, size: 72),
+                                    if (thread.unread > 0)
+                                      Positioned(
+                                        right: 0,
+                                        bottom: 2,
+                                        child: Unread(thread.unread),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 9),
+                                Text(
+                                  bot.label(s),
+                                  style: Font.body.copyWith(
+                                    fontSize: 15,
+                                    color: Palette.ink.resolveFrom(context),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (thread.draft.isNotEmpty)
+                                  Text(
+                                    s.draftPreview(thread.draft),
+                                    style: Font.detail.copyWith(
+                                      color: Palette.soft.resolveFrom(context),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
+              ],
             ),
-            Positioned(
-              right: 0,
-              top: 0,
-              child: CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: () => page<void>(context, ManagePins(local)),
-                child: Icon(
-                  CupertinoIcons.ellipsis,
-                  size: 17,
-                  semanticLabel: s.managePins,
-                  color: Palette.soft.resolveFrom(context),
-                ),
-              ),
-            ),
-          ],
+          ),
         );
       },
     );
   }
 
-  Widget _heading(String key, String name) {
+  Widget _heading(String key, String name, {required bool empty}) {
+    final strings = Strings.of(context);
     final folded = widget.collapsed.contains(key);
-    final color = Palette.soft.resolveFrom(context);
-    return Row(
-      children: [
-        Expanded(
-          child: CupertinoButton(
-            onPressed: () => setState(() {
-              if (!widget.collapsed.remove(key)) widget.collapsed.add(key);
-            }),
-            padding: const EdgeInsets.only(left: 9),
-            child: Row(
-              children: [
-                Icon(
-                  folded
-                      ? CupertinoIcons.chevron_right
-                      : CupertinoIcons.chevron_down,
-                  size: 12,
-                  color: color,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Font.preview.copyWith(color: color),
+    final soft = Palette.soft.resolveFrom(context);
+    final ink = Palette.ink.resolveFrom(context);
+    final label = Text(
+      name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Font.preview.copyWith(color: soft),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(left: 9),
+      child: Row(
+        children: [
+          Expanded(
+            child: empty
+                ? Semantics(container: true, header: true, child: label)
+                : CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    alignment: Alignment.centerLeft,
+                    onPressed: () => setState(() {
+                      if (!widget.collapsed.remove(key)) {
+                        widget.collapsed.add(key);
+                      }
+                    }),
+                    child: Row(
+                      children: [
+                        Flexible(child: label),
+                        const SizedBox(width: 6),
+                        Icon(
+                          folded
+                              ? CupertinoIcons.chevron_right
+                              : CupertinoIcons.chevron_down,
+                          size: 12,
+                          color: soft,
+                        ),
+                      ],
+                    ),
                   ),
+          ),
+          if (key.isEmpty || empty)
+            Semantics(
+              container: true,
+              child: CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                onPressed: () => _create(key),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(CupertinoIcons.plus, size: 16, color: ink),
+                    const SizedBox(width: 4),
+                    Text(
+                      strings.createBot,
+                      style: Font.preview.copyWith(
+                        color: ink,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-        if (key != 'archive')
-          CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: () => _groupMenu(key, name),
-            child: Icon(
-              CupertinoIcons.ellipsis,
-              semanticLabel: '$name · ${Strings.of(context).moreActions}',
-              color: color,
-              size: 17,
+          if (key.isNotEmpty && key != 'archive')
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () => _groupMenu(key, name),
+              child: Icon(
+                CupertinoIcons.ellipsis,
+                semanticLabel: '$name · ${strings.moreActions}',
+                color: soft,
+                size: 17,
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -339,6 +375,7 @@ class _HomeBotsState extends State<HomeBots> {
     final s = Strings.of(context);
     final bots = local.bots;
     final pins = org.pins(bots);
+    final notes = local.store.latestNotes([for (final bot in bots) bot.id]);
     final groups = {...org.groups, '': s.bots, 'archive': s.archive};
     final sections = <String, List<Bot>>{};
     for (final bot in bots) {
@@ -356,39 +393,36 @@ class _HomeBotsState extends State<HomeBots> {
             padding: EdgeInsets.only(bottom: undo == null ? 16 : 74),
             children: [
               if (pins.isNotEmpty) _pins(pins),
+              ?widget.resume,
+              if (isPhoneGuideVisible) GuideReminder(local),
               for (final entry in groups.entries)
-                if (sections.containsKey(entry.key) ||
-                    entry.key != 'archive' &&
-                        (entry.key.isNotEmpty ||
-                            (sections.isEmpty && org.groups.isEmpty))) ...[
-                  _heading(entry.key, entry.value),
-                  if (!widget.collapsed.contains(entry.key)) ...[
+                if (entry.key != 'archive' ||
+                    sections.containsKey(entry.key)) ...[
+                  _heading(
+                    entry.key,
+                    entry.value,
+                    empty: !sections.containsKey(entry.key),
+                  ),
+                  if (!widget.collapsed.contains(entry.key))
                     for (final bot in sections[entry.key] ?? const <Bot>[])
                       _row(bot, entry.key == 'archive'),
-                    if (!sections.containsKey(entry.key))
-                      CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: () => page<void>(
-                          context,
-                          EditBot(runtime: local, group: entry.key),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(CupertinoIcons.add_circled, size: 19),
-                            const SizedBox(width: 7),
-                            Text(
-                              s.createBot,
-                              style: Font.body.copyWith(
-                                color: Palette.accent.resolveFrom(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
                   const SizedBox(height: 6),
                 ],
+              if (notes.isNotEmpty)
+                Section([
+                  for (final note in notes)
+                    Entry(
+                      note.text,
+                      icon: CupertinoIcons.doc_text,
+                      open: () {
+                        final bot = bots.firstWhere(
+                          (bot) => bot.id == note.bot,
+                        );
+                        final item = local.store.note(bot.id, note.seq);
+                        if (item != null) openNote(context, local, bot, item);
+                      },
+                    ),
+                ], label: s.library),
             ],
           ),
         ),

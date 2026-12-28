@@ -22,8 +22,7 @@ class LocalComposer extends StatelessWidget {
     final failure = runtime.failureBot == bot.id ? runtime.failure : null;
     return switch (failure) {
       LocalFailure.cloud => strings.cloudError,
-      LocalFailure.permission => strings.localDisabled,
-      LocalFailure.unavailable => strings.localUnavailable,
+      LocalFailure.noModel => strings.chooseBeforeSending,
       LocalFailure.tooLong => strings.localLong,
       LocalFailure.interrupted => strings.localStopped,
       LocalFailure.storage => strings.localError,
@@ -60,18 +59,7 @@ class LocalComposer extends StatelessWidget {
               semanticLabel: strings.stop,
             ),
           )
-        else ...[
-          if (runtime.ready(bot.id))
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: runtime.active == null
-                  ? () => runtime.send(bot.id, task: true)
-                  : null,
-              child: Icon(
-                CupertinoIcons.checkmark_rectangle,
-                semanticLabel: strings.shortTask,
-              ),
-            ),
+        else
           CupertinoButton(
             padding: EdgeInsets.zero,
             onPressed: runtime.active == null
@@ -83,7 +71,6 @@ class LocalComposer extends StatelessWidget {
               semanticLabel: strings.generate,
             ),
           ),
-        ],
       ],
     );
   }

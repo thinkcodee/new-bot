@@ -1,3 +1,4 @@
+import 'package:new_bot_mobile/pairing/message_context.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
 import 'package:new_bot_mobile/pairing/task_detail.dart';
@@ -56,6 +57,7 @@ class _WorkspaceState extends State<Workspace> {
       mounted &&
       generation == link.generation &&
       grant == link.session?.grant &&
+      (widget.tab != 3 || link.can('history')) &&
       link.session?.threads.containsKey(id) == true;
   @override
   void initState() {
@@ -287,6 +289,26 @@ class _WorkspaceState extends State<Workspace> {
           guard: link,
           valid: () => valid,
           actions: [
+            if (widget.tab == 3) ...[
+              CupertinoButton(
+                onPressed: () =>
+                    showConversation(context, link, id, detail, () => valid),
+                child: Text(strings.contextTitle),
+              ),
+              CupertinoButton(
+                onPressed: () {
+                  navigator.pop();
+                  if (widget.cite != null) {
+                    navigator.pop();
+                  } else {
+                    query = '';
+                    search.clear();
+                    load();
+                  }
+                },
+                child: Text(strings.contextLatest),
+              ),
+            ],
             if (kind == 'file' || kind == 'app' || widget.tab == 3)
               if (PhoneScope.of(context) case final local?)
                 CupertinoButton(

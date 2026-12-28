@@ -1,5 +1,4 @@
 import 'package:new_bot_mobile/chat/reading.dart';
-import 'package:flutter/foundation.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -7,74 +6,11 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/devices/groups.dart';
 import 'package:new_bot_mobile/runtime/accounts.dart';
 import 'package:new_bot_mobile/runtime/model_page.dart';
-import 'package:new_bot_mobile/runtime/phone_model.dart';
 import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 import 'package:new_bot_mobile/theme.dart';
-
-class PhoneSettings extends StatefulWidget {
-  const PhoneSettings({super.key, required this.runtime});
-  final PhoneRuntime runtime;
-  @override
-  State<PhoneSettings> createState() => _PhoneSettingsState();
-}
-
-class _PhoneSettingsState extends State<PhoneSettings> {
-  final available = PhoneModel.available();
-  bool failed = false;
-  void _change(VoidCallback update) {
-    try {
-      update();
-      setState(() => failed = false);
-    } on Exception {
-      setState(() => failed = true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = Strings.of(context);
-    final runtime = widget.runtime;
-    final engine = runtime.store.engine;
-    return FutureBuilder(
-      future: available,
-      builder: (context, state) => DetailPage(strings.localModel, [
-        Section([
-          Entry(
-            engine == LocalEngine.qwen
-                ? 'Qwen2.5 0.5B Instruct'
-                : strings.localModel,
-            icon: CupertinoIcons.device_phone_portrait,
-            subtitle: state.connectionState == ConnectionState.waiting
-                ? strings.connecting
-                : state.data == true
-                ? strings.localReady
-                : null,
-            trailing: Semantics(
-              label: strings.localModel,
-              child: CupertinoSwitch(
-                value: runtime.allowed,
-                onChanged: runtime.allowed || state.data == true
-                    ? (value) => _change(() => runtime.allow(value))
-                    : null,
-              ),
-            ),
-          ),
-        ]),
-        Caption(
-          engine == LocalEngine.qwen ? strings.qwenHint : strings.localHint,
-        ),
-        if (defaultTargetPlatform == TargetPlatform.android)
-          Caption(strings.androidServices),
-        if (state.connectionState == ConnectionState.done && state.data != true)
-          Caption(strings.localUnavailable),
-        if (failed) Caption(strings.localError),
-      ]),
-    );
-  }
-}
 
 class EditBot extends StatefulWidget {
   const EditBot({
@@ -104,6 +40,9 @@ class _EditBotState extends State<EditBot> {
   ({Choice? choice})? model;
   late final name = TextEditingController(text: widget.initialName);
   late final duty = TextEditingController(text: widget.profile?.duty);
+  late final address = TextEditingController(
+    text: local.store.option('address'),
+  );
   late final memory = TextEditingController(text: widget.profile?.memory);
   bool failed = false;
 
@@ -111,6 +50,7 @@ class _EditBotState extends State<EditBot> {
   void dispose() {
     name.dispose();
     duty.dispose();
+    address.dispose();
     memory.dispose();
     super.dispose();
   }
@@ -122,6 +62,7 @@ class _EditBotState extends State<EditBot> {
         name.text.trim(),
         duty.text.trim(),
         memory.text.trim(),
+        address: id == 'chief' ? address.text.trim() : null,
         style: shape,
         group: group,
         color: color,
@@ -189,6 +130,8 @@ class _EditBotState extends State<EditBot> {
         ),
         Section([
           Field(s.botName, name, placeholder: s.botNameHint, limit: 40),
+          if (id == 'chief')
+            Field(s.callMe, address, placeholder: s.callMeHint, limit: 40),
           Field(s.duty, duty, placeholder: s.dutyHint, lines: 8, limit: 1200),
           Field(
             s.memory,
@@ -215,9 +158,9 @@ class _EditBotState extends State<EditBot> {
                 direct ??
                 (choice == null
                     ? s.followMain
-                    : choice.offline
-                    ? s.localModel
-                    : choice.model),
+                    : choice.configured
+                    ? choice.model
+                    : s.noModel),
             open: () async {
               await page<void>(
                 context,
@@ -234,6 +177,7 @@ class _EditBotState extends State<EditBot> {
             },
           ),
         ]),
+        if (id == null) Caption(s.guideRoles),
         if (id == null)
           Wrap(
             alignment: WrapAlignment.center,

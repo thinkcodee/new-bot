@@ -1,3 +1,7 @@
+import 'package:new_bot_mobile/pairing/decision.dart';
+import 'package:new_bot_mobile/settings/preferences.dart';
+import 'package:new_bot_mobile/chat/conversation_search.dart';
+import 'package:new_bot_mobile/handoff/handoff_page.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
@@ -35,6 +39,8 @@ class Activity extends StatefulWidget {
 
 class _ActivityState extends State<Activity> {
   _Filter filter = _Filter.all;
+  int receipts = 40;
+  final expanded = <(String, String, String)>{};
   @override
   Widget build(BuildContext context) {
     final s = Strings.of(context);
@@ -42,6 +48,8 @@ class _ActivityState extends State<Activity> {
     return ListenableBuilder(
       listenable: Listenable.merge([widget.jobs, ...widget.links]),
       builder: (context, _) {
+        var count = 0;
+        final unavailable = <Widget>[];
         final decisions = <Widget>[],
             running = <Widget>[],
             finished = <Widget>[];
@@ -67,33 +75,62 @@ class _ActivityState extends State<Activity> {
             );
           }
         }
-        for (final bot in bots.values) {
-          for (final job in widget.jobs?.forBot(bot.id) ?? const <Handoff>[]) {
-            final task = job.task;
-            if (task != null) {
-              received.add((
-                job.target.pin,
-                job.target.grant,
-                job.target.bot,
-                task.id,
-              ));
-            }
-            final status = task == null
-                ? s.handoffCheck
-                : progressLabel(s, task);
-            (isPending(job) ? running : finished).add(
-              row(
-                bot,
-                job.text,
-                '$status · ${job.target.label}',
-                () => widget.openLocal(bot),
-              ),
-            );
+        final requests = <Widget>[];
+        final saved = widget.jobs == null
+            ? <Handoff>[]
+            : local.store.handoffs.recent(limit: receipts + 1);
+        for (final job in saved.take(receipts)) {
+          final bot = bots[job.origin];
+          if (bot == null) continue;
+          final task = job.task;
+          if (task != null) {
+            received.add((
+              job.target.pin,
+              job.target.grant,
+              job.target.bot,
+              task.id,
+            ));
           }
+          final status = task == null ? s.handoffCheck : progressLabel(s, task);
+          requests.add(
+            row(
+              bot,
+              job.task?.title ?? job.text,
+              widget.jobs?.follows(job) == false
+                  ? s.unfollowed
+                  : '$status · ${job.target.label}',
+              () =>
+                  page<void>(context, ReceiptPage(widget.jobs!, job.operation)),
+            ),
+          );
+        }
+        if (saved.length > receipts) {
+          requests.add(
+            Entry(
+              s.olderJobs,
+              icon: CupertinoIcons.clock,
+              open: () => setState(() => receipts += 40),
+            ),
+          );
         }
         for (final link in widget.links) {
           final device = link.computer, session = link.session;
-          if (device == null || session == null || !link.can('read')) continue;
+          if (device == null) continue;
+          if (session == null || !link.can('read')) {
+            unavailable.add(
+              Entry(
+                device.label(s),
+                subtitle: link.problem != null
+                    ? s.offline
+                    : device.isOnline
+                    ? s.noAccess
+                    : s.connecting,
+                icon: CupertinoIcons.desktopcomputer,
+                open: () => widget.select(device),
+              ),
+            );
+            continue;
+          }
           for (final item in session.threads.entries) {
             final bot = link.bot(item.key);
             final source = '${device.label(s)} · ${bot.label(s)}';
@@ -106,15 +143,43 @@ class _ActivityState extends State<Activity> {
               questions: questions,
             );
             final thread = item.value;
-            if (thread.questions.isNotEmpty) {
+            final key = (device.id, session.grant, bot.id);
+            final questions = thread.questions;
+            count += questions.length;
+            if (questions.isNotEmpty) {
               decisions.add(
-                row(
-                  bot,
-                  thread.questions.first.text,
-                  source,
-                  () => chat(questions: true),
+                Entry(
+                  bot.label(s),
+                  leading: BotAvatar(bot, size: 34),
+                  subtitle: device.label(s),
+                  hint: '${questions.length}',
+                  open: questions.length == 1
+                      ? () => page<void>(
+                          context,
+                          DecisionPage(link, bot.id, questions.single),
+                        )
+                      : () => setState(() {
+                          if (!expanded.add(key)) expanded.remove(key);
+                        }),
                 ),
               );
+              if (questions.length == 1 || expanded.contains(key)) {
+                for (final question in questions) {
+                  decisions.add(
+                    Entry(
+                      question.text,
+                      icon: CupertinoIcons.chat_bubble,
+                      open: () {
+                        if (link.session?.grant != session.grant) return;
+                        page<void>(
+                          context,
+                          DecisionPage(link, bot.id, question),
+                        );
+                      },
+                    ),
+                  );
+                }
+              }
             }
             for (final task in thread.tasks) {
               if (received.contains((
@@ -131,7 +196,7 @@ class _ActivityState extends State<Activity> {
                 row(bot, task.title, '${progressLabel(s, task)} · $source', () {
                   if (link.session?.grant != session.grant) return;
                   if (link.can('history')) {
-                    openTask(context, link, bot.id, task.id);
+                    openTask(context, link, bot.id, task.id, jobs: widget.jobs);
                   } else {
                     chat();
                   }
@@ -148,7 +213,16 @@ class _ActivityState extends State<Activity> {
                 bot,
                 task.text,
                 '${s.remoteDone} · ${s.phone} · ${bot.label(s)}',
-                () => page<void>(context, Reader(bot.label(s), task.text)),
+                () => page<bool>(
+                  context,
+                  MessageContext(
+                    local,
+                    bot,
+                    task.seq,
+                    widget.jobs,
+                    latest: false,
+                  ),
+                ),
               ),
             );
           }
@@ -157,17 +231,34 @@ class _ActivityState extends State<Activity> {
           if (filter != _Filter.tasks && decisions.isNotEmpty)
             Section(
               decisions,
-              label: filter == _Filter.all ? s.waitingForYou : null,
+              label: filter == _Filter.all
+                  ? '${s.waitingForYou} · $count'
+                  : null,
               inset: 60,
             ),
           if (filter != _Filter.decisions) ...[
-            if (running.isNotEmpty) Section(running, inset: 60),
-            if (finished.isNotEmpty) Section(finished, inset: 60),
+            if (requests.isNotEmpty)
+              Section(requests, label: s.phoneJobs, inset: 60),
+            if (running.isNotEmpty)
+              Section(running, label: s.remoteRunning, inset: 60),
+            if (finished.isNotEmpty)
+              Section(finished, label: s.taskFinished, inset: 60),
           ],
         ];
         return Column(
           children: [
-            PageTitle(s.recent),
+            PageTitle(
+              s.recent,
+              trailing: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => page<void>(context, const Alerts()),
+                child: Icon(
+                  CupertinoIcons.bell,
+                  color: Palette.ink.resolveFrom(context),
+                  semanticLabel: s.notifications,
+                ),
+              ),
+            ),
             Expanded(
               child: ListView(
                 key: const PageStorageKey('activity'),
@@ -219,6 +310,8 @@ class _ActivityState extends State<Activity> {
                       ),
                     ),
                   ...visible,
+                  if (unavailable.isNotEmpty)
+                    Section(unavailable, label: s.pendingSync),
                 ],
               ),
             ),

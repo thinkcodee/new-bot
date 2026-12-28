@@ -72,8 +72,22 @@ void main() {
     receive(message(1, 'first'));
     receive(message(2, 'middle'));
     receive(message(3, 'changed'));
-    receive((id: 'other', sequence: 1, text: 'duplicate', isUser: false));
-    receive((id: 'm1', sequence: 4, text: 'duplicate', isUser: false));
+    receive((
+      id: 'other',
+      sequence: 1,
+      text: 'duplicate',
+      isUser: false,
+      at: null,
+      model: null,
+    ));
+    receive((
+      id: 'm1',
+      sequence: 4,
+      text: 'duplicate',
+      isUser: false,
+      at: null,
+      model: null,
+    ));
     earlier.receiver(Bot.secretary)(message(1, 'other bot'));
     final chat = first.thread(Bot.chief);
     expect(chat.history.map((item) => item.text), ['first', 'middle', 'last']);
@@ -103,5 +117,11 @@ void main() {
   });
 }
 
-Message message(int sequence, String text) =>
-    (id: 'm$sequence', sequence: sequence, text: text, isUser: false);
+Message message(int sequence, String text) => (
+  id: 'm$sequence',
+  sequence: sequence,
+  text: text,
+  isUser: false,
+  at: null,
+  model: null,
+);

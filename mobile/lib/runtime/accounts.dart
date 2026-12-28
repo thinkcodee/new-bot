@@ -26,9 +26,9 @@ enum Service {
 
 final class Choice {
   const Choice(this.account, this.model);
-  const Choice.local() : this('', '');
+  const Choice.unset() : this('', '');
   final String account, model;
-  bool get offline => account.isEmpty;
+  bool get configured => account.isNotEmpty;
   List<String> encode() => [account, model];
   static Choice read(Object? value) => switch (value) {
     [String id, String model] => Choice(id, model),
@@ -128,7 +128,7 @@ final class ModelBook {
       .firstOrNull;
   bool get search => _search && deepseek != null;
   Choice? choice(String? bot) => _choices[bot ?? ''];
-  Choice get main => choice(null) ?? const Choice.local();
+  Choice get main => choice(null) ?? const Choice.unset();
   String? legacy(String id) {
     final value = store.option('online/$id');
     return value == null || value.isEmpty ? null : value;
@@ -140,7 +140,7 @@ final class ModelBook {
     final direct = legacy(id);
     if (direct != null) return direct;
     final current = choice(id) ?? main;
-    return current.offline
+    return !current.configured
         ? null
         : '${current.model} · ${account(current).url}';
   }
@@ -149,6 +149,7 @@ final class ModelBook {
     final direct = legacy(id);
     if (direct != null) return Online.load(id, direct);
     final current = choice(id) ?? main;
+    if (!current.configured) throw const FormatException();
     return account(current).open(current.model);
   }
 
@@ -182,7 +183,7 @@ final class ModelBook {
   void select(String? bot, Choice? value, {void Function(String)? save}) {
     if (bot != null && legacy(bot) != null) throw const FormatException();
     if (value != null &&
-        !value.offline &&
+        value.configured &&
         !_accounts.any(
           (entry) =>
               entry.id == value.account && entry.models.contains(value.model),
@@ -196,7 +197,7 @@ final class ModelBook {
 
   Future<void> removeLegacy(String bot) async {
     if (legacy(bot) == null) return;
-    _commit(_accounts, {..._choices, bot: const Choice.local()}, _search);
+    _commit(_accounts, {..._choices, bot: const Choice.unset()}, _search);
     await Online.vault.delete(key: 'provider.$bot');
     store.setOption('online/$bot', '');
     changed();
@@ -272,7 +273,7 @@ final class ModelBook {
   Future<void> disconnect(Account account) async {
     final choices = {..._choices};
     choices.updateAll(
-      (_, value) => value.account == account.id ? const Choice.local() : value,
+      (_, value) => value.account == account.id ? const Choice.unset() : value,
     );
     _commit(
       [..._accounts]..remove(account),

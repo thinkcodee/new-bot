@@ -108,7 +108,7 @@ void main() {
         ..finished = true;
       final store = PhoneStore.open(':memory:');
       addTearDown(store.close);
-      final runtime = PhoneRuntime(store, (prompt) => const Stream.empty());
+      final runtime = PhoneRuntime(store);
       addTearDown(runtime.dispose);
       final link = ComputerLink(host);
       addTearDown(link.dispose);
@@ -140,8 +140,12 @@ void main() {
       await tester.enterText(find.byType(EditableText).last, 'Approved text');
       await tester.pumpAndSettle();
       expect(host.actions, isEmpty);
-      await tester.ensureVisible(find.text('Confirm task'));
-      await tester.tap(find.text('Confirm task'));
+      await tester.ensureVisible(find.text('Review task'));
+      await tester.tap(find.text('Review task'));
+      await tester.pumpAndSettle();
+      expect(host.actions, isEmpty);
+      expect(find.textContaining('Approved text'), findsWidgets);
+      await tester.tap(find.text('Confirm task').last);
       await tester.pumpAndSettle();
       expect(host.actions.first['text'], 'Approved text');
       expect(host.actions.first.toString(), isNot(contains('Private draft')));
@@ -238,4 +242,44 @@ void main() {
       expect(host.actions, hasLength(before));
     },
   );
+
+  test('Pausing issues no stop or retry and only lookup can resume the original receipt', () async {
+    final store = PhoneStore.open(':memory:');
+    addTearDown(store.close);
+    final host = Host()..lost = false;
+    final link = ComputerLink(host, store: store);
+    addTearDown(link.dispose);
+    await link.pair(invite);
+    final data = update('tracking', 'Main');
+    data.session!.permissions.addAll(['handoff', 'stopTask']);
+    host.feeds.last.add(data);
+    await Future<void>.delayed(Duration.zero);
+    final jobs = Handoffs(store.handoffs, [link]);
+    addTearDown(jobs.dispose);
+    final id = operationId();
+    await jobs.submit(
+      id,
+      'chief',
+      jobs.targets.single,
+      'Reviewed excerpt',
+      selected: {'doc.txt': 'excerpt'},
+    );
+    final item = jobs.receipt(id)!;
+    jobs.follow(item, false);
+    host.finished = true;
+    await jobs.refresh();
+    await jobs.stop(item);
+    await jobs.recheck(item);
+    expect(host.actions.map((call) => call['kind']), ['handoff', 'lookup']);
+    expect(jobs.receipt(id)?.task?.status, 'running');
+    jobs.follow(item, true);
+    await jobs.refresh();
+    expect(host.actions.map((call) => call['kind']), [
+      'handoff',
+      'lookup',
+      'lookup',
+    ]);
+    expect(jobs.receipt(id)?.task?.status, 'done');
+    expect(jobs.excerpts(id), {'doc.txt': 'excerpt'});
+  });
 }

@@ -28,7 +28,7 @@ void main() {
         tester.platformDispatcher.clearAllTestValues();
       });
       app.main();
-      await tester.pumpAndSettle();
+      await enterPhone(tester);
       final title = tester.renderObject<RenderParagraph>(find.text('NewBot'));
       expect(title.didExceedMaxLines, isFalse);
       final device = tester.renderObject<RenderParagraph>(
@@ -70,7 +70,7 @@ void main() {
     'The local composer leaves the refusal visible above the keyboard',
     (tester) async {
       app.main();
-      await tester.pumpAndSettle();
+      await enterPhone(tester);
       await tester.tap(find.text('Main bot'));
       await tester.pumpAndSettle();
       await writeDraft(tester);
@@ -82,7 +82,7 @@ void main() {
         find.bySemanticsLabel('Hide keyboard').hitTestable(),
         findsOneWidget,
       );
-      final notice = find.textContaining('Enable the on-device');
+      final notice = find.textContaining('Choose a model from +');
       expect(notice, findsOneWidget);
       final viewport = find.ancestor(
         of: notice,
@@ -108,7 +108,7 @@ void main() {
   );
 
   testWidgets(
-    'A remote reply keeps the quote, recipient and send button above the keyboard',
+    'Remote tools show the recipient and leave room for quoting and sending',
     (tester) async {
       final transport = TestTransport();
       final store = PhoneStore.open(':memory:');
@@ -129,19 +129,26 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('More actions').last);
+      await tester.pumpAndSettle();
+      expect(find.text('example.org'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
       await tester.longPress(find.text('Earlier message'));
       await tester.pumpAndSettle();
+      expect(find.text('Share'), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
       await tester.tap(find.text('Quote'));
       await tester.pumpAndSettle();
       await writeDraft(tester);
-      expect(find.text('example.org').hitTestable(), findsOneWidget);
+      expect(find.text('example.org'), findsNothing);
       expect(find.text('Cancel').hitTestable(), findsOneWidget);
       transport.error = Problem.offline;
       await tester.tap(find.bySemanticsLabel('Send'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(transport.actions.single['quote'], 1);
-      expect(find.text('example.org').hitTestable(), findsOneWidget);
+      expect(find.text('example.org'), findsNothing);
       expect(find.bySemanticsLabel('Send').hitTestable(), findsOneWidget);
       expect(find.text(draft), findsOneWidget);
     },

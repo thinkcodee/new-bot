@@ -71,6 +71,61 @@ Future<String> readFile(XFile file) async {
   return data;
 }
 
+typedef Excerpt = ({String name, String text, int bytes, bool photo});
+Future<Excerpt?> handoffMaterial(BuildContext context, bool photo) async {
+  final s = Strings.of(context);
+  try {
+    final file = photo
+        ? await ImagePicker().pickImage(
+            source: ImageSource.gallery,
+            maxWidth: 1600,
+            maxHeight: 1600,
+            imageQuality: 85,
+          )
+        : await openFile();
+    if (file == null || !context.mounted) return null;
+    final size = await file.length();
+    if (size > 8000000) throw const FormatException();
+    var value = '';
+    if (photo) {
+      final bytes = await file.readAsBytes();
+      if (!context.mounted ||
+          !await confirm(
+            context,
+            s.pickPhoto,
+            s.imageExcerpt,
+            preview: Image.memory(bytes, cacheWidth: 640, height: 180),
+          )) {
+        return null;
+      }
+    } else {
+      value = await readFile(file);
+      if (value.length > 500000 || value.trim().isEmpty) {
+        throw const FormatException();
+      }
+    }
+    while (true) {
+      if (!context.mounted) return null;
+      final text = await revise(
+        context,
+        file.name,
+        value,
+        help: photo ? s.imageExcerpt : s.textExcerpt,
+        action: s.useDraft,
+      );
+      if (text == null || text.trim().isEmpty) return null;
+      if (text.trim().length <= 2000) {
+        return (name: file.name, text: text.trim(), bytes: size, photo: photo);
+      }
+      value = text;
+      if (context.mounted) await notice(context, s.documentLong);
+    }
+  } on Object {
+    if (context.mounted) await notice(context, s.cannotRead);
+  }
+  return null;
+}
+
 Future<void> importFile(
   BuildContext context,
   PhoneRuntime runtime,
@@ -263,7 +318,7 @@ Future<void> quoteOnPhone(
     context,
     strings.bringToPhone,
     text,
-    help: '$label · ${local.recipient(id) ?? strings.localModel}',
+    help: '$label · ${local.recipient(id) ?? strings.noModel}',
     action: strings.useDraft,
     guard: guard,
     valid: valid,

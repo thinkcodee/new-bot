@@ -6,13 +6,16 @@ import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
+import 'test_service.dart';
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
     'A new bot saves its own profile, keeps a refused draft and can complete a short task',
     (tester) async {
       final store = PhoneStore.open(':memory:');
       addTearDown(store.close);
-      final local = PhoneRuntime(store, (prompt) => Stream.value('Result'));
+      final local = PhoneRuntime(store);
       addTearDown(local.dispose);
       await tester.pumpWidget(
         PhoneScope(
@@ -33,12 +36,16 @@ void main() {
       await press('Editor');
       await tester.enterText(find.byType(EditableText), 'Outline');
       await press('Send');
-      expect(find.textContaining('Enable the on-device'), findsOneWidget);
+      expect(find.textContaining('Choose a model from +'), findsOneWidget);
       expect(store.bots.last.draft, 'Outline');
-      local.allow(true);
+      await connectService(local, reply: 'Result');
       await tester.pumpAndSettle();
-      await press('Run short task');
+      await press('More actions');
+      await tester.tap(find.text('Run short task'));
+      await tester.pumpAndSettle();
       expect(find.text('Result'), findsOneWidget);
+      expect(find.textContaining(' · test-model'), findsOneWidget);
+      expect(find.textContaining('https://'), findsNothing);
       expect(store.bots.last.memory, 'Local memory');
       expect(store.bots.last.draft, isEmpty);
     },

@@ -4,7 +4,6 @@ import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/accounts.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
-import 'package:new_bot_mobile/runtime/phone_settings.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/settings/services.dart';
 import 'package:new_bot_mobile/theme.dart';
@@ -31,7 +30,7 @@ class ModelPage extends StatelessWidget {
       final direct = bot == null ? null : book.legacy(bot);
       Future<void> pick(Choice? choice) async {
         final target = choice ?? book.main;
-        if (!target.offline &&
+        if (target.configured &&
             !await confirm(
               context,
               main ? s.setMain : s.enableModel,
@@ -101,28 +100,16 @@ class ModelPage extends StatelessWidget {
           ]),
           Caption(s.oldHint),
         ] else ...[
-          Section([
-            if (!main)
-              option(
-                s.followMain,
-                null,
-                detail: book.main.offline ? s.localModel : book.main.model,
-              ),
-            if (runtime.allowed || book.accounts.isNotEmpty)
-              option(
-                s.localModel,
-                const Choice.local(),
-                detail: runtime.allowed ? s.enabled : s.inactive,
-              ),
-          ]),
-          if (!runtime.allowed)
+          if (!main || selected != null && selected.configured)
             Section([
-              Entry(
-                s.localSetup,
-                icon: CupertinoIcons.device_phone_portrait,
-                open: () =>
-                    page<void>(context, PhoneSettings(runtime: runtime)),
-              ),
+              if (!main)
+                option(
+                  s.followMain,
+                  null,
+                  detail: book.main.configured ? book.main.model : s.noModel,
+                ),
+              if (selected != null && selected.configured)
+                option(s.pauseModel, const Choice.unset()),
             ]),
           for (final account in book.accounts)
             Section([

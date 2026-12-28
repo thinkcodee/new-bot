@@ -20,7 +20,25 @@ final class Handoffs extends ChangeNotifier {
   bool _disposed = false;
   Timer? _timer;
 
-  List<Handoff> forBot(String bot) => _store.forBot(bot);
+  List<Handoff> forBot(String bot, {int limit = 40}) =>
+      _store.forBot(bot, limit: limit);
+  Map<String, String> excerpts(String operation) => _store.excerpts(operation);
+  int? updated(String operation) => _store.updated(operation);
+  Handoff? receipt(String operation) => _store.receipt(operation);
+  ComputerLink? original(Handoff item) =>
+      links.where((link) => link.computer?.id == item.target.pin).firstOrNull;
+  bool linked(Handoff item) => _store.linked(item);
+  Future<void> recheck(Handoff item) async {
+    if (!follows(item) || !isPending(item) || busy(item)) return;
+    final link = original(item);
+    if (link == null) return;
+    if (link.session == null) {
+      if (link.canReconnect) link.reconnect();
+    } else if (linkFor(item) == link) {
+      await _run(item, 'lookup');
+    }
+  }
+
   List<Target> get targets => [
     for (final link in links)
       if (link.session case final session?
@@ -52,6 +70,14 @@ final class Handoffs extends ChangeNotifier {
       .firstOrNull;
 
   ComputerLink? linkFor(Handoff item) => _find(item.target);
+  bool follows(Handoff item) => _store.follows(item.operation);
+  void follow(Handoff item, bool enabled) {
+    if (!isPending(item)) return;
+    _store.follow(item.operation, enabled);
+    if (enabled) _missing.remove(item.operation);
+    _changed();
+  }
+
   bool missing(Handoff item) => _missing.contains(item.operation);
   bool busy(Handoff item) => _working.contains(item.operation);
   bool failed(Handoff item) => _errors.contains(item.operation);
@@ -85,6 +111,7 @@ final class Handoffs extends ChangeNotifier {
     Target target,
     String text, {
     int? anchor,
+    Map<String, String> selected = const {},
   }) async {
     if (_working.contains(operation)) return;
     if (!targets.contains(target) ||
@@ -93,16 +120,31 @@ final class Handoffs extends ChangeNotifier {
         text.length > 2000) {
       throw Problem.invalid;
     }
-    if (!_store.insert(operation, origin, target, text, anchor: anchor)) {
-      if (forBot(origin).any((row) => row.operation == operation)) return;
+    if (!_store.insert(
+      operation,
+      origin,
+      target,
+      text,
+      anchor: anchor,
+      selected: selected,
+    )) {
+      final saved = receipt(operation);
+      if (saved != null &&
+          saved.origin == origin &&
+          saved.text == text &&
+          saved.target == target) {
+        return;
+      }
       throw Problem.invalid;
     }
-    final item = forBot(origin).firstWhere((row) => row.operation == operation);
+    final item = receipt(operation);
+    if (item == null) throw Problem.invalid;
     await _run(item, 'handoff');
   }
 
   Future<void> retry(Handoff item) async {
-    if (!missing(item) ||
+    if (!follows(item) ||
+        !missing(item) ||
         item.task != null ||
         linkFor(item)?.session?.recipient == null) {
       return;
@@ -111,7 +153,8 @@ final class Handoffs extends ChangeNotifier {
   }
 
   Future<void> stop(Handoff item) async {
-    if (!isPending(item) ||
+    if (!follows(item) ||
+        !isPending(item) ||
         item.task == null ||
         linkFor(item)?.session?.permissions.contains('stopTask') != true) {
       return;
@@ -128,12 +171,19 @@ final class Handoffs extends ChangeNotifier {
   }
 
   Future<void> _run(Handoff item, String kind) async {
+    if (!follows(item)) return;
     final link = linkFor(item);
     final operation = item.operation;
     if (link == null || link.acting || !_working.add(operation)) {
       _changed();
       return;
     }
+    final generation = link.generation;
+    bool valid() =>
+        !_disposed &&
+        link.generation == generation &&
+        linkFor(item) == link &&
+        follows(item);
     try {
       _missing.remove(operation);
       if (kind == 'stopTask') _store.stopping(operation);
@@ -147,14 +197,14 @@ final class Handoffs extends ChangeNotifier {
           } else if (item.task case final task?)
             'taskId': task.id,
         });
-        if (answer is! Accepted || _disposed || linkFor(item) != link) return;
+        if (answer is! Accepted || !valid()) return;
       }
       final response = await link.act({
         'kind': 'lookup',
         'botId': item.target.bot,
         'operation': operation,
       });
-      if (_disposed || linkFor(item) != link) return;
+      if (!valid()) return;
       if (response is! Receipt || response.operation != operation) {
         throw Problem.invalid;
       }

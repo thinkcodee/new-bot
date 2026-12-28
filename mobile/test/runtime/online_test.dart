@@ -1,84 +1,13 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:new_bot_mobile/runtime/online.dart';
 
-// Exercise the same request writer, status handling, and stream reader used by
-// the phone. No real key, TLS connection, or external service is involved.
-class _Headers implements HttpHeaders {
-  final values = <String, Object>{};
-  @override
-  ContentType? contentType;
-  @override
-  void set(String name, Object value, {bool preserveHeaderCase = false}) =>
-      values[name] = value;
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Response extends Stream<List<int>> implements HttpClientResponse {
-  _Response(this.statusCode, this.body);
-  @override
-  final int statusCode;
-  final String body;
-  @override
-  StreamSubscription<List<int>> listen(
-    void Function(List<int>)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => Stream.value(utf8.encode(body)).listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Request implements HttpClientRequest {
-  _Request(this.method, this.uri, this.response);
-  @override
-  final String method;
-  @override
-  final Uri uri;
-  final _Response response;
-  @override
-  final _Headers headers = _Headers();
-  @override
-  bool followRedirects = true;
-  String body = '';
-  @override
-  void add(List<int> data) => body += utf8.decode(data);
-  @override
-  Future<HttpClientResponse> close() async => response;
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Client implements HttpClient {
-  final requests = <_Request>[];
-  late _Response response;
-  @override
-  Duration? connectionTimeout;
-  @override
-  Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    final request = _Request(method, url, response);
-    requests.add(request);
-    return request;
-  }
-
-  @override
-  void close({bool force = false}) {}
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+import 'test_service.dart';
 
 void main() {
-  final client = _Client();
+  final client = TestClient();
   const key = 'test-only-secret';
   setUp(() => client.requests.clear());
   for (final api in Api.values) {
@@ -91,7 +20,7 @@ void main() {
           key,
           api,
         );
-        client.response = _Response(
+        client.response = TestResponse(
           200,
           '{"data":[{"id":"bot"},{"id":"bot"},{"id":"$key"}]}',
         );
@@ -111,7 +40,7 @@ void main() {
             '{"type":"response.completed","response":{}}',
           ],
         };
-        client.response = _Response(
+        client.response = TestResponse(
           200,
           lines.map((line) => 'data: $line\n\n').join(),
         );
@@ -140,7 +69,7 @@ void main() {
   test(
     'No redirects, retries or fallbacks on a failed test',
     () => HttpOverrides.runZoned(() async {
-      client.response = _Response(307, '');
+      client.response = TestResponse(307, '');
       final model = Online(
         'https://example.test/v1/chat/completions',
         'a',
@@ -156,7 +85,7 @@ void main() {
   test(
     'Search is restricted to the official DeepSeek endpoint and explicit query',
     () => HttpOverrides.runZoned(() async {
-      client.response = _Response(
+      client.response = TestResponse(
         200,
         '{"results":[{"title":"Title","url":"https://example.com","summary":"Hit"},{"title":"Bad","url":"file:///local"}]}',
       );

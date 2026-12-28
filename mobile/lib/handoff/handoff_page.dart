@@ -1,3 +1,8 @@
+import 'package:new_bot_mobile/devices/bot_avatar.dart';
+import 'package:new_bot_mobile/devices/device.dart';
+import 'package:new_bot_mobile/chat/conversation_search.dart';
+import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/pairing/task_detail.dart';
@@ -10,6 +15,8 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 
 import 'package:new_bot_mobile/storage/phone_store.dart';
 import 'package:new_bot_mobile/theme.dart';
+
+part 'receipt.dart';
 
 void openHandoff(
   BuildContext context,
@@ -54,6 +61,7 @@ class _ConfirmationState extends State<_Confirmation> {
   late final input = TextEditingController(text: widget.text);
   Target? selected;
   bool sending = false;
+  bool picking = false;
   bool failed = false;
 
   @override
@@ -62,208 +70,249 @@ class _ConfirmationState extends State<_Confirmation> {
     super.dispose();
   }
 
-  Future<void> _submit(Target target) async {
-    if (sending) return;
+  final materials = <Excerpt>[];
+  final skipped = <int>{};
+  String get body => [
+    input.text.trim(),
+    for (final (index, item) in materials.indexed)
+      if (!skipped.contains(index)) item.text,
+  ].join('\n\n');
+
+  Future<void> pick(bool photo) async {
+    if (sending || picking || materials.length >= 4) return;
+    setState(() => picking = true);
+    final result = await handoffMaterial(context, photo);
+    if (!mounted) return;
+    setState(() {
+      if (result != null) materials.add(result);
+      picking = false;
+    });
+  }
+
+  Future<void> edit(int index) async {
+    final item = materials[index];
+    final s = Strings.of(context);
+    final choice = await choose(context, [
+      s.selectText,
+      s.removeItem,
+    ], title: item.name);
+    if (!mounted || choice == null) return;
+    if (choice == s.removeItem) {
+      setState(() {
+        materials.removeAt(index);
+        final updated = [
+          for (final number in skipped)
+            if (number != index) number > index ? number - 1 : number,
+        ];
+        skipped
+          ..clear()
+          ..addAll(updated);
+      });
+      return;
+    }
+    final text = await revise(
+      context,
+      item.name,
+      item.text,
+      help: item.photo ? s.imageExcerpt : s.textExcerpt,
+    );
+    if (!mounted || text == null || text.trim().isEmpty) return;
+    setState(
+      () => materials[index] = (
+        name: item.name,
+        text: text.trim(),
+        bytes: item.bytes,
+        photo: item.photo,
+      ),
+    );
+  }
+
+  Future<void> submit(Target target) async {
+    if (sending || picking) return;
+    final s = Strings.of(context);
+    final approved = body;
+    final included = {
+      for (final (index, item) in materials.indexed)
+        if (!skipped.contains(index)) '${index + 1}. ${item.name}': item.text,
+    };
+    final service = widget.service;
+    final link = service.links
+        .where((item) => item.computer?.id == target.pin)
+        .firstOrNull;
+    if (link == null) return;
+    final generation = link.generation;
+    bool valid() =>
+        mounted &&
+        link.generation == generation &&
+        service.targets.contains(target);
     setState(() => sending = true);
+    FocusScope.of(context).unfocus();
     try {
-      await widget.service.submit(
+      if (!await confirm(
+            context,
+            s.handoffSend,
+            [
+              target.label,
+              if (included.isNotEmpty) included.keys.join('\n'),
+              approved,
+              s.handoffHelp,
+            ].join('\n\n'),
+            guard: service,
+            valid: valid,
+          ) ||
+          !valid()) {
+        return;
+      }
+      await service.submit(
         operation,
         widget.origin,
         target,
-        input.text,
+        approved,
         anchor: widget.anchor,
+        selected: included,
       );
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        CupertinoPageRoute<void>(
+          builder: (_) => ReceiptPage(service, operation),
+        ),
+      );
     } on Exception {
-      if (mounted) {
-        setState(() {
-          failed = true;
-          sending = false;
-        });
-      }
+      if (mounted) setState(() => failed = true);
+    } finally {
+      if (mounted) setState(() => sending = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final strings = Strings.of(context);
+    final s = Strings.of(context);
     return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(middle: Text(strings.handoff)),
+      navigationBar: CupertinoNavigationBar(middle: Text(s.handoff)),
+      backgroundColor: Palette.side.resolveFrom(context),
       child: SafeArea(
         child: ListenableBuilder(
           listenable: widget.service,
-          builder: (context, child) {
+          builder: (context, _) {
             final targets = widget.service.targets;
             final target = selected;
+            final available = widget.service.links
+                .where(
+                  (item) =>
+                      item.computer == null && !item.needsUnlock && !item.busy,
+                )
+                .firstOrNull;
+            final locked = sending || picking;
             final valid =
                 target != null &&
                 targets.contains(target) &&
                 input.text.trim().isNotEmpty &&
-                input.text.length <= 2000;
+                body.length <= 2000;
             return ListView(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               children: [
-                Text(strings.handoffTarget, style: Font.name),
-                if (targets.isEmpty)
-                  Text(strings.handoffOffline, style: Font.preview),
-                for (final option in targets)
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    onPressed: sending
-                        ? null
-                        : () => setState(() => selected = option),
-                    child: Row(
-                      children: [
-                        Icon(
-                          option == target
-                              ? CupertinoIcons.checkmark_circle_fill
-                              : CupertinoIcons.circle,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(child: Text(option.label, style: Font.body)),
-                      ],
+                if (widget.repeat) Caption(s.handoffNew),
+                Section([
+                  if (targets.isEmpty) ...[
+                    Entry(
+                      s.handoffTarget,
+                      subtitle: s.handoffOffline,
+                      icon: CupertinoIcons.desktopcomputer,
                     ),
-                  ),
-                const SizedBox(height: 12),
+                    if (available != null)
+                      Entry(
+                        s.connectComputer,
+                        icon: CupertinoIcons.plus,
+                        open: locked
+                            ? null
+                            : () => page<Device>(
+                                context,
+                                ConnectPage(link: available),
+                              ),
+                      ),
+                  ],
+                  for (final option in targets)
+                    Entry(
+                      option.label,
+                      leading: BotAvatar(Bot(option.bot, ''), size: 34),
+                      trailing: Icon(
+                        option == target
+                            ? CupertinoIcons.checkmark_circle_fill
+                            : CupertinoIcons.circle,
+                        color: Palette.accent.resolveFrom(context),
+                      ),
+                      open: locked
+                          ? null
+                          : () => setState(() => selected = option),
+                    ),
+                ], label: s.selectTarget),
+                Caption(s.requestTask),
                 CupertinoTextField(
                   decoration: fieldSurface(context),
                   controller: input,
-                  placeholder: strings.handoff,
-                  maxLength: 2000,
-                  minLines: 1,
+                  placeholder: s.handoff,
+                  minLines: 3,
                   maxLines: 9,
-                  enabled: !sending,
-                  onChanged: (_) => setState(() {}),
-                  padding: const EdgeInsets.all(12),
+                  enabled: !locked,
+                  onChanged: (_) => setState(() => {}),
+                  padding: const EdgeInsets.all(14),
                 ),
-                const SizedBox(height: 12),
-                if (widget.repeat) Text(strings.handoffNew, style: Font.name),
-                Text(strings.handoffHelp, style: Font.preview),
-                if (failed) Text(strings.remoteFailure, style: Font.body),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
+                Section([
+                  for (final (index, item) in materials.indexed)
+                    Entry(
+                      item.name,
+                      subtitle:
+                          '${(item.bytes / 1024).ceil()} KB · ${item.text}',
+                      leading: CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: locked
+                            ? null
+                            : () => setState(() {
+                                if (!skipped.add(index)) skipped.remove(index);
+                              }),
+                        child: Icon(
+                          skipped.contains(index)
+                              ? CupertinoIcons.circle
+                              : CupertinoIcons.checkmark_circle,
+                        ),
+                      ),
+                      open: locked ? null : () => edit(index),
+                    ),
+                  if (picking)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: CupertinoActivityIndicator(),
+                    )
+                  else if (materials.length < 4) ...[
+                    Entry(
+                      s.selectDocument,
+                      icon: CupertinoIcons.doc_text,
+                      open: locked ? null : () => pick(false),
+                    ),
+                    Entry(
+                      s.pickPhoto,
+                      icon: CupertinoIcons.photo,
+                      open: locked ? null : () => pick(true),
+                    ),
+                  ] else
+                    Entry(s.materialLimit),
+                ], label: s.selectedMaterials),
+                Caption(
+                  '${body.length} / 2000 · ${body.length > 2000 ? s.documentLong : s.documentHelp}',
+                ),
+                if (failed) Caption(s.remoteFailure),
                 CupertinoButton.filled(
-                  onPressed: !sending && valid ? () => _submit(target) : null,
-                  child: Text(strings.handoffSend),
+                  borderRadius: cardRadius,
+                  onPressed: !locked && valid ? () => submit(target) : null,
+                  child: Text(s.checkTask),
                 ),
+                const SizedBox(height: 16),
+                Caption(s.handoffHelp),
               ],
             );
           },
         ),
-      ),
-    );
-  }
-}
-
-class HandoffCard extends StatelessWidget {
-  const HandoffCard({super.key, required this.service, required this.item});
-  final Handoffs service;
-  final Handoff item;
-
-  Future<void> _retry(BuildContext context) async {
-    final strings = Strings.of(context);
-    final yes = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: Text(strings.handoffRetryHelp),
-        content: Text([item.target.label, item.text].join('\n')),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context),
-            child: Text(strings.cancel),
-          ),
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.handoffRetry),
-          ),
-        ],
-      ),
-    );
-    if (yes == true) await service.retry(item);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = Strings.of(context);
-    final link = service.linkFor(item);
-    final active = isPending(item);
-    final missing = service.missing(item);
-    final available = link != null && !link.acting && !service.busy(item);
-    final canStop =
-        available && link.session?.permissions.contains('stopTask') == true;
-    return Container(
-      decoration: BoxDecoration(
-        color: Palette.bubble.resolveFrom(context),
-        borderRadius: cardRadius,
-      ),
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(item.target.label, style: Font.name),
-          Text(item.text, style: Font.body),
-          if (active) ...[
-            if (link == null)
-              Text(strings.handoffOffline, style: Font.preview)
-            else if (missing)
-              Text(strings.handoffMissing, style: Font.preview)
-            else if (item.task == null)
-              Text(strings.handoffCheck, style: Font.preview)
-            else if (service.failed(item))
-              Text(strings.handoffLast, style: Font.preview),
-            if (item.requestedStop)
-              Text(strings.handoffStop, style: Font.preview),
-          ],
-          if (item.task case final task?)
-            TaskProgress(
-              task: task,
-              onOpen: link != null && link.can("history")
-                  ? () => openTask(context, link, item.target.bot, task.id)
-                  : null,
-              onStop: canStop && !missing
-                  ? () async {
-                      if (await confirmStop(context) && context.mounted) {
-                        await service.stop(item);
-                      }
-                    }
-                  : null,
-            ),
-          if (item.task?.result case final result?)
-            if (PhoneScope.of(context) case final local?)
-              CupertinoButton(
-                onPressed: () async {
-                  final selected = await revise(
-                    context,
-                    strings.quote,
-                    result,
-                    help: local.recipient(item.origin) ?? strings.localModel,
-                    action: strings.useDraft,
-                  );
-                  if (selected != null) {
-                    appendDraft(local, item.origin, selected);
-                  }
-                },
-                child: Text(strings.quote),
-              ),
-          if (missing && item.task == null && available)
-            CupertinoButton(
-              onPressed: () => _retry(context),
-              child: Text(strings.handoffRetry),
-            ),
-          if ((!active || missing || link == null) &&
-              service.targets.isNotEmpty)
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: () => openHandoff(
-                context,
-                service,
-                item.origin,
-                item.text,
-                repeat: true,
-              ),
-              child: Text(strings.handoffAgain),
-            ),
-        ],
       ),
     );
   }

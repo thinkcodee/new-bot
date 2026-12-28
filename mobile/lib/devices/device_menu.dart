@@ -1,8 +1,7 @@
-import 'dart:math' as math;
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:new_bot_mobile/devices/device.dart';
+import 'package:new_bot_mobile/devices/header_menu.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/theme.dart';
 
@@ -34,36 +33,15 @@ class DeviceMenu extends StatelessWidget {
   );
 
   Future<void> _choose(BuildContext context) async {
-    final anchor = context.findRenderObject();
-    if (anchor is! RenderBox) return;
-    final top =
-        anchor.localToGlobal(anchor.size.bottomLeft(Offset.zero)).dy + 6;
-    final selected = await showGeneralDialog<Device>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: Strings.of(context).back,
-      barrierColor: overlayColor,
-      transitionDuration: menuDuration,
-      pageBuilder: (context, animation, secondary) => _DeviceChoices(
+    final selected = await showHeaderMenu<Device>(
+      context,
+      label: Strings.of(context).switchDevice,
+      builder: (context) => _DeviceChoices(
         devices: devices,
         current: current,
-        top: top,
         activity: activity,
         connect: connect,
       ),
-      transitionBuilder: (context, animation, secondary, child) {
-        final eased = animation.drive(CurveTween(curve: menuCurve));
-        return FadeTransition(
-          opacity: eased,
-          child: MediaQuery.disableAnimationsOf(context)
-              ? child
-              : ScaleTransition(
-                  alignment: Alignment.topCenter,
-                  scale: Tween(begin: .97, end: 1.0).animate(eased),
-                  child: child,
-                ),
-        );
-      },
     );
     if (context.mounted && selected != null && selected.id != current.id) {
       onChanged(selected);
@@ -75,72 +53,86 @@ class _DeviceChoices extends StatelessWidget {
   const _DeviceChoices({
     required this.devices,
     required this.current,
-    required this.top,
     this.activity,
     this.connect,
   });
 
   final List<Device> devices;
   final Device current;
-  final double top;
   final VoidCallback? activity, connect;
 
   @override
   Widget build(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
-    final available = MediaQuery.sizeOf(context).height - padding.vertical;
-    return SafeArea(
-      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Padding(
-        padding: EdgeInsets.only(
-          top: math.min(top - padding.top, available / 2).clamp(0.0, available),
-        ),
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 460),
-            decoration: BoxDecoration(
-              color: Palette.surface.resolveFrom(context),
-              borderRadius: pillRadius,
-              boxShadow: menuShadow,
-            ),
-            child: Semantics(
-              namesRoute: true,
-              label: Strings.of(context).switchDevice,
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.all(8),
-                children: [
-                  if (activity != null)
-                    CupertinoButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        activity!();
-                      },
-                      child: Text(Strings.of(context).allDevices),
-                    ),
-                  if (connect != null)
-                    CupertinoButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        connect!();
-                      },
-                      child: Text(Strings.of(context).connectComputer),
-                    ),
-                  for (final device in devices)
-                    ListenableBuilder(
-                      listenable: device,
-                      builder: (context, child) => _DeviceRow(
-                        device: device,
-                        isSelected: device.id == current.id,
-                      ),
-                    ),
-                ],
+    final strings = Strings.of(context);
+    final ink = Palette.ink.resolveFrom(context);
+    Widget action(IconData icon, String text, VoidCallback open) => Expanded(
+      child: CupertinoButton(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+        onPressed: () {
+          Navigator.pop(context);
+          open();
+        },
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: ink, size: 19),
+            const SizedBox(width: 7),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  style: Font.preview.copyWith(
+                    color: ink,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          child: Text(
+            strings.switchDevice,
+            style: Font.detail.copyWith(
+              color: Palette.soft.resolveFrom(context),
+              fontWeight: FontWeight.w500,
             ),
           ),
         ),
-      ),
+        for (final device in devices)
+          ListenableBuilder(
+            listenable: device,
+            builder: (context, child) =>
+                _DeviceRow(device: device, isSelected: device.id == current.id),
+          ),
+        if (activity != null || connect != null) ...[
+          const MenuDivider(),
+          Row(
+            children: [
+              if (activity case final open?)
+                action(CupertinoIcons.waveform_path_ecg, strings.recent, open),
+              if (activity != null && connect != null)
+                Container(
+                  width: 1 / MediaQuery.devicePixelRatioOf(context),
+                  height: 18,
+                  color: ink.withValues(alpha: .14),
+                ),
+              if (connect case final open?)
+                action(CupertinoIcons.link, strings.connectComputer, open),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
@@ -168,12 +160,13 @@ class _DeviceRow extends StatelessWidget {
         ),
     ];
     return Semantics(
+      container: true,
       selected: isSelected,
       child: CupertinoButton(
         onPressed: () => Navigator.pop(context, device),
         color: isSelected ? accent.withValues(alpha: .09) : null,
         borderRadius: cardRadius,
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
             Container(
@@ -210,7 +203,11 @@ class _DeviceRow extends StatelessWidget {
               ),
             ),
             if (isSelected)
-              Icon(CupertinoIcons.checkmark, color: accent, size: 20),
+              Icon(
+                CupertinoIcons.check_mark_circled_solid,
+                color: accent,
+                size: 21,
+              ),
           ],
         ),
       ),

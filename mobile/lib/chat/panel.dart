@@ -176,9 +176,7 @@ List<Widget> _local(
     0 => [
       RowEntry(
         strings.enableModel,
-        subtitle:
-            local.recipient(id) ??
-            (local.allowed ? strings.localModel : strings.localDisabled),
+        subtitle: local.recipient(id) ?? strings.noModel,
         icon: CupertinoIcons.sparkles,
         open: () => page<void>(context, ModelPage(local, id)),
       ),

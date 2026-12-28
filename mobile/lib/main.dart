@@ -3,7 +3,7 @@ import 'package:new_bot_mobile/app.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/phone_home.dart';
 import 'package:new_bot_mobile/pairing/phone_transport.dart';
-import 'package:new_bot_mobile/runtime/phone_model.dart';
+import 'package:new_bot_mobile/runtime/phone_platform.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
@@ -22,9 +22,9 @@ class _PhoneState extends State<_Phone> {
   late final AppLifecycleListener lifecycle;
 
   Future<PhoneRuntime> _open() async {
-    final store = await PhoneModel.open();
+    final store = await PhonePlatform.open();
     try {
-      final local = PhoneRuntime(store, PhoneModel.reply);
+      final local = PhoneRuntime(store);
       if (!mounted) {
         local.dispose();
         throw StateError('Phone closed');

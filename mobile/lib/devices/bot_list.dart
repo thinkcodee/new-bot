@@ -1,3 +1,5 @@
+import 'package:new_bot_mobile/pairing/report_reader.dart';
+import 'package:new_bot_mobile/handoff/handoff_page.dart';
 import 'package:new_bot_mobile/devices/navigation.dart';
 import 'package:new_bot_mobile/settings/settings_page.dart';
 import 'package:new_bot_mobile/devices/activity.dart';
@@ -5,8 +7,9 @@ import 'package:new_bot_mobile/devices/bot_row.dart';
 import 'package:new_bot_mobile/chat/chrome.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
-import 'package:new_bot_mobile/chat/local_actions.dart';
+import 'package:new_bot_mobile/chat/conversation_search.dart';
 import 'package:new_bot_mobile/devices/home_bots.dart';
+import 'package:new_bot_mobile/devices/header_menu.dart';
 import 'package:new_bot_mobile/devices/groups.dart';
 import 'package:new_bot_mobile/settings/services.dart';
 import 'package:new_bot_mobile/pairing/workspace.dart';
@@ -16,7 +19,6 @@ import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/runtime/phone_settings.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/chat_page.dart';
-import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/device_menu.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -54,6 +56,12 @@ class _BotListState extends State<BotList> {
     if (local != null) {
       if (!initialized) {
         previous = local.store.option('device');
+        for (final paired in widget.computers) {
+          if (paired.id == previous) {
+            current = paired;
+            previous = null;
+          }
+        }
         initialized = true;
         inbox.setMethodCallHandler((call) async {
           if (mounted) await incomingMaterial(context, local);
@@ -150,27 +158,26 @@ class _BotListState extends State<BotList> {
         .where((item) => item.computer == current)
         .firstOrNull;
     final ink = Palette.ink.resolveFrom(context);
+    final soft = Palette.soft.resolveFrom(context);
     late final bots = current.isLocal ? local?.bots ?? Bot.values : Bot.values;
     final term = query?.trim().toLowerCase() ?? '';
-    Future<void> plus() async {
+    Future<void> plus(BuildContext button) async {
       final choice = local == null
           ? strings.connectComputer
-          : next == null && widget.links.isEmpty
-          ? strings.createBot
-          : await choose(context, [
-              strings.createBot,
-              strings.newGroup,
-              strings.managePins,
-              strings.addService,
-              if (next != null) strings.connectComputer,
-            ]);
+          : await showAddMenu(
+              button,
+              handoff: widget.handoffs != null,
+              connect: next != null && !next.needsUnlock,
+            );
       if (!context.mounted) return;
       if (choice == strings.connectComputer && next != null) {
         await _connect(next);
         return;
       }
       if (local == null) return;
-      if (choice == strings.newGroup) {
+      if (choice == strings.handoff && widget.handoffs != null) {
+        openHandoff(context, widget.handoffs!, Bot.chief.id, '');
+      } else if (choice == strings.newGroup) {
         _select(phone);
         await nameGroup(context, local);
       } else if (choice == strings.managePins) {
@@ -184,9 +191,9 @@ class _BotListState extends State<BotList> {
         if (mounted && next != null) _select(next);
       } else if (choice == strings.createBot) {
         _select(phone);
+        collapsed.remove('');
         await page<void>(context, EditBot(runtime: local));
       }
-      if (!context.mounted) return;
     }
 
     Widget list() => Padding(
@@ -209,7 +216,7 @@ class _BotListState extends State<BotList> {
                             strings.appName,
                             style: Font.title.copyWith(fontSize: 22),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 9),
                           DeviceMenu(
                             devices: devices,
                             current: current,
@@ -232,16 +239,17 @@ class _BotListState extends State<BotList> {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(current.icon, size: 15, color: ink),
+                                  Icon(current.icon, size: 15, color: soft),
                                   const SizedBox(width: 4),
                                   Text(
                                     current.label(strings),
-                                    style: Font.preview.copyWith(color: ink),
+                                    style: Font.detail.copyWith(color: soft),
                                   ),
+                                  const SizedBox(width: 5),
                                   Icon(
                                     CupertinoIcons.chevron_down,
-                                    size: 12,
-                                    color: ink,
+                                    size: 11,
+                                    color: soft,
                                   ),
                                 ],
                               ),
@@ -272,19 +280,19 @@ class _BotListState extends State<BotList> {
                     padding: EdgeInsets.zero,
                     onPressed: link.busy ? null : link.restore,
                     child: Text(strings.retry),
-                  )
-                else if (next != null || local != null)
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    onPressed: plus,
-                    child: Icon(
-                      CupertinoIcons.plus,
-                      color: ink,
-                      semanticLabel: local == null
-                          ? strings.connectComputer
-                          : widget.links.isEmpty
-                          ? strings.createBot
-                          : strings.moreActions,
+                  ),
+                if (local != null || next != null && !next.needsUnlock)
+                  Builder(
+                    builder: (context) => CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      onPressed: () => plus(context),
+                      child: Icon(
+                        CupertinoIcons.plus,
+                        color: ink,
+                        semanticLabel: local == null
+                            ? strings.connectComputer
+                            : strings.moreActions,
+                      ),
                     ),
                   ),
               ],
@@ -292,21 +300,28 @@ class _BotListState extends State<BotList> {
           ),
           if (next?.needsUnlock == true)
             Text(strings.storage, style: Font.preview),
-          if (query != null)
+          if (query != null && !current.isLocal)
             CupertinoSearchTextField(
               autofocus: true,
               placeholder: strings.search,
               onChanged: (value) => setState(() => query = value),
             ),
           Expanded(
-            child: selected != null && term.isEmpty
+            child: query != null && local != null && current.isLocal
+                ? ConversationSearch(local, widget.handoffs, _open)
+                : selected != null && term.isEmpty
                 ? SharedBots(
                     link: selected,
                     devices: devices,
                     onChanged: _select,
                   )
                 : local != null && term.isEmpty && current.isLocal
-                ? HomeBots(local, _open, collapsed)
+                ? HomeBots(
+                    local,
+                    _open,
+                    collapsed,
+                    resume: ResumeReport(widget.links, jobs: widget.handoffs),
+                  )
                 : ListView(
                     key: PageStorageKey(current.id),
                     padding: const EdgeInsets.only(top: 8),
@@ -333,52 +348,6 @@ class _BotListState extends State<BotList> {
                                 initial: term,
                               ),
                             ),
-                      ] else if (term.isNotEmpty && local != null) ...[
-                        for (final bot in bots) ...[
-                          if (bot.label(strings).toLowerCase().contains(term))
-                            RowEntry(
-                              bot.label(strings),
-                              open: () => _open(bot),
-                            ),
-                          for (final note in local.store.notes(
-                            bot.id,
-                            query: term,
-                          ))
-                            RowEntry(
-                              note.body,
-                              subtitle:
-                                  '${bot.label(strings)} · ${strings.library}',
-                              open: () => openNote(context, local, bot, note),
-                            ),
-                          for (final message
-                              in local.store
-                                  .history(bot.id, query: term)
-                                  .reversed)
-                            RowEntry(
-                              message.text,
-                              subtitle:
-                                  '${bot.label(strings)} · #${message.sequence}',
-                              open: () => page<void>(
-                                context,
-                                Reader(
-                                  bot.label(strings),
-                                  message.text,
-                                  actions: [
-                                    CupertinoButton(
-                                      onPressed: () => localActions(
-                                        context,
-                                        local,
-                                        bot,
-                                        widget.handoffs,
-                                        content: message.text,
-                                      ),
-                                      child: Text(strings.moreActions),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
                       ] else ...[
                         Padding(
                           padding: const EdgeInsets.fromLTRB(22, 6, 18, 10),

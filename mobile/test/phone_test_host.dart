@@ -16,3 +16,10 @@ void phoneTestHost() {
     );
   });
 }
+
+Future<void> enterPhone(WidgetTester tester, {bool chinese = false}) async {
+  await tester.pumpAndSettle();
+  expect(find.text(chinese ? '这台手机' : 'This phone'), findsOneWidget);
+  expect(find.text(chinese ? '暂时跳过' : 'Skip for now'), findsNothing);
+  expect(find.text(chinese ? '用示例试一试' : 'Try an example'), findsNothing);
+}

@@ -2,6 +2,7 @@ import 'package:new_bot_mobile/handoff/handoff_page.dart';
 import 'package:new_bot_mobile/handoff/handoffs.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/chat/chrome.dart';
+import 'package:new_bot_mobile/chat/message_swipe.dart';
 import 'package:new_bot_mobile/chat/local_actions.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
 import 'package:new_bot_mobile/chat/panel.dart';
@@ -80,37 +81,7 @@ class ChatPage extends StatelessWidget {
                             jobs: jobs ?? const [],
                           ),
                   ),
-                  if (local != null) ...[
-                    DraftImage(local, bot.id),
-                    if (local.recipient(bot.id) case final recipient?)
-                      CupertinoButton(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        onPressed: () =>
-                            page<void>(context, ModelPage(local, bot.id)),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                recipient,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Font.detail,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            const Icon(CupertinoIcons.chevron_down, size: 12),
-                          ],
-                        ),
-                      )
-                    else if (!local.allowed && !empty)
-                      CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: () =>
-                            page<void>(context, ModelPage(local, bot.id)),
-                        child: Text(strings.enableModel, style: Font.preview),
-                      ),
-                  ],
+                  if (local != null) DraftImage(local, bot.id),
                   ConstrainedBox(
                     constraints: DraftField.constraintsFor(constraints),
                     child: local != null
@@ -248,6 +219,29 @@ class _HistoryState extends State<_History> {
   }
 
   final selected = <int>{};
+  int? revealed;
+
+  Future<void> remove(Set<int> sequences) async {
+    final local = widget.local;
+    if (local == null || sequences.isEmpty) return;
+    setState(() => revealed = null);
+    final strings = Strings.of(context);
+    final confirmed = await confirm(
+      context,
+      strings.removeItem,
+      strings.deleteMessages,
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
+    try {
+      local.store.removeMessages(widget.bot.id, sequences);
+      local.refresh(widget.bot.id, removed: sequences);
+      if (mounted) setState(selected.clear);
+    } on Exception {
+      if (mounted) await notice(context, strings.localError);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
@@ -294,7 +288,7 @@ class _HistoryState extends State<_History> {
     void toggle(int seq) => setState(() {
       if (!selected.remove(seq)) selected.add(seq);
     });
-    final selection = messages
+    String selection() => messages
         .where((row) => selected.contains(row.sequence))
         .map((row) => row.text)
         .join('\n\n');
@@ -317,17 +311,20 @@ class _HistoryState extends State<_History> {
                 );
               }
               final message = row as Message;
-              return Bubble(
+              final sequence = message.sequence;
+              final bubble = Bubble(
                 message.text,
-                key: ValueKey(message.id),
                 mine: message.isUser,
                 bot: bot,
-                selected: selected.contains(message.sequence),
+                at: message.at,
+                model: message.model,
+                selected: selected.contains(sequence),
+                onTap: selected.isEmpty ? null : () => toggle(sequence),
                 onHold: local == null
                     ? null
                     : () {
                         if (selected.isNotEmpty) {
-                          toggle(message.sequence);
+                          toggle(sequence);
                           return;
                         }
                         localActions(
@@ -336,10 +333,23 @@ class _HistoryState extends State<_History> {
                           bot,
                           service,
                           content: message.text,
-                          anchor: message.sequence,
-                          select: () => toggle(message.sequence),
+                          anchor: sequence,
+                          select: () => toggle(sequence),
+                          remove: () => remove({sequence}),
                         );
                       },
+              );
+              if (local == null || selected.isNotEmpty) return bubble;
+              return MessageSwipe(
+                key: ValueKey(message.id),
+                open: revealed == sequence,
+                onOpen: (open) {
+                  if (open || revealed == sequence) {
+                    setState(() => revealed = open ? sequence : null);
+                  }
+                },
+                remove: () => remove({sequence}),
+                child: bubble,
               );
             },
           ),
@@ -359,7 +369,7 @@ class _HistoryState extends State<_History> {
                     local,
                     bot,
                     service,
-                    content: selection,
+                    content: selection(),
                     anchor: messages
                         .where((row) => selected.contains(row.sequence))
                         .lastOrNull
@@ -368,18 +378,7 @@ class _HistoryState extends State<_History> {
                   child: Text('${strings.moreActions} (${selected.length})'),
                 ),
                 CupertinoButton(
-                  onPressed: () async {
-                    if (await confirm(
-                          context,
-                          strings.removeItem,
-                          strings.confirmRemove,
-                        ) &&
-                        mounted) {
-                      local.store.removeMessages(bot.id, selected);
-                      local.refresh(bot.id);
-                      setState(selected.clear);
-                    }
-                  },
+                  onPressed: () => remove({...selected}),
                   child: Text(strings.removeItem),
                 ),
               ],

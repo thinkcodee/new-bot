@@ -1,3 +1,8 @@
+import 'package:new_bot_mobile/devices/phone_guide.dart';
+import 'package:new_bot_mobile/devices/welcome.dart';
+import 'package:new_bot_mobile/devices/device.dart';
+import 'package:new_bot_mobile/chat/reading.dart';
+import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/handoff/handoffs.dart';
 
 import 'dart:async';
@@ -9,7 +14,12 @@ import 'package:new_bot_mobile/pairing/phone_transport.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 
 class PhoneHome extends StatefulWidget {
-  const PhoneHome({super.key, required this.transports});
+  const PhoneHome({
+    super.key,
+    required this.transports,
+    this.showWelcome = isPhoneGuideVisible,
+  });
+  final bool showWelcome;
   final List<PhoneTransport> transports;
   @override
   State<PhoneHome> createState() => _PhoneHomeState();
@@ -64,12 +74,42 @@ class _PhoneHomeState extends State<PhoneHome> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge(links),
-    builder: (context, child) => BotList(
-      computers: [for (final link in links) ?link.computer],
-      links: links,
-      handoffs: handoffs,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final local = PhoneScope.of(context);
+    if (widget.showWelcome &&
+        local != null &&
+        local.store.option('welcome') == 'new') {
+      void finish() => local.change('welcome', 'seen');
+      final vacant = links
+          .where((link) => link.computer == null && !link.needsUnlock)
+          .firstOrNull;
+      return Welcome(
+        finish: finish,
+        guide: () async {
+          local.change('guide', 'started');
+          await page<void>(context, PhoneGuide(links, jobs: handoffs));
+          if (mounted) finish();
+        },
+        pair: vacant == null
+            ? null
+            : () async {
+                final selected = await page<Device>(
+                  context,
+                  ConnectPage(link: vacant),
+                );
+                if (!mounted || selected == null) return;
+                local.store.setOption('device', selected.id);
+                finish();
+              },
+      );
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge(links),
+      builder: (context, child) => BotList(
+        computers: [for (final link in links) ?link.computer],
+        links: links,
+        handoffs: handoffs,
+      ),
+    );
+  }
 }

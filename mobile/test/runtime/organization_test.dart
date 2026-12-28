@@ -13,7 +13,7 @@ void main() {
   late PhoneRuntime local;
   setUp(() {
     store = PhoneStore.open(':memory:');
-    local = PhoneRuntime(store, (_) => const Stream.empty());
+    local = PhoneRuntime(store);
     local.saveBot(null, 'Publisher', 'Drafts', '', style: 4, color: 0xff55cc66);
   });
   tearDown(() {
@@ -34,7 +34,7 @@ void main() {
       expect(() => org.saveGroup(null, 'Release'), throwsFormatException);
       org.place(bot.id, Placement.archive);
       expect(local.dismiss(bot.id), true);
-      final restored = PhoneRuntime(store, (_) => const Stream.empty());
+      final restored = PhoneRuntime(store);
       addTearDown(restored.dispose);
       expect(restored.bots.length, 2);
       restored.restore(bot.id);

@@ -46,6 +46,7 @@ class SceneDelegate: FlutterSceneDelegate {
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     Incoming.shared.open(connectionOptions.urlContexts)
+    if let response = connectionOptions.notificationResponse { TaskAlerts.shared.open(response) }
   }
 
   override func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {

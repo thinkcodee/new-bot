@@ -22,6 +22,13 @@ import kotlinx.coroutines.withContext
 class MainActivity : FlutterActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val active = mutableListOf<MobileConnection>()
+    private var alerts: TaskAlerts? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (alerts?.permissionResult(requestCode) == true) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     private var scanning = false
 
     private var inbox: MethodChannel? = null
@@ -29,6 +36,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        alerts?.opened(intent)
         if (intent.action == Intent.ACTION_SEND) inbox?.invokeMethod("available", null)
     }
 
@@ -53,6 +61,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        alerts = TaskAlerts(this, messenger)
         inbox = MethodChannel(messenger, "newbot/inbox").apply {
             setMethodCallHandler { call, result ->
                 val source = intent
@@ -70,8 +79,6 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        val model = PhoneModel(scope)
-        EventChannel(messenger, "newbot/localReply").setStreamHandler(model)
         MethodChannel(messenger, "newbot/phone").setMethodCallHandler { call, result ->
             when (call.method) {
                 "version" -> {
@@ -82,7 +89,6 @@ class MainActivity : FlutterActivity() {
                     result.success("${info.versionName} ($build)")
                 }
                 "database" -> result.success(File(noBackupFilesDir, "phone.db").absolutePath)
-                "available" -> model.available(result)
                 else -> result.notImplemented()
             }
         }
@@ -149,6 +155,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         active.forEach { it.onCancel(null) }
         active.clear()
+        alerts?.close()
+        alerts = null
         inbox?.setMethodCallHandler(null)
         inbox = null
         scope.cancel()

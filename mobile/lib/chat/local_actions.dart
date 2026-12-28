@@ -43,37 +43,58 @@ Future<void> localActions(
   String? content,
   int? anchor,
   VoidCallback? select,
+  VoidCallback? remove,
 }) async {
   final strings = Strings.of(context);
   final id = bot.id;
   final thread = runtime.phone.thread(bot);
   final text = content ?? thread.draft;
-  final choice = await choose(context, [
-    if (content != null) ...[
+  String? choice;
+  if (content != null) {
+    choice = await choose(context, [
+      strings.shareText,
       strings.copyText,
-      strings.selectText,
       strings.quote,
       if (select != null) strings.selectMany,
-      strings.shareText,
-    ],
-    if (content == null) ...[
-      strings.pickFile,
-      strings.pickPhoto,
-      if (defaultTargetPlatform == TargetPlatform.iOS) strings.pasteImage,
-      strings.takePhoto,
-      strings.dictate,
-      if (runtime.models.search) strings.webSearch,
-    ],
-    strings.keepText,
-    strings.organize,
-    if (jobs != null) strings.handoff,
-    strings.rememberText,
-    strings.saveFlow,
-    strings.useFlow,
-    strings.editBot,
-    strings.enableModel,
-  ]);
+      strings.moreActions,
+      if (remove != null) strings.removeItem,
+    ], destructive: strings.removeItem);
+    if (!context.mounted || choice == null) return;
+    if (choice == strings.removeItem) {
+      remove?.call();
+      return;
+    }
+  }
+  if (content == null || choice == strings.moreActions) {
+    choice = await choose(context, [
+      if (content == null) ...[
+        strings.enableModel,
+        if (runtime.active == null &&
+            runtime.ready(id) &&
+            text.trim().isNotEmpty)
+          strings.shortTask,
+        strings.pickFile,
+        strings.pickPhoto,
+        if (defaultTargetPlatform == TargetPlatform.iOS) strings.pasteImage,
+        strings.takePhoto,
+        strings.dictate,
+        if (runtime.models.search) strings.webSearch,
+      ] else
+        strings.selectText,
+      strings.keepText,
+      strings.organize,
+      if (jobs != null) strings.handoff,
+      strings.rememberText,
+      strings.saveFlow,
+      strings.useFlow,
+      if (content == null) strings.editBot,
+    ]);
+  }
   if (!context.mounted || choice == null) return;
+  if (choice == strings.shortTask) {
+    if (thread.draft == text) await runtime.send(id, task: true);
+    return;
+  }
   if (choice == strings.selectMany) {
     select?.call();
     return;
@@ -110,7 +131,6 @@ Future<void> localActions(
     return;
   }
   if (choice == strings.handoff && jobs != null) {
-    if (jobs.targets.isEmpty) return notice(context, strings.remoteRead);
     openHandoff(context, jobs, id, text, anchor: anchor);
     return;
   }

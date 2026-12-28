@@ -103,7 +103,14 @@ final class Bot {
   static const values = [chief, secretary];
 }
 
-typedef Message = ({String id, int sequence, String text, bool isUser});
+typedef Message = ({
+  String id,
+  int sequence,
+  String text,
+  bool isUser,
+  int? at,
+  String? model,
+});
 
 final class Thread extends ChangeNotifier {
   Thread._();

@@ -1,25 +1,10 @@
 #!/bin/sh
 set -eu
 app=${1:-build/ios/iphoneos/Runner.app}
-case "${2:-standard}" in
-  offline)
-    for resource in Qwen.gguf Qwen-LICENSE.txt llama-LICENSE.txt; do
-      test -s "$app/$resource" && cmp "build/qwen/resources/$resource" "$app/$resource" || {
-        echo "Rebuild the offline app with the verified model and both licenses." >&2
-        exit 1
-      }
-    done
-    ;;
-  standard)
-    for resource in Qwen.gguf Qwen-LICENSE.txt llama-LICENSE.txt; do
-      if [ -e "$app/$resource" ]; then
-        echo "Keep offline resources out of the standard app. Use a separate build directory." >&2
-        exit 1
-      fi
-    done
-    ;;
-  *) echo "Choose standard or offline for the second argument." >&2; exit 1 ;;
-esac
+if find "$app" \( -iname '*.gguf' -o -name 'Qwen-LICENSE.txt' -o -name 'llama-LICENSE.txt' \) | grep -q .; then
+  echo "Remove bundled inference resources and rebuild in a clean directory." >&2
+  exit 1
+fi
 plutil -lint "$app/Info.plist"
 for key in NSCameraUsageDescription NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
   for locale in en zh-Hans; do
@@ -42,8 +27,8 @@ for key in NSBonjourServices NSAppTransportSecurity; do
 done
 for binary in "$app/Runner" "$app/Frameworks/App.framework/App"; do
   test -s "$binary"
-  if LC_ALL=C grep -aEq 'IntegrationTestPlugin|plugins.flutter.io/integration_test|DemoStrings|Computer A|Computer B' "$binary"; then
-    echo "Keep test plugins and demo data out of $binary. Build lib/main.dart with test code in the UI test target." >&2
+  if LC_ALL=C grep -aEq 'IntegrationTestPlugin|plugins.flutter.io/integration_test|DemoStrings|Computer A|Computer B|newbot/localReply|FoundationModels.framework' "$binary"; then
+    echo "Keep test plugins, demo data and local inference out of $binary. Build lib/main.dart with test code in the UI test target." >&2
     exit 1
   fi
 done

@@ -13,13 +13,16 @@ import 'pairing/computer_link_test.dart' show TestTransport, invite;
 import 'pairing/session_test.dart' show update;
 import 'phone_test_host.dart';
 
+import 'runtime/test_service.dart';
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   phoneTestHost();
   late PhoneStore store;
   late PhoneRuntime local;
   setUp(() {
     store = PhoneStore.open(':memory:');
-    local = PhoneRuntime(store, (_) => Stream.value('Summary'));
+    local = PhoneRuntime(store);
   });
   tearDown(() {
     local.dispose();
@@ -58,6 +61,7 @@ void main() {
     }
     final findText = find.text(text).last;
     await tester.ensureVisible(findText);
+    await tester.pumpAndSettle();
     await tester.tap(findText);
     await tester.pumpAndSettle();
   }
@@ -109,6 +113,28 @@ void main() {
     },
   );
   testWidgets(
+    'A paused guide stays out of the bot list and settings without losing progress',
+    (tester) async {
+      store.setOption('welcome', 'seen');
+      store.setOption('guide', 'paused');
+      store.markGuide('hello');
+      await start(tester);
+      expect(find.text('Main bot'), findsOneWidget);
+      expect(find.text('Resume guide'), findsNothing);
+      await tap(tester, 'Settings');
+      expect(find.text('Getting started'), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Search settings'));
+      await tester.pumpAndSettle();
+      for (final term in ['Getting started', 'Phone guide', 'Try an example']) {
+        await tester.enterText(find.byType(EditableText), term);
+        await tester.pumpAndSettle();
+        expect(find.text('No matches'), findsOneWidget, reason: term);
+      }
+      expect(store.option('guide'), 'paused');
+      expect(store.guideDone('hello'), isTrue);
+    },
+  );
+  testWidgets(
     'Settings detail pages can be reached on a small screen with large system text',
     (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -121,6 +147,7 @@ void main() {
       local.dismiss('one');
       await start(tester);
       await tap(tester, '设置');
+      expect(find.text('新手体验'), findsNothing);
       for (final name in [
         '通用',
         '模型服务',
@@ -168,7 +195,7 @@ void main() {
     'Activity shows local tasks, keeps the bottom bar out of details and respects alert settings',
     (tester) async {
       await start(tester);
-      local.allow(true);
+      await connectService(local, reply: 'Summary');
       local.edit('chief', 'Test');
       await local.send('chief', task: true);
       await tester.pumpAndSettle();

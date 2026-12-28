@@ -89,7 +89,7 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       app.main();
-      await tester.pumpAndSettle();
+      await enterPhone(tester, chinese: true);
       await tap('这台手机');
       expect(find.text('电脑 A'), findsNothing);
       expect(find.text('电脑 B'), findsNothing);

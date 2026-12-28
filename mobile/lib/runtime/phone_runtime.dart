@@ -9,17 +9,10 @@ import 'package:flutter/foundation.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
-enum LocalFailure {
-  cloud,
-  permission,
-  unavailable,
-  storage,
-  tooLong,
-  interrupted,
-}
+enum LocalFailure { cloud, noModel, storage, tooLong, interrupted }
 
 final class PhoneRuntime extends ChangeNotifier {
-  PhoneRuntime(this.store, this._generate) {
+  PhoneRuntime(this.store) {
     for (final profile in store.bots) {
       phone
           .thread(Bot(profile.id, profile.name))
@@ -29,7 +22,6 @@ final class PhoneRuntime extends ChangeNotifier {
   final PhoneStore store;
   late final organization = Organization(store, notifyListeners);
   final Device phone = Device.phone();
-  final Stream<String> Function(String) _generate;
   DateTime? _restoreBy(String id) {
     final stamp = int.tryParse(store.option('restoreBy/$id') ?? '');
     return stamp == null
@@ -48,7 +40,7 @@ final class PhoneRuntime extends ChangeNotifier {
         active == id ||
         hasIndividualService(id) ||
         _restoreBy(id) != null ||
-        store.handoffs.forBot(id).any(isPending)) {
+        store.handoffs.hasPending(id)) {
       return false;
     }
     change(
@@ -88,39 +80,29 @@ final class PhoneRuntime extends ChangeNotifier {
   String partial = '';
   String sending = '';
   StreamIterator<String>? _generation;
-  bool _revoked = false;
   Online? _online;
   (String, String)? _destination;
   (String, String)? _route(String id) {
     final direct = models.legacy(id);
     if (direct != null) return (id, direct);
     final current = models.choice(id) ?? models.main;
-    return current.offline ? null : (current.account, current.model);
+    return current.configured ? (current.account, current.model) : null;
   }
 
   late final ModelBook models = ModelBook(store, () {
     if (active case final id? when _route(id) != _destination) {
       stop();
     }
+    if (failureBot case final id?
+        when failure == LocalFailure.noModel && ready(id)) {
+      failure = null;
+    }
     notifyListeners();
   });
   String? recipient(String id) => models.recipient(id);
   bool hasIndividualService(String id) =>
-      models.legacy(id) != null || models.choice(id)?.offline == false;
-  bool ready(String id) => recipient(id) != null || allowed;
-
-  bool get allowed => !_revoked && store.allowed;
-
-  void allow(bool enabled) {
-    if (!enabled) {
-      _revoked = true;
-      if (_destination == null) stop();
-    }
-    store.allowed = enabled;
-    _revoked = !enabled;
-    failure = null;
-    notifyListeners();
-  }
+      models.legacy(id) != null || models.choice(id)?.configured == true;
+  bool ready(String id) => _route(id) != null;
 
   void language(String? language) {
     store.language = language;
@@ -133,11 +115,28 @@ final class PhoneRuntime extends ChangeNotifier {
     notifyListeners();
   }
 
-  void refresh(String id, {bool earlier = false}) {
+  void refresh(String id, {bool earlier = false, Set<int> removed = const {}}) {
     final thread = phone.thread(Bot(id, ''));
+    final remaining = removed.isEmpty
+        ? thread.history
+        : thread.history
+              .where((row) => !removed.contains(row.sequence))
+              .toList();
+    final limit = earlier || remaining.isEmpty
+        ? 60
+        : removed.isNotEmpty && remaining.length < 60
+        ? 60 - remaining.length
+        : 0;
+    final previous = limit == 0
+        ? const <Message>[]
+        : store.history(
+            id,
+            before: remaining.firstOrNull?.sequence,
+            limit: limit,
+          );
     thread.load(
       thread.draft,
-      store.history(id, limit: thread.history.length + (earlier ? 60 : 2)),
+      previous.isEmpty ? remaining : [...previous, ...remaining],
     );
     notifyListeners();
   }
@@ -147,6 +146,7 @@ final class PhoneRuntime extends ChangeNotifier {
     String name,
     String duty,
     String memory, {
+    String? address,
     int? style,
     String? group,
     int? color,
@@ -161,6 +161,7 @@ final class PhoneRuntime extends ChangeNotifier {
       memory: memory,
       options: {
         'models': ?encoded,
+        if (botId == 'chief') 'address': ?address,
         if (style != null) 'style/$botId': '$style',
         'group/$botId': ?group,
         if (color != null) 'color/$botId': '$color',
@@ -200,12 +201,10 @@ final class PhoneRuntime extends ChangeNotifier {
     final thread = phone.thread(Bot(id, ''));
     final input = thread.draft;
     if (input.trim().isEmpty) return;
-    final target = recipient(id);
+    final destination = _route(id);
+    if (destination == null) return _failed(id, LocalFailure.noModel);
+    final sentAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final image = store.option('image/$id');
-    if (image != null && image.isNotEmpty && target == null) {
-      return _failed(id, LocalFailure.cloud);
-    }
-    if (!ready(id)) return _failed(id, LocalFailure.permission);
     final bot = store.bots.singleWhere((row) => row.id == id);
     final history = store.history(id, limit: 60);
     String encode() => jsonEncode({
@@ -213,6 +212,8 @@ final class PhoneRuntime extends ChangeNotifier {
           ? 'Complete the short writing task. Return only the result.'
           : 'Reply to the latest message.',
       'name': bot.name,
+      if (id == 'chief' && (store.option('address') ?? '').isNotEmpty)
+        'addressUserAs': store.option('address'),
       'duty': bot.duty,
       'memory': bot.memory,
       if (store.option('summary/$id') case final note? when note.isNotEmpty)
@@ -232,15 +233,22 @@ final class PhoneRuntime extends ChangeNotifier {
     if (prompt.length > 12000) return _failed(id, LocalFailure.tooLong);
     sending = input;
     shortTask = task;
-    _destination = _route(id);
+    _destination = destination;
     active = id;
     failure = null;
     partial = '';
     notifyListeners();
     if (active != id || !ready(id)) return;
+    late final StreamIterator<String> generation;
+    late final String model;
     Stream<String> online() async* {
       final provider = await models.provider(id);
-      if (active != id || target != recipient(id)) return;
+      if (active != id ||
+          _route(id) != destination ||
+          _generation != generation) {
+        return;
+      }
+      model = provider.model;
       _online = provider;
       yield* provider.reply(
         prompt,
@@ -252,9 +260,7 @@ final class PhoneRuntime extends ChangeNotifier {
       );
     }
 
-    final generation = StreamIterator(
-      target == null ? _generate(prompt) : online(),
-    );
+    generation = StreamIterator(online());
     _generation = generation;
     try {
       while (await generation.moveNext()) {
@@ -263,30 +269,30 @@ final class PhoneRuntime extends ChangeNotifier {
         notifyListeners();
       }
       if (_generation != generation || !ready(id)) return;
-      if (partial.trim().isEmpty) throw LocalFailure.unavailable;
+      if (partial.trim().isEmpty) throw LocalFailure.cloud;
       try {
-        store.finish(id, input, partial, task: task);
+        store.finish(
+          id,
+          input,
+          partial,
+          task: task,
+          sentAt: sentAt,
+          model: model,
+        );
         if (image != null && store.option('image/$id') == image) {
           store.setOption('image/$id', '');
         }
-        thread.load(
-          thread.draft == input ? '' : thread.draft,
-          store.history(id, limit: thread.history.length + 2),
-        );
+        thread.load(thread.draft == input ? '' : thread.draft, [
+          ...thread.history,
+          ...store.history(id, limit: 2),
+        ]);
       } on Exception {
         throw LocalFailure.storage;
       }
     } on Object catch (error) {
       if (_generation == generation) {
         _recover(id);
-        _failed(
-          id,
-          target != null && error != LocalFailure.storage
-              ? LocalFailure.cloud
-              : error is LocalFailure
-              ? error
-              : LocalFailure.unavailable,
-        );
+        _failed(id, error is LocalFailure ? error : LocalFailure.cloud);
       }
     } finally {
       if (_generation == generation) {

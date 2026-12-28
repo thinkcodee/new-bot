@@ -47,6 +47,51 @@ void main() {
     expect(backup.userVersion, 1);
     expect(backup.select('SELECT draft FROM bots').first['draft'], 'saved');
   });
+  test('Version 6 keeps history, language, account preferences and drafts without inferring a model for old messages', () {
+    const selection =
+        '{"accounts":[],"selections":{"chief":["",""]},"search":false}';
+    final old = PhoneStore.open(file);
+    old.setOption('models', selection);
+    old.language = 'zh';
+    old.finish('chief', 'before', 'reply');
+    old.draft('chief', 'private');
+    old.close();
+    sqlite3.open(file)
+      ..execute(
+        'ALTER TABLE messages DROP COLUMN model; ALTER TABLE preferences ADD COLUMN allowed INTEGER NOT NULL DEFAULT 2',
+      )
+      ..userVersion = 6
+      ..close();
+    final upgraded = PhoneStore.open(file);
+    expect(File('$file.v6').existsSync(), isTrue);
+    expect(upgraded.language, 'zh');
+    expect(upgraded.bots.first.draft, 'private');
+    expect(upgraded.option('models'), selection);
+    expect(upgraded.history('chief').last.model, isNull);
+    upgraded.finish(
+      'chief',
+      'after',
+      'new reply',
+      sentAt: 12345,
+      model: 'first-model',
+    );
+    upgraded.close();
+    final restored = PhoneStore.open(file);
+    addTearDown(restored.close);
+    final messages = restored.history('chief');
+    expect(messages[2].at, 12345);
+    expect(messages[2].model, isNull);
+    expect(messages[3].model, 'first-model');
+    expect(restored.around('chief', messages[2].sequence), messages);
+    final database = sqlite3.open(file, mode: OpenMode.readOnly);
+    addTearDown(database.close);
+    expect(database.userVersion, 7);
+    expect(
+      database.select('SELECT * FROM preferences').single.keys,
+      isNot(contains('allowed')),
+    );
+  });
+
   test('A failed migration rolls back every change and preserves the source database', () {
     final old = sqlite3.open(file);
     old.execute(

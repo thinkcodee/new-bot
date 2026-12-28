@@ -92,7 +92,6 @@ class _DraftFieldState extends State<DraftField> {
               color: Palette.surface.resolveFrom(context),
               borderRadius: pillRadius,
               border: Border.all(color: Palette.line.resolveFrom(context)),
-              boxShadow: cardShadow,
             ),
             suffix: focus.hasFocus
                 ? CupertinoButton(

@@ -19,7 +19,7 @@ void main() {
   setUp(() {
     store = PhoneStore.open(':memory:');
     addTearDown(store.close);
-    local = PhoneRuntime(store, (_) => throw StateError('No automatic send'));
+    local = PhoneRuntime(store);
     addTearDown(local.dispose);
   });
   Future<void> press(WidgetTester tester, String title) async {

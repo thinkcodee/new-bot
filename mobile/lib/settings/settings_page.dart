@@ -1,9 +1,10 @@
+import 'package:new_bot_mobile/devices/phone_guide.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
-import 'package:new_bot_mobile/runtime/phone_model.dart';
+import 'package:new_bot_mobile/runtime/phone_platform.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/device_settings.dart';
 import 'package:new_bot_mobile/settings/local_data.dart';
@@ -30,7 +31,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   String? query;
-  final version = PhoneModel.version();
+  final version = PhonePlatform.version();
   static const icon =
       'ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon.png';
   Widget logo(double size) => ClipRRect(
@@ -123,6 +124,18 @@ class _SettingsPageState extends State<SettingsPage> {
           },
         ),
       group([
+        if (isPhoneGuideVisible)
+          (
+            Entry(
+              s.firstTour,
+              icon: CupertinoIcons.sparkles,
+              hint: completedSteps(local) == 6
+                  ? s.guideReward
+                  : '${completedSteps(local)} / 6',
+              open: () => open(PhoneGuide(links)),
+            ),
+            [s.firstTrial, s.guideTitle],
+          ),
         (
           Entry(
             s.general,
@@ -136,16 +149,11 @@ class _SettingsPageState extends State<SettingsPage> {
           Entry(
             s.modelServices,
             icon: CupertinoIcons.cube,
-            hint: !main.offline
-                ? main.model
-                : local.allowed
-                ? s.localModel
-                : s.inactive,
+            hint: main.configured ? main.model : s.noModel,
             open: () => open(Models(links)),
           ),
           [
             s.cloudModel,
-            s.localModel,
             s.enableModel,
             s.addService,
             s.mainModel,
@@ -157,7 +165,9 @@ class _SettingsPageState extends State<SettingsPage> {
           Entry(
             s.notifications,
             icon: CupertinoIcons.bell,
-            hint: [s.inactive, s.someEnabled, s.enabled][alerts],
+            hint: local.store.option('alert/system') == 'on'
+                ? s.enabled
+                : [s.inactive, s.someEnabled, s.enabled][alerts],
             open: () => open(const Alerts()),
           ),
           [s.finishAlerts, s.sound, s.waitingForYou],

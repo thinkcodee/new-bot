@@ -13,7 +13,7 @@ void main() {
       tester.platformDispatcher.localesTestValue = const [Locale('zh')];
       addTearDown(tester.platformDispatcher.clearLocalesTestValue);
       app.main();
-      await tester.pumpAndSettle();
+      await enterPhone(tester, chinese: true);
       expect(find.text('NewBot'), findsOneWidget);
       await tap(tester, '这台手机');
       expect(find.text('本机 · 独立使用'), findsOneWidget);
@@ -23,7 +23,7 @@ void main() {
       await tester.pumpAndSettle();
       await tap(tester, '主 Bot');
       expect(find.text('这台手机'), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp(r"^草稿\n给主 Bot 写草稿")), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r"^草稿\n给主 Bot 发消息")), findsOneWidget);
       await tester.enterText(find.byType(EditableText), '周末计划');
       await back(tester, '返回');
       expect(find.text('草稿 · 周末计划'), findsOneWidget);
@@ -47,7 +47,7 @@ void main() {
       expect(find.text('My bots'), findsOneWidget);
       await tap(tester, 'Main bot');
       expect(find.text('Computer B'), findsOneWidget);
-      expect(find.text('Write a draft for Main bot…'), findsOneWidget);
+      expect(find.text('Message Main bot…'), findsOneWidget);
       await back(tester, 'Back');
       expect(find.text('Computer B'), findsOneWidget);
     },
@@ -62,7 +62,7 @@ void main() {
       );
       addTearDown(platform.clearAllTestValues);
       app.main();
-      await tester.pumpAndSettle();
+      await enterPhone(tester);
       await tester.tap(find.text('Main bot'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 5));

@@ -38,6 +38,7 @@ Future<String?> choose(
   BuildContext context,
   Iterable<String> choices, {
   String? title,
+  String? destructive,
   Listenable? guard,
   bool Function()? valid,
 }) => showCupertinoModalPopup<String>(
@@ -51,6 +52,7 @@ Future<String?> choose(
       actions: [
         for (final label in choices)
           CupertinoActionSheetAction(
+            isDestructiveAction: label == destructive,
             onPressed: () => Navigator.pop(context, label),
             child: Text(label),
           ),
@@ -182,19 +184,50 @@ class _RevisionState extends State<_Revision> {
 
 void copyText(String text) => Clipboard.setData(ClipboardData(text: text));
 
+String messageTime(Strings strings, int seconds, {DateTime? now}) {
+  const offset = Duration(hours: 8);
+  final sent = DateTime.fromMillisecondsSinceEpoch(
+    seconds * 1000,
+    isUtc: true,
+  ).add(offset);
+  final today = (now ?? DateTime.now()).toUtc().add(offset);
+  String two(int value) => value.toString().padLeft(2, '0');
+  final date = DateTime.utc(sent.year, sent.month, sent.day);
+  final days = DateTime.utc(
+    today.year,
+    today.month,
+    today.day,
+  ).difference(date).inDays;
+  final day = switch (days) {
+    0 => strings.today,
+    1 => strings.yesterday,
+    _ => [
+      if (today.year != sent.year) sent.year,
+      two(sent.month),
+      two(sent.day),
+    ].join('/'),
+  };
+  return '$day ${two(sent.hour)}:${two(sent.minute)}';
+}
+
 class Bubble extends StatelessWidget {
   const Bubble(
     this.text, {
     super.key,
     required this.mine,
     this.onHold,
+    this.onTap,
+    this.at,
+    this.model,
     this.selected = false,
     this.bot,
   });
   final String text;
   final Bot? bot;
   final bool mine, selected;
-  final VoidCallback? onHold;
+  final VoidCallback? onHold, onTap;
+  final int? at;
+  final String? model;
   @override
   Widget build(BuildContext context) {
     final colored =
@@ -202,37 +235,67 @@ class Bubble extends StatelessWidget {
     final background = colored
         ? bot!.tint(CupertinoTheme.brightnessOf(context))
         : (mine ? Palette.ink : Palette.bubble).resolveFrom(context);
+    final details = [
+      if (at case final seconds?) messageTime(Strings.of(context), seconds),
+      if (model case final name? when !mine && name.isNotEmpty) name,
+    ].join(' · ');
     return GestureDetector(
       onLongPress: onHold,
-      onTap: onHold,
+      onTap: onTap,
       child: Align(
         alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * .83,
-          ),
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-          decoration: BoxDecoration(
-            border: selected
-                ? Border.all(
-                    color: Palette.accent.resolveFrom(context),
-                    width: 2,
-                  )
-                : null,
-            borderRadius: cardRadius,
-            color: background,
-          ),
-          child: mine
-              ? Text(
-                  text,
-                  style: Font.body.copyWith(
-                    color: background.computeLuminance() > .18
-                        ? CupertinoColors.black
-                        : CupertinoColors.white,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: mine
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              Container(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .83,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  border: selected
+                      ? Border.all(
+                          color: Palette.accent.resolveFrom(context),
+                          width: 2,
+                        )
+                      : null,
+                  borderRadius: cardRadius,
+                  color: background,
+                ),
+                child: mine
+                    ? Text(
+                        text,
+                        style: Font.body.copyWith(
+                          color: background.computeLuminance() > .18
+                              ? CupertinoColors.black
+                              : CupertinoColors.white,
+                        ),
+                      )
+                    : Reading(text),
+              ),
+              if (details.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+                  child: Text(
+                    details,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Font.detail.copyWith(
+                      fontSize: 12,
+                      color: Palette.soft.resolveFrom(context),
+                    ),
                   ),
-                )
-              : Reading(text),
+                ),
+            ],
+          ),
         ),
       ),
     );

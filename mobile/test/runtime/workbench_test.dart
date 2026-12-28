@@ -11,7 +11,10 @@ import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 
+import 'test_service.dart';
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('Version four profiles require history scope and a valid bot', () {
     final frame = {
       'kind': 'session',
@@ -79,10 +82,10 @@ void main() {
   test('An interrupted response is recoverable and never becomes a completed message', () async {
     final store = PhoneStore.open(':memory:');
     final stream = StreamController<String>();
-    final local = PhoneRuntime(store, (_) => stream.stream);
+    final local = PhoneRuntime(store);
     addTearDown(store.close);
     addTearDown(local.dispose);
-    local.allow(true);
+    await connectService(local, stream: () => stream.stream);
     local.edit('chief', 'first');
     final run = local.send('chief');
     stream.add('draft result');
@@ -108,7 +111,7 @@ void main() {
       store.keep('chief', 'Customer two');
       store.keep('chief', 'Customer three');
       store.keep('chief', 'Review\nKeep deadlines', kind: 'flow');
-      final local = PhoneRuntime(store, (_) => const Stream.empty());
+      final local = PhoneRuntime(store);
       addTearDown(local.dispose);
       await tester.pumpWidget(
         PhoneScope(

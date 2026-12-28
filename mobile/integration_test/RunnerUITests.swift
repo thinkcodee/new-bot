@@ -38,19 +38,40 @@ final class RunnerUITests: XCTestCase {
     add(shot)
   }
 
+  private func enterPhone() {
+    XCTAssertTrue(button("这台手机").waitForExistence(timeout: 10))
+    XCTAssertFalse(button("暂时跳过").exists)
+    XCTAssertFalse(button("继续新手指引").exists)
+  }
+
   func testNavigation() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["FLUTTER_TARGET"]?.hasSuffix("main.dart") == true)
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
     app.launch()
-    XCTAssertTrue(button("这台手机").waitForExistence(timeout: 10))
+    enterPhone()
     capture("Bot")
     tap("近况")
     XCTAssertTrue(button("等你决定").waitForExistence(timeout: 5))
     capture("Activity")
+    tap("通知")
+    XCTAssertTrue(button("预览一条通知").waitForExistence(timeout: 5))
+    capture("Notifications")
+    tap("预览一条通知")
+    tap("查看示例报告")
+    XCTAssertTrue(button("问题分布").waitForExistence(timeout: 5))
+    capture("Report")
+    tap("问题分布")
+    XCTAssertTrue(button("下一节 · 跟进建议").waitForExistence(timeout: 5))
+    let count = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "46"))
+    XCTAssertTrue(count.firstMatch.waitForExistence(timeout: 5))
+    capture("Distribution")
+    tap("返回")
+    tap("返回")
     tap("设置")
     XCTAssertTrue(button("通用").waitForExistence(timeout: 5))
     capture("Settings")
+    XCTAssertFalse(button("新手体验").exists)
     tap("通用")
     tap("深色")
     tap("大")
@@ -76,7 +97,7 @@ final class RunnerUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
     app.launch()
-    XCTAssertTrue(button("这台手机").waitForExistence(timeout: 10))
+    enterPhone()
     tap("主 Bot")
     if draft.waitForExistence(timeout: 5), draft.value as? String != "周末计划" {
       write("周末计划")
@@ -86,7 +107,7 @@ final class RunnerUITests: XCTestCase {
     case "main.dart":
       XCTAssertFalse(button("演示").exists)
       tap("发送")
-      XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "请先在「设置")).firstMatch.waitForExistence(timeout: 6))
+      XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "草稿已保留")).firstMatch.waitForExistence(timeout: 6))
       XCTAssertEqual(draft.value as? String, "周末计划")
       tap("这台手机")
       XCTAssertTrue(button("独立使用").waitForExistence(timeout: 5))
@@ -125,9 +146,11 @@ final class RunnerUITests: XCTestCase {
       tap("返回")
       tap("设置")
       tap("模型服务")
-      tap("设备端模型")
-      XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5))
-      XCTAssertEqual(app.switches.firstMatch.value as? String, "0")
+      XCTAssertTrue(button("添加模型服务").waitForExistence(timeout: 5))
+      XCTAssertFalse(button("设备端模型").exists)
+      tap("主模型")
+      XCTAssertTrue(button("添加模型服务").waitForExistence(timeout: 5))
+      XCTAssertFalse(button("启用设备端模型").exists)
     case "main_demo.dart":
       try checkComputers()
     default:
@@ -140,7 +163,7 @@ final class RunnerUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
     app.launch()
-    XCTAssertTrue(button("这台手机").waitForExistence(timeout: 10))
+    enterPhone()
     for name in ["发版助手", "设计顾问", "健身教练"] where !button(name).exists {
       tap("更多操作")
       tap("新建 Bot")
@@ -149,6 +172,11 @@ final class RunnerUITests: XCTestCase {
       XCTAssertTrue(button(name).waitForExistence(timeout: 5))
     }
     capture("Home")
+    tap("更多操作")
+    tap("交给电脑做")
+    XCTAssertTrue(button("连接电脑").waitForExistence(timeout: 5))
+    capture("Handoff")
+    tap("返回")
     button("发版助手").swipeLeft()
     XCTAssertTrue(button("删除").waitForExistence(timeout: 5))
     capture("Swipe")

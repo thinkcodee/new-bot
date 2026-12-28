@@ -1,3 +1,4 @@
+import 'package:new_bot_mobile/chat/materials.dart';
 import 'package:new_bot_mobile/pairing/task_detail.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/draft_field.dart';
@@ -42,7 +43,14 @@ class _RemoteChatState extends State<RemoteChat> {
   void _cite(int seq, String text) => setState(() {
     historical = true;
     citationGeneration = link.generation;
-    quote = (id: '$seq', sequence: seq, text: text, isUser: false);
+    quote = (
+      id: '$seq',
+      sequence: seq,
+      text: text,
+      isUser: false,
+      at: null,
+      model: null,
+    );
   });
   Future<void> _more() async {
     final strings = Strings.of(context);
@@ -52,7 +60,7 @@ class _RemoteChatState extends State<RemoteChat> {
       if (canReport(link) && link.can('team') && link.names.length > 1)
         strings.team,
       strings.panel,
-    ]);
+    ], title: can('send') ? link.session?.recipient : null);
     if (!mounted || choice == null || !link.names.containsKey(id)) return;
     if (choice == strings.team) {
       final names = {
@@ -218,6 +226,7 @@ class _RemoteChatState extends State<RemoteChat> {
                                   onHold: () async {
                                     final snapshot = link.generation;
                                     final result = await choose(context, [
+                                      strings.shareText,
                                       strings.copyText,
                                       if (can('send')) strings.quote,
                                       strings.readFull,
@@ -226,6 +235,10 @@ class _RemoteChatState extends State<RemoteChat> {
                                         !link.names.containsKey(id) ||
                                         snapshot != link.generation ||
                                         result == null) {
+                                      return;
+                                    }
+                                    if (result == strings.shareText) {
+                                      await share(this.context, message.text);
                                       return;
                                     }
                                     if (result == strings.copyText) {
@@ -327,14 +340,6 @@ class _RemoteChatState extends State<RemoteChat> {
                           child: Text(strings.cancel),
                         ),
                       ],
-                    ),
-                  if (link.session?.recipient case final String address
-                      when can('send'))
-                    Text(
-                      address,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Font.preview,
                     ),
                   if (data != null && can('send'))
                     ConstrainedBox(

@@ -18,7 +18,16 @@ Snapshot update(String grant, String text, [int sequence = 0]) => Snapshot(
     permissions: {'read', 'send'},
     threads: <String, SharedThread>{
       'chief': (
-        messages: [(id: '1', sequence: 1, text: text, isUser: false)],
+        messages: [
+          (
+            id: '1',
+            sequence: 1,
+            text: text,
+            isUser: false,
+            at: null,
+            model: null,
+          ),
+        ],
         tasks: [],
         questions: [],
         reply: null,
@@ -95,6 +104,8 @@ void main() {
         sequence: seq,
         text: 'New',
         isUser: false,
+        at: null,
+        model: null,
       );
       transport.feeds.single.add(frame);
       await Future<void>.delayed(Duration.zero);

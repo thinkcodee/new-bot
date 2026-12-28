@@ -116,13 +116,25 @@ class SharedBots extends StatelessWidget {
                         case final count? when count > 0)
                       Text(strings.unread(count)),
                     if (link.session?.threads[bot.key] case final thread?)
-                      Text(
-                        thread.questions.isNotEmpty
-                            ? strings.waitingForYou
-                            : thread.tasks.any((job) => job.status == 'running')
-                            ? strings.remoteRunning
-                            : '',
-                        style: Font.detail,
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            if (thread.questions.isNotEmpty)
+                              Text(
+                                '${thread.questions.length} · ${strings.waitingForYou}',
+                                style: Font.detail.copyWith(
+                                  color: Palette.accent.resolveFrom(context),
+                                ),
+                              ),
+                            if (thread.tasks.any(
+                              (job) =>
+                                  job.status == 'running' ||
+                                  job.status == 'waiting',
+                            ))
+                              Text(strings.remoteRunning, style: Font.detail),
+                          ],
+                        ),
                       ),
                   ],
                 ),

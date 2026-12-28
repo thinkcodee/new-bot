@@ -1,3 +1,6 @@
+import 'package:new_bot_mobile/devices/welcome.dart';
+import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/devices/alert_target.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
@@ -105,8 +108,30 @@ enum Alert {
       local.change('alert/$name', value ? 'on' : 'off');
 }
 
-class Alerts extends StatelessWidget {
+class Alerts extends StatefulWidget {
   const Alerts({super.key});
+  @override
+  State<Alerts> createState() => _AlertsState();
+}
+
+class _AlertsState extends State<Alerts> {
+  bool asking = false;
+  Future<void> change(PhoneRuntime local, bool enabled) async {
+    if (asking) return;
+    setState(() => asking = true);
+    final allowed = enabled && await systemAlert<bool>('request') == true;
+    if (!mounted) return;
+    setState(() => asking = false);
+    savePreference(context, () {
+      local.change('alert/system', allowed ? 'on' : 'off');
+      if (!allowed) AlertTarget.clear(local.store);
+    });
+    if (!allowed) await systemAlert<void>('clear');
+    if (mounted && enabled && !allowed) {
+      await notice(context, Strings.of(context).alertDenied);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = Strings.of(context);
@@ -123,9 +148,51 @@ class Alerts extends StatelessWidget {
       Section([
         toggle(Alert.question, s.waitingForYou),
         toggle(Alert.task, s.finishAlerts),
-      ]),
-      Section([toggle(Alert.sound, s.sound)]),
-      Caption(s.foregroundHint),
+        toggle(Alert.sound, s.sound),
+      ], label: s.inAppAlerts),
+      Section([
+        Entry(
+          s.systemAlerts,
+          subtitle: s.alertAccess,
+          trailing: CupertinoSwitch(
+            value: local.store.option('alert/system') == 'on',
+            onChanged: asking ? null : (enabled) => change(local, enabled),
+          ),
+        ),
+      ], label: s.outsideAlerts),
+      Caption(s.alertPrivacy),
+      Caption(s.alertLater),
+      CupertinoButton.filled(
+        onPressed: () async {
+          final read = await showCupertinoModalPopup<bool>(
+            context: context,
+            builder: (context) => SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Palette.surface.resolveFrom(context),
+                      borderRadius: cardRadius,
+                    ),
+                    child: Entry(
+                      s.alertPreview,
+                      icon: CupertinoIcons.bell,
+                      subtitle: '${s.taskEnded} · ${s.guideReview}',
+                      open: () => Navigator.pop(context, true),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          if (context.mounted && read == true) {
+            await exampleReport(context, preview: true);
+          }
+        },
+        child: Text(s.alertPreview),
+      ),
     ]);
   }
 }

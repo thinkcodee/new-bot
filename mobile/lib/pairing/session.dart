@@ -111,6 +111,8 @@ Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
         sequence: seq,
         text: _text(message['text']),
         isUser: _bool(message['isUser']),
+        at: null,
+        model: null,
       ));
     }
     final reply = row['reply'] == null ? null : _fields(row['reply'], 2);

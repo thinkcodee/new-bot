@@ -48,8 +48,14 @@ class _DemoState extends State<Demo> {
     second.thread(Bot.chief).close();
   }
 
-  Message _message(int sequence, String text, {bool isUser = false}) =>
-      (id: 'm$sequence', sequence: sequence, text: text, isUser: isUser);
+  Message _message(int sequence, String text, {bool isUser = false}) => (
+    id: 'm$sequence',
+    sequence: sequence,
+    text: text,
+    isUser: isUser,
+    at: null,
+    model: null,
+  );
 
   void _simulate() {
     final strings = DemoStrings.of(context);

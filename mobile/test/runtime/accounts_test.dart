@@ -15,7 +15,7 @@ void main() {
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
     store = PhoneStore.open(':memory:');
-    local = PhoneRuntime(store, (text) => Stream.value('local'));
+    local = PhoneRuntime(store);
   });
   tearDown(() {
     local.dispose();
@@ -29,45 +29,72 @@ void main() {
     }
     expect(Service.values.length, 13);
   });
-  test(
-    'A main choice never replaces an explicit local or v9 direct choice',
-    () async {
-      store.setOption(
-        'online/secretary',
-        'old · https://old.test/chat/completions',
-      );
-      const secret = 'unique-credential-1234';
-      await local.models.add(
-        Service.openai,
-        'OpenAI',
-        'https://api.openai.com/v1',
-        Api.responses,
-        secret,
-        ['first', 'second'],
-        'first',
-        main: true,
-      );
-      final account = local.models.accounts.single;
-      expect(
-        local.recipient('chief'),
-        'first · https://api.openai.com/v1/responses',
-      );
-      expect(local.recipient('secretary'), startsWith('old · '));
-      expect(store.option('models'), isNot(contains(secret)));
-      local.models.select('chief', const Choice.local());
-      expect(local.recipient('chief'), isNull);
-      expect(local.ready('chief'), false);
-      local.models.select('chief', Choice(account.id, 'second'));
-      final restored = ModelBook(store, () {});
-      expect(restored.choice('chief')?.model, 'second');
-      expect((await restored.provider('chief')).model, 'second');
-      expect(await Online.vault.read(key: account.slot), isNotNull);
-      await local.models.disconnect(account);
-      expect(local.recipient('chief'), isNull);
-      expect(local.recipient('secretary'), startsWith('old · '));
-      expect(await Online.vault.read(key: account.slot), isNull);
-    },
-  );
+  test('A main choice never replaces an paused or v9 direct choice', () async {
+    store.setOption(
+      'online/secretary',
+      'old · https://old.test/chat/completions',
+    );
+    const secret = 'unique-credential-1234';
+    await local.models.add(
+      Service.openai,
+      'OpenAI',
+      'https://api.openai.com/v1',
+      Api.responses,
+      secret,
+      ['first', 'second'],
+      'first',
+      main: true,
+    );
+    final account = local.models.accounts.single;
+    expect(
+      local.recipient('chief'),
+      'first · https://api.openai.com/v1/responses',
+    );
+    expect(local.recipient('secretary'), startsWith('old · '));
+    expect(store.option('models'), isNot(contains(secret)));
+    local.models.select('chief', const Choice.unset());
+    expect(local.recipient('chief'), isNull);
+    expect(local.ready('chief'), false);
+    local.models.select('chief', Choice(account.id, 'second'));
+    final restored = ModelBook(store, () {});
+    expect(restored.choice('chief')?.model, 'second');
+    expect((await restored.provider('chief')).model, 'second');
+    expect(await Online.vault.read(key: account.slot), isNotNull);
+    await local.models.disconnect(account);
+    expect(local.recipient('chief'), isNull);
+    expect(local.recipient('secretary'), startsWith('old · '));
+    expect(await Online.vault.read(key: account.slot), isNull);
+  });
+  test('A saved device-only choice never inherits a cloud account on upgrade or restart', () async {
+    store.setOption(
+      'models',
+      '{"accounts":[],"selections":{"chief":["",""]},"search":false}',
+    );
+    await local.models.add(
+      Service.custom,
+      'Test',
+      'https://example.test',
+      Api.chat,
+      'example-credential',
+      ['first'],
+      'first',
+      main: true,
+    );
+    final restored = PhoneRuntime(store);
+    addTearDown(restored.dispose);
+    expect(restored.ready('secretary'), isTrue);
+    expect(restored.ready('chief'), isFalse);
+    restored.edit('chief', 'private');
+    await restored.send('chief');
+    expect(restored.failure, LocalFailure.noModel);
+    expect(store.bots.first.draft, 'private');
+    expect(store.history('chief'), isEmpty);
+    restored.models.select('chief', null);
+    expect(restored.ready('chief'), isTrue);
+    expect(restored.failure, isNull);
+    expect(store.bots.first.draft, 'private');
+  });
+
   test(
     'Revoking one account does not route its bots to another cloud',
     () async {

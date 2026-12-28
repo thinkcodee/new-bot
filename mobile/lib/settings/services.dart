@@ -11,10 +11,8 @@ import 'package:new_bot_mobile/runtime/model_page.dart';
 import 'package:new_bot_mobile/runtime/online.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
-import 'package:new_bot_mobile/runtime/phone_settings.dart';
 import 'package:new_bot_mobile/settings/account_form.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
-import 'package:new_bot_mobile/storage/phone_store.dart';
 import 'package:new_bot_mobile/theme.dart';
 
 String serviceName(Service service, Strings s) => switch (service) {
@@ -64,9 +62,6 @@ class Models extends StatelessWidget {
           (bot) => book.legacy(bot.id) != null || book.choice(bot.id) != null,
         )
         .length;
-    final engine = local.store.engine == LocalEngine.qwen
-        ? 'Qwen2.5 0.5B'
-        : s.system;
     Future<void> add() async {
       final device = await page<Device>(
         context,
@@ -83,9 +78,7 @@ class Models extends StatelessWidget {
             Entry(
               s.mainModel,
               icon: CupertinoIcons.cube,
-              hint: book.main.offline
-                  ? (local.allowed ? engine : s.inactive)
-                  : book.main.model,
+              hint: book.main.configured ? book.main.model : s.noModel,
               open: () => page<void>(context, ModelPage(local, null)),
             ),
             Entry(
@@ -126,15 +119,6 @@ class Models extends StatelessWidget {
           inset: 53,
         ),
         Caption(s.modelExplain),
-        Section([
-          Entry(
-            s.localModel,
-            icon: CupertinoIcons.device_phone_portrait,
-            subtitle: engine,
-            hint: local.allowed ? s.enabled : s.inactive,
-            open: () => page<void>(context, PhoneSettings(runtime: local)),
-          ),
-        ]),
       ],
       trailing: CupertinoButton(
         padding: EdgeInsets.zero,
@@ -161,9 +145,9 @@ class _BotChoices extends StatelessWidget {
       return local.models.legacy(id) ??
           (choice == null
               ? s.followMain
-              : choice.offline
-              ? s.localModel
-              : choice.model);
+              : choice.configured
+              ? choice.model
+              : s.noModel);
     }
 
     return DetailPage(s.perBot, [

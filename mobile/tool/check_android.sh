@@ -15,11 +15,12 @@ fi
 permissions=$(echo "$info" | awk -F"'" '/^uses-permission/ {print $2}')
 echo "$permissions" | grep -Fx 'android.permission.INTERNET'
 echo "$permissions" | grep -Fx 'android.permission.RECORD_AUDIO'
+echo "$permissions" | grep -Fx 'android.permission.POST_NOTIFICATIONS'
 if echo "$permissions" | grep -Fxv \
     -e android.permission.INTERNET \
+    -e android.permission.POST_NOTIFICATIONS \
     -e android.permission.RECORD_AUDIO \
     -e android.permission.ACCESS_NETWORK_STATE \
-    -e com.google.android.apps.aicore.service.BIND_SERVICE \
     -e com.nengyongbot.dev.new_bot_mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; then
   echo 'Review new permissions in the merged manifest and update the mobile privacy notes.'
   exit 1
@@ -36,8 +37,8 @@ if echo "$list" | grep -Ei '\.jks$|\.keystore$|\.p12$|\.db$|\.dart$|^assets/.*de
   echo 'Remove credentials, test sources and app data from the APK.'
   exit 1
 fi
-if unzip -p "$apk" lib/arm64-v8a/libapp.so | LC_ALL=C grep -aEq 'DemoStrings|Computer A|Computer B'; then
-  echo 'Build the release from lib/main.dart, with no demo content.'
+if unzip -p "$apk" lib/arm64-v8a/libapp.so | LC_ALL=C grep -aEq 'DemoStrings|Computer A|Computer B|newbot/localReply'; then
+  echo 'Build from lib/main.dart without demo content or local inference channels.'
   exit 1
 fi
 unzip -tq "$apk"

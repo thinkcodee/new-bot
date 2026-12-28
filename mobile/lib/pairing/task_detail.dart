@@ -1,3 +1,5 @@
+import 'package:new_bot_mobile/handoff/handoffs.dart';
+import 'package:new_bot_mobile/pairing/report_reader.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
 
@@ -17,8 +19,10 @@ Future<void> openTask(
   BuildContext context,
   ComputerLink link,
   String bot,
-  String id,
-) async {
+  String id, {
+  bool reading = false,
+  Handoffs? jobs,
+}) async {
   final strings = Strings.of(context);
   final grant = link.session?.grant;
   final generation = link.generation;
@@ -30,14 +34,27 @@ Future<void> openTask(
   try {
     final rows = (await link.inspect(bot, 'task', id: id)).items;
     if (!context.mounted || !valid()) return;
-    await page<void>(context, _TaskDetail(link, bot, id, rows, valid));
+    if (rows.isEmpty) throw Problem.invalid;
+    if (reading) {
+      await readReport(context, link, bot, id, rows, valid, jobs: jobs);
+      return;
+    }
+    await page<void>(context, _TaskDetail(link, bot, id, rows, valid, jobs));
   } on Object {
     if (context.mounted) await notice(context, strings.remoteFailure);
   }
 }
 
 class _TaskDetail extends StatefulWidget {
-  const _TaskDetail(this.link, this.bot, this.id, this.initial, this.valid);
+  const _TaskDetail(
+    this.link,
+    this.bot,
+    this.id,
+    this.initial,
+    this.valid,
+    this.jobs,
+  );
+  final Handoffs? jobs;
   final ComputerLink link;
   final String bot, id;
   final List<PanelItem> initial;
@@ -157,6 +174,19 @@ class _TaskDetailState extends State<_TaskDetail> {
       guard: link,
       valid: valid,
       actions: [
+        if (first.kind == 'done' && first.body.trim().isNotEmpty)
+          CupertinoButton(
+            onPressed: () => readReport(
+              context,
+              link,
+              bot,
+              id,
+              rows,
+              valid,
+              jobs: widget.jobs,
+            ),
+            child: Text(strings.readReport),
+          ),
         if (active && !stopping && link.can('stopTask'))
           CupertinoButton(
             onPressed: () async {
@@ -221,32 +251,7 @@ class _TaskDetailState extends State<_TaskDetail> {
             link.can('send') &&
             link.session?.recipient != null)
           CupertinoButton(
-            onPressed: () async {
-              final message = await revise(
-                context,
-                strings.askExecutor,
-                '',
-                help: '${strings.askHelp}\n${link.session?.recipient}\n#$id',
-                action: strings.generate,
-                guard: link,
-                valid: valid,
-              );
-              if (message == null || message.trim().isEmpty || !valid()) {
-                return;
-              }
-              try {
-                await link.send(
-                  executor,
-                  taskQuote: id,
-                  answer: '#$id\n$message',
-                );
-                if (context.mounted) navigator.pop();
-              } on Exception {
-                if (context.mounted) {
-                  await notice(context, strings.remoteFailure);
-                }
-              }
-            },
+            onPressed: () => askAbout(context, link, id, executor, valid),
             child: Text(strings.askExecutor),
           ),
         if (rows.any((row) => row.kind == 'weekly') &&

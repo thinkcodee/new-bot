@@ -28,9 +28,9 @@ class BotRow extends StatelessWidget {
       final preview = thread.draft.isNotEmpty
           ? s.draftPreview(thread.draft)
           : status;
-      final avatar = BotAvatar(bot, size: 46);
+      final avatar = BotAvatar(bot, size: onManage == null ? 46 : 38);
       return Container(
-        constraints: const BoxConstraints(minHeight: 64),
+        constraints: BoxConstraints(minHeight: onManage == null ? 64 : 56),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
           color: pending ? Palette.line.resolveFrom(context) : null,
@@ -78,7 +78,20 @@ class BotRow extends StatelessWidget {
                 ),
               ),
             ),
-            if (thread.unread > 0) Unread(thread.unread),
+            if (thread.unread > 0)
+              Unread(thread.unread)
+            else if (onManage != null)
+              GestureDetector(
+                onTap: onOpen,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                  child: Icon(
+                    CupertinoIcons.chevron_right,
+                    size: 14,
+                    color: Palette.soft.resolveFrom(context),
+                  ),
+                ),
+              ),
           ],
         ),
       );

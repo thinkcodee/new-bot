@@ -7,15 +7,10 @@ import 'package:new_bot_mobile/pairing/session.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+part 'handoff_store.dart';
+part 'conversation.dart';
+
 class NewerDatabase implements Exception {}
-
-enum LocalEngine {
-  system(1),
-  qwen(2);
-
-  const LocalEngine(this.grant);
-  final int grant;
-}
 
 typedef UsageBucket = ({String bot, int bucket, bool? task, int count});
 
@@ -28,27 +23,23 @@ typedef Profile = ({
 });
 
 final class PhoneStore {
-  PhoneStore._(this._database, this.engine);
-  final LocalEngine engine;
+  PhoneStore._(this._database);
   final Database _database;
-  late final handoffs = HandoffStore(_database);
+  late final handoffs = HandoffStore(this);
 
-  factory PhoneStore.open(
-    String path, {
-    LocalEngine engine = LocalEngine.system,
-  }) {
+  factory PhoneStore.open(String path) {
     final database = sqlite3.open(path);
-    final store = PhoneStore._(database, engine);
+    final store = PhoneStore._(database);
     try {
       final version = database.userVersion;
-      if (version > 6) throw NewerDatabase();
+      if (version > 7) throw NewerDatabase();
       if (version == 0 &&
           database
               .select("SELECT name FROM sqlite_master WHERE type='table'")
               .isNotEmpty) {
         throw const FormatException('Unrecognized database');
       }
-      if (version < 6) {
+      if (version < 7) {
         if (version > 0) {
           final target = File('$path.v$version');
           final backup = File(
@@ -70,8 +61,8 @@ final class PhoneStore {
             ALTER TABLE bots ADD COLUMN memory TEXT NOT NULL DEFAULT '';
             CREATE TABLE messages(seq INTEGER PRIMARY KEY, bot TEXT NOT NULL REFERENCES bots(id), sender INTEGER NOT NULL, body TEXT NOT NULL);
             CREATE INDEX by_bot ON messages(bot,seq);
-            CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), allowed INTEGER NOT NULL,language TEXT);
-            INSERT INTO preferences VALUES(1,0,NULL);
+            CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), language TEXT);
+            INSERT INTO preferences VALUES(1,NULL);
           """);
             if (store.bots.isEmpty) throw const FormatException('Missing bots');
           }
@@ -91,12 +82,19 @@ final class PhoneStore {
           ALTER TABLE messages ADD COLUMN at INTEGER;
           ''');
           }
-          database.execute('''
+          if (version < 6) {
+            database.execute('''
             ALTER TABLE messages ADD COLUMN task INTEGER;
             CREATE INDEX recent_tasks ON messages(seq) WHERE task=1;
             CREATE INDEX completed_usage ON messages(at,bot,task) WHERE sender=0;
           ''');
-          database.userVersion = 6;
+          }
+          if (version >= 2) {
+            database.execute('ALTER TABLE preferences DROP COLUMN allowed');
+          }
+          database.execute('ALTER TABLE messages ADD COLUMN model TEXT');
+          if (version == 0) store.setOption('welcome', 'new');
+          database.userVersion = 7;
         });
       }
       database.execute('PRAGMA foreign_keys=ON');
@@ -140,6 +138,13 @@ final class PhoneStore {
     Map<String, String> options = const {},
   }) => _transaction(() {
     options.forEach(setOption);
+    if (id != 'chief' &&
+        id != 'secretary' &&
+        name.trim().isNotEmpty &&
+        duty.trim().isNotEmpty) {
+      markGuide('hire');
+    }
+    if (memory.trim().isNotEmpty) markGuide('memory');
     _database.execute(
       """
       INSERT INTO bots(id,name,draft,duty,memory) VALUES(?,?,'',?,?)
@@ -164,16 +169,6 @@ final class PhoneStore {
     [value],
   );
 
-  bool get allowed =>
-      _database
-          .select('SELECT allowed FROM preferences WHERE id=1')
-          .single['allowed'] ==
-      engine.grant;
-  set allowed(bool value) => _database.execute(
-    'UPDATE preferences SET allowed=? WHERE id=1',
-    [value ? engine.grant : 0],
-  );
-
   String? option(String key) =>
       _database.select('SELECT value FROM options WHERE key=?', [
             key,
@@ -183,6 +178,11 @@ final class PhoneStore {
     'INSERT OR REPLACE INTO options VALUES(?,?)',
     [key, value],
   );
+  bool guideDone(String step) => option('guide/$step') == 'done';
+  void markGuide(String step) {
+    if (!guideDone(step)) setOption('guide/$step', 'done');
+  }
+
   void setOptions(Map<String, String> values) => _transaction(() {
     values.forEach(setOption);
   });
@@ -210,15 +210,31 @@ final class PhoneStore {
       kind,
       DateTime.now().millisecondsSinceEpoch,
     ]);
+    if (kind == 'flow') markGuide('flow');
   }
 
   void removeNote(String bot, int id) => _transaction(() {
     _database.execute('DELETE FROM notes WHERE bot=? AND id=?', [bot, id]);
     if (_database.updatedRows == 1) setOption('summary/$bot', '');
   });
+  int maxMarker(int value) {
+    final saved = int.tryParse(option('messageHigh') ?? '0') ?? 0;
+    return value > saved ? value : saved;
+  }
+
   void removeMessages(String bot, Set<int> ids) => _transaction(() {
     setOption('summary/$bot', '');
+    final high =
+        _database.select('SELECT max(seq) AS last FROM messages').single['last']
+            as int?;
+    if (high != null && ids.contains(high)) {
+      setOption('messageHigh', '${maxMarker(high)}');
+    }
     for (final seq in ids) {
+      _database.execute(
+        'UPDATE handoffs SET anchor=NULL WHERE origin=? AND anchor=?',
+        [bot, seq],
+      );
       _database.execute('DELETE FROM messages WHERE bot=? AND seq=?', [
         bot,
         seq,
@@ -273,15 +289,28 @@ final class PhoneStore {
     String query = '',
   }) => [
     for (final row in _database.select(
-      'SELECT * FROM messages WHERE bot=? AND (? IS NULL OR seq<?) AND instr(lower(body),lower(?))>0 ORDER BY seq DESC LIMIT ?',
-      [id, before, before, query, limit],
+      'SELECT * FROM messages WHERE bot=? '
+      "${before == null ? '' : 'AND seq<? '}"
+      "${query.isEmpty ? '' : 'AND instr(lower(body),lower(?))>0 '}"
+      'ORDER BY seq DESC LIMIT ?',
+      [id, ?before, if (query.isNotEmpty) query, limit],
     ).reversed)
-      if (row case {'seq': int seq, 'body': String body, 'sender': int sender}
-          when sender == 0 || sender == 1)
-        (id: '$seq', sequence: seq, text: body, isUser: sender == 1)
-      else
-        throw const FormatException('Invalid message'),
+      _message(row),
   ];
+
+  Message _message(Row row) => switch (row) {
+    {'seq': int seq, 'body': String body, 'sender': int sender}
+        when sender == 0 || sender == 1 =>
+      (
+        id: '$seq',
+        sequence: seq,
+        text: body,
+        isUser: sender == 1,
+        at: row['at'] as int?,
+        model: row['model'] as String?,
+      ),
+    _ => throw const FormatException('Invalid message'),
+  };
 
   int get messageCount =>
       _database.select('SELECT COUNT(*) AS n FROM messages').single['n'] as int;
@@ -327,11 +356,25 @@ final class PhoneStore {
     ];
   }
 
-  void finish(String id, String input, String reply, {bool task = false}) {
+  void finish(
+    String id,
+    String input,
+    String reply, {
+    bool task = false,
+    int? sentAt,
+    String? model,
+  }) {
     _transaction(() {
+      if (id == 'chief' && input.trim().isNotEmpty && reply.trim().isNotEmpty) {
+        markGuide('hello');
+      }
       _database.execute(
-        'INSERT INTO messages(bot,sender,body,at,task) VALUES(?,1,?,unixepoch(),NULL),(?,0,?,unixepoch(),?)',
-        [id, input, id, reply, task ? 1 : 0],
+        '''
+        INSERT INTO messages(seq,bot,sender,body,at,task,model) VALUES
+          ((SELECT max(coalesce(max(seq),0),?)+1 FROM messages),?,1,?,coalesce(?,unixepoch()),NULL,NULL),
+          (NULL,?,0,?,unixepoch(),?,?)
+        ''',
+        [maxMarker(0), id, input, sentAt, id, reply, task ? 1 : 0, model],
       );
       _database.execute("UPDATE bots SET draft='' WHERE id=? AND draft=?", [
         id,
@@ -398,130 +441,3 @@ final class PhoneStore {
 
 typedef Note = ({int id, String kind, String body, int at});
 const noteKinds = {'note', 'flow', 'unfinished'};
-typedef Target = ({String pin, String grant, String bot, String label});
-
-typedef Handoff = ({
-  String operation,
-  String origin,
-  int? anchor,
-  Target target,
-  String text,
-  Progress? task,
-  bool requestedStop,
-});
-
-bool isPending(Handoff item) =>
-    item.task == null ||
-    item.task?.status == 'running' ||
-    item.task?.status == 'waiting';
-
-final class HandoffStore {
-  HandoffStore(this._database);
-  final Database _database;
-
-  void create() => _database.execute('''
-    CREATE TABLE handoffs(
-      operation TEXT PRIMARY KEY, origin TEXT NOT NULL REFERENCES bots(id),
-      pin TEXT NOT NULL, grantId TEXT NOT NULL, bot TEXT NOT NULL, label TEXT NOT NULL,
-      body TEXT NOT NULL, progress TEXT, requestedStop INTEGER NOT NULL DEFAULT 0,
-      pending INTEGER NOT NULL DEFAULT 1
-    );
-    CREATE INDEX outstanding ON handoffs(pending);
-    CREATE INDEX by_origin ON handoffs(origin);
-  ''');
-
-  bool insert(
-    String operation,
-    String origin,
-    Target target,
-    String text, {
-    int? anchor,
-  }) {
-    if (anchor != null &&
-        _database.select('SELECT seq FROM messages WHERE bot=? AND seq=?', [
-          origin,
-          anchor,
-        ]).isEmpty) {
-      return false;
-    }
-    _database.execute(
-      '''
-      INSERT INTO handoffs(operation,origin,pin,grantId,bot,label,body,anchor)
-      VALUES(?,?,?,?,?,?,?,COALESCE(?, (SELECT MAX(seq) FROM messages WHERE bot=?),0)) ON CONFLICT(operation) DO NOTHING
-    ''',
-      [
-        operation,
-        origin,
-        target.pin,
-        target.grant,
-        target.bot,
-        target.label,
-        text,
-        anchor,
-        origin,
-      ],
-    );
-    return _database.updatedRows == 1;
-  }
-
-  void stopping(String operation) => _database.execute(
-    'UPDATE handoffs SET requestedStop=1 WHERE operation=? AND pending=1',
-    [operation],
-  );
-
-  void save(String operation, Progress task) {
-    final data = jsonEncode({
-      'id': task.id,
-      'title': task.title,
-      'status': task.status,
-      'step': task.step,
-      'stopping': task.stopping,
-      'result': task.result,
-    });
-    _database.execute(
-      'UPDATE handoffs SET progress=?,pending=? WHERE operation=? AND pending=1 AND progress IS NOT ?',
-      [
-        data,
-        task.status == 'running' || task.status == 'waiting' ? 1 : 0,
-        operation,
-        data,
-      ],
-    );
-  }
-
-  List<Handoff> pending() => _database
-      .select('SELECT * FROM handoffs WHERE pending=1')
-      .map(_read)
-      .toList();
-  List<Handoff> forBot(String origin) => _database
-      .select('SELECT * FROM handoffs WHERE origin=? ORDER BY rowid DESC', [
-        origin,
-      ])
-      .map(_read)
-      .toList();
-
-  Handoff _read(Row row) {
-    if (row case {
-      'operation': String operation,
-      'origin': String origin,
-      'pin': String pin,
-      'grantId': String grant,
-      'bot': String bot,
-      'label': String label,
-      'body': String text,
-      'progress': final saved,
-      'requestedStop': int stop,
-    }) {
-      return (
-        operation: operation,
-        origin: origin,
-        anchor: row['anchor'] as int?,
-        target: (pin: pin, grant: grant, bot: bot, label: label),
-        text: text,
-        task: saved is String ? progress(jsonDecode(saved)) : null,
-        requestedStop: stop == 1,
-      );
-    }
-    throw const FormatException('Invalid handoff');
-  }
-}

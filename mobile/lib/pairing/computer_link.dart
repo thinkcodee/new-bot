@@ -137,6 +137,7 @@ final class ComputerLink extends ChangeNotifier {
     final response = await act({...action, 'operation': operation});
     if (response is! Accepted) throw Problem.invalid;
     database.received(delivery, id, operation, answer == null ? text : null);
+    if (question != null) database.markGuide('decide');
     if (!fromQueue && answer == null && thread.draft == text) {
       thread.load('', thread.history);
     }
