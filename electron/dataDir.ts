@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { requireApprovalForImportedFollowUps } from '../harness/collaborationStore'
 import { checkDatabase, type Store } from '../harness/store'
-import { APP_NAME, PREVIOUS_NAMES } from '../shared/appIdentity'
+import { INSTALL_NAMES } from '../shared/appIdentity'
 import { strings } from '../shared/strings'
 import { needsDatabaseUpgrade, exists } from './upgradeRecord'
 import { dataCopyFilter } from './homeLock'
@@ -14,7 +14,6 @@ export const LIBRARY_DIR = 'library'
 export const SKILLS_DIR = 'skills' // one folder per bot, one per skill in it: harness/skills.ts
 export const DATA_DIR_FILE = 'data-dir.txt'
 const DATABASE_SIDECARS = ['-wal', '-shm', '-journal']
-const INSTALL_NAMES = [APP_NAME, ...PREVIOUS_NAMES]
 
 /** The data dir (database + library): `data/` under the home, unless the user moved it elsewhere. */
 export function resolveDataDir(home: string, moved = movedDataDir(home)): string {
@@ -97,7 +96,7 @@ export function installationDir(exe: string): string {
   const bundle = path.dirname(parent)
   if (bundle.endsWith('.app') && current === path.join(bundle, 'Contents', 'MacOS')) return bundle
   // NSIS can append the new product name to the registered directory at each rename.
-  const folderIndex = INSTALL_NAMES.indexOf(path.basename(current))
+  const folderIndex = INSTALL_NAMES.findIndex((name) => name === path.basename(current))
   const executableIndex = INSTALL_NAMES.findIndex((name) => path.basename(exe) === name + '.exe')
   if (executableIndex < 0 || executableIndex > folderIndex) return current
   let installation = current

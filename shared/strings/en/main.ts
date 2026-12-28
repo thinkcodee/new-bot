@@ -19,8 +19,8 @@ export const main: Strings['main'] = {
     quitPrevious: (name) =>
       `Wait for any tasks to finish, press ⌘Q to quit ${name}, then open ${APP_NAME} from Applications.`,
     cleanup: (name) => `Move the old ${name} app to the Trash?`,
-    cleanupDetail: (file) =>
-      `Only the old app will move. Your chats, settings and backups will stay in place.\n\n${file}\n\nIf the old icon is pinned to the Dock, remove it. Right-click ${APP_NAME} and choose Options → Keep in Dock.`,
+    cleanupDetail: (previous, current) =>
+      `Old app to move to the Trash\n${previous}\n\nCurrent app to keep\n${current}\n\nYour chats, settings and backups will stay in place. If the old icon is pinned to the Dock, remove it. Right-click the running app and choose Options → Keep in Dock.`,
     keep: 'Keep old app',
     trash: 'Move to Trash',
     cleanupFailed: 'Could not move the old app to the Trash',

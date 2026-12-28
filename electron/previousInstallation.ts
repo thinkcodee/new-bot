@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { app, shell } from 'electron'
-import { APP_ID, APP_NAME, LEGACY_NAME, PREVIOUS_NAMES } from '../shared/appIdentity'
+import { APP_ID, APP_NAME, INSTALL_NAMES, LEGACY_NAME, MAC_INSTALL_NAME } from '../shared/appIdentity'
 import { exists } from './upgradeRecord'
 
 const run = promisify(execFile)
@@ -13,13 +13,14 @@ export async function findPreviousInstallation(home: string) {
   if (os.platform() !== 'darwin' || !app.isPackaged) return null
   const exe = app.getPath('exe')
   const current = ['/Applications', path.join(os.homedir(), 'Applications')]
-    .map((folder) => path.join(folder, APP_NAME + '.app'))
-    .find((bundle) => exe === path.join(bundle, 'Contents', 'MacOS', APP_NAME))
+    .flatMap((folder) => [MAC_INSTALL_NAME, APP_NAME].map((name) => path.join(folder, name + '.app')))
+    .find((bundle) => exe === path.join(bundle, 'Contents', 'MacOS', MAC_INSTALL_NAME))
   if (!current || fs.realpathSync(exe) !== exe) return null
-  for (const name of PREVIOUS_NAMES) {
+  for (const name of INSTALL_NAMES) {
+    const previous = path.join(path.dirname(current), name + '.app')
+    if (previous === current) continue
     const kept = path.join(home, name === LEGACY_NAME ? 'keep-previous-app' : `keep-previous-app-${name}`)
     if (exists(kept)) continue
-    const previous = path.join(path.dirname(current), name + '.app')
     const identity = bundleIdentity(previous, name)
     if (!identity) continue
 
@@ -36,6 +37,7 @@ export async function findPreviousInstallation(home: string) {
     return {
       name,
       path: previous,
+      currentPath: current,
       keep() {
         fs.writeFileSync(kept, '', { flag: 'wx' })
       },
@@ -51,8 +53,9 @@ export async function findPreviousInstallation(home: string) {
 export async function runningPreviousName() {
   if (os.platform() !== 'darwin') return
   try {
-    const processes = await executablePaths()
-    return PREVIOUS_NAMES.find((name) => processes.some((file) => file.endsWith(`/${name}.app/Contents/MacOS/${name}`)))
+    const exe = app.getPath('exe')
+    const others = (await executablePaths()).filter((file) => file !== exe)
+    return INSTALL_NAMES.find((name) => others.some((file) => file.endsWith(`/${name}.app/Contents/MacOS/${name}`)))
   } catch {
     // A failed process query cannot identify the owner of Electron's single-instance lock.
     return

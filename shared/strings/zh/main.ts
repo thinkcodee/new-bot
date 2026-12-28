@@ -16,8 +16,8 @@ export const main = {
     stillRunning: (name: string) => `${name} 仍在运行`,
     quitPrevious: (name: string) => `请等旧版的任务结束，按 ⌘Q 退出 ${name}，再从「应用程序」打开 ${APP_NAME}。`,
     cleanup: (name: string) => `要将旧版 ${name} 移到废纸篓吗？`,
-    cleanupDetail: (file: string) =>
-      `只会移动旧应用，聊天、设置和备份都会保留。\n\n${file}\n\n如果 Dock 里固定了旧图标，请将它移除，再右键点 ${APP_NAME}，选择「选项」里的「在 Dock 中保留」。`,
+    cleanupDetail: (previous: string, current: string) =>
+      `移到废纸篓的旧版\n${previous}\n\n保留的当前版本\n${current}\n\n聊天、设置和备份都会保留。如果 Dock 里固定了旧图标，请将它移除，再右键点当前应用，选择「选项」里的「在 Dock 中保留」。`,
     keep: '保留旧版',
     trash: '移到废纸篓',
     cleanupFailed: '未能将旧版移到废纸篓',
