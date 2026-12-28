@@ -12,7 +12,21 @@ export const devices: Strings['devices'] = {
     instructions: 'Scan with the app or enter the invitation below. It expires in 2 minutes and works once.',
     requestAccess: 'wants to connect',
     scope:
-      'Names only by default. Extra permissions apply to all selected bots (up to 8). Messages and recent chat go to the main model and may incur fees. Tools are disabled.',
+      'Names only by default. Permissions apply to all selected bots. Messages and recent chat go to the main model and may incur fees. Chat tools are disabled.',
+    selectedBots: (count, total) => `${count} of ${plural(total, 'bot')} selected`,
+    legacyLimit: (limit) => `This mobile app supports up to ${plural(limit, 'bot')} with permissions.`,
+    selection: (count, permissions) =>
+      `${plural(count, 'bot')} selected · ${permissions ? plural(permissions, 'permission') : 'Names only'}`,
+    selectAll: 'Select all bots and permissions',
+    clearAll: 'Deselect all',
+    selectBots: 'Select all bots',
+    clearBots: 'Deselect all bots',
+    selectPermissions: 'Select all permissions',
+    clearPermissions: 'Clear all permissions',
+    chooseBot: 'Select at least one bot.',
+    enterCode: 'Enter the 6-digit code on the phone.',
+    tooManyBots: (count, limit) =>
+      `${plural(count, 'bot')} selected. This app version supports up to ${limit} with permissions. Deselect ${count - limit} or update the mobile app and pair again.`,
     read: 'Read recent chat, tasks and questions',
     send: 'Send text to the main model',
     stopReply: 'Stop replies',

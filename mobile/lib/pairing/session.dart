@@ -53,7 +53,8 @@ const _statuses = {
 };
 
 Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
-  final modern = data['protocol'] == 3 || data['protocol'] == 4;
+  final work = data['protocol'] == 4 || data['protocol'] == 5;
+  final modern = data['protocol'] == 3 || work;
   if (modern != data.containsKey('recipient')) throw _invalid;
   final recipient = data['recipient'] == null
       ? null
@@ -72,22 +73,20 @@ Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
       throw _invalid;
     }
   }
-  if (data['protocol'] != 4 && permissions.any(_extra.contains)) throw _invalid;
+  if (!work && permissions.any(_extra.contains)) throw _invalid;
   if (permissions.contains('handoff') && !modern) throw _invalid;
   if (permissions.isNotEmpty && !permissions.contains('read')) throw _invalid;
   final threads = <String, SharedThread>{};
   for (final item in _list(data['threads'], 8)) {
     final row = _fields(
       item,
-      data['protocol'] == 4 &&
-              item is Map<String, dynamic> &&
-              item.containsKey('profile')
+      work && item is Map<String, dynamic> && item.containsKey('profile')
           ? 6
           : 5,
     );
     if (row.containsKey('profile')) {
       final profile = _fields(row['profile'], 3);
-      if (data['protocol'] != 4 ||
+      if (!work ||
           !permissions.contains('history') ||
           !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(_text(profile['color'], 7)) ||
           _positive(profile['level']) > 99) {

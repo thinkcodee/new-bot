@@ -2,6 +2,9 @@ import { MobilePage, isExtra, Accepted, Receipt, Permissions, SharedThread } fro
 import { z } from 'zod'
 import { BotId, BOT_NAME_MAX } from './bot'
 
+export const MAX_MOBILE_THREADS = 8
+const MAX_MOBILE_BOTS = 256
+
 const Protocol = z.int().positive().max(65535)
 const Code = z.string().regex(/^\d{6}$/)
 // Unpadded base64url leaves four zero bits in a 16-byte invitation and two in a 32-byte grant.
@@ -37,16 +40,20 @@ export const MobileFrame = z.discriminatedUnion('kind', [
   z
     .strictObject({
       kind: z.literal('session'),
-      protocol: z.literal([2, 3, 4]),
+      protocol: z.literal([2, 3, 4, 5]),
       seq: z.int().nonnegative(),
       grant: z.uuid(),
       recipient: z.string().min(1).max(512).nullable().optional(),
       permissions: Permissions,
-      bots: z.array(PublicBot).max(256),
-      threads: z.array(SharedThread).max(8),
+      bots: z.array(PublicBot).max(MAX_MOBILE_BOTS),
+      threads: z.array(SharedThread).max(MAX_MOBILE_THREADS),
+      batch: z.strictObject({ offset: z.int().nonnegative(), total: z.int().min(0).max(MAX_MOBILE_BOTS) }).optional(),
     })
-    .refine(({ bots, threads, permissions, protocol, recipient }) => {
-      if (protocol < 4 && threads.some((thread) => thread.profile)) return false
+    .refine(({ bots, threads, permissions, protocol, recipient, batch }) => {
+      if ((protocol === 5) !== Boolean(batch)) return false
+      if (batch && (batch.offset + bots.length > batch.total || (!bots.length && batch.total !== 0))) return false
+      if (batch && !permissions.includes('read')) return false
+      if (!permissions.includes('history') && threads.some((thread) => thread.profile)) return false
       if (protocol < 4 && permissions.some(isExtra)) return false
       if (protocol >= 3 !== (recipient !== undefined)) return false
       if (protocol === 2 && permissions.includes('handoff')) return false
@@ -66,7 +73,7 @@ export const MobileFrame = z.discriminatedUnion('kind', [
     seq: z.int().nonnegative(),
     bots: z
       .array(PublicBot)
-      .max(256)
+      .max(MAX_MOBILE_BOTS)
       .refine((bots) => new Set(bots.map((bot) => bot.id)).size === bots.length),
   }),
   z.strictObject({
@@ -80,7 +87,7 @@ export type MobileFrame = z.infer<typeof MobileFrame>
 const BotIds = z
   .array(BotId)
   .min(1)
-  .max(256)
+  .max(MAX_MOBILE_BOTS)
   .refine((ids) => new Set(ids).size === ids.length)
 export const MobileApproval = z.strictObject({ code: Code, botIds: BotIds, permissions: Permissions.optional() })
 export const MobileGrant = z.strictObject({
@@ -103,6 +110,7 @@ export interface MobileView {
     canChoose?: boolean
     canHandoff?: boolean
     canWork?: boolean
+    canBatch?: boolean
     recipient?: string | null
   } | null
   phones: { id: string; phone: string; botIds: string[]; permissions?: Permissions; isOnline: boolean }[]

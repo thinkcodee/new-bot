@@ -1,5 +1,70 @@
 [
   {
+    "valid": false,
+    "frame": {
+      "kind": "session",
+      "protocol": 5,
+      "seq": 0,
+      "batch": { "offset": 0, "total": 1 },
+      "recipient": null,
+      "grant": "5a263cba-9702-436e-9841-f1f501c67916",
+      "permissions": ["read"],
+      "bots": [{ "id": "example", "name": "Example" }],
+      "threads": [
+        {
+          "id": "example",
+          "profile": { "level": 1, "shape": "blob", "color": "#123456" },
+          "messages": [],
+          "tasks": [],
+          "questions": [],
+          "reply": null
+        }
+      ]
+    }
+  },
+  {
+    "valid": true,
+    "frame": {
+      "kind": "session",
+      "protocol": 5,
+      "seq": 0,
+      "batch": { "offset": 8, "total": 9 },
+      "recipient": null,
+      "grant": "5a263cba-9702-436e-9841-f1f501c67916",
+      "permissions": ["read", "history"],
+      "bots": [{ "id": "ninth", "name": "Example" }],
+      "threads": [{ "id": "ninth", "messages": [], "tasks": [], "questions": [], "reply": null }]
+    }
+  },
+  {
+    "valid": false,
+    "frame": {
+      "kind": "session",
+      "protocol": 5,
+      "seq": 0,
+      "batch": { "offset": 8, "total": 8 },
+      "recipient": null,
+      "grant": "5a263cba-9702-436e-9841-f1f501c67916",
+      "permissions": ["read"],
+      "bots": [{ "id": "ninth", "name": "Example" }],
+      "threads": [{ "id": "ninth", "messages": [], "tasks": [], "questions": [], "reply": null }]
+    }
+  },
+  {
+    "valid": false,
+    "frame": {
+      "kind": "session",
+      "protocol": 4,
+      "seq": 0,
+      "batch": { "offset": 0, "total": 0 },
+      "recipient": null,
+      "grant": "5a263cba-9702-436e-9841-f1f501c67916",
+      "permissions": ["read"],
+      "bots": [],
+      "threads": []
+    }
+  },
+  {
     "valid": true,
     "frame": {
       "kind": "session",

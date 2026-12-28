@@ -135,6 +135,6 @@ export const SharedThread = z.strictObject({
 })
 export type SharedThread = z.infer<typeof SharedThread>
 export interface MobileSession {
-  thread: (botId: string, grant?: string) => SharedThread
+  snapshot: (grant?: string) => { thread: (botId: string) => SharedThread }
   act: (grant: string, action: MobileAction) => z.infer<typeof Accepted> | z.infer<typeof Receipt> | MobilePage
 }

@@ -1,6 +1,7 @@
 import { mobileWorkspace } from './mobileWorkspace'
 import type { Workspace } from './workspace'
 import type { Task } from './types'
+import type { Bot } from '../shared/bot'
 import type { Entry, HarnessEvent, Quote } from '../shared/bridge'
 import type { MobileAction, SharedThread } from '../shared/mobileSession'
 import type { Limits } from '../shared/limits'
@@ -60,16 +61,19 @@ export function createMobileSession({
     }
   }
   const levels = new Map<string, { key: string; level: number }>()
-  function profileOf(id: string, last: number) {
-    const bot = store.sidebar()?.bots.find((bot) => bot.id === id)
-    if (!bot) return
+  function snapshot(grant?: string) {
+    const profiles = grant ? new Map(store.sidebar()?.bots.map((bot) => [bot.id, bot])) : undefined
+    return { thread: (id: string) => thread(id, grant, profiles?.get(id)) }
+  }
+  function profileOf(bot: Bot, last: number) {
+    const { id } = bot
     const key = String(last) + '/' + store.deletedThrough(id, last)
     const old = levels.get(id)
     const level = old?.key === key ? old.level : store.trust(id).level
     levels.set(id, { key, level })
     return { shape: bot.shape, color: bot.color, level }
   }
-  function thread(id: string, grant?: string): SharedThread {
+  function thread(id: string, grant?: string, bot?: Bot): SharedThread {
     const reply = replies.get(id) ?? running(id)
     const last = store.lastSeq(id)
     const entries = store.range(id, Math.max(1, last - 60))
@@ -104,7 +108,7 @@ export function createMobileSession({
     return {
       id,
       messages,
-      ...(grant && { profile: profileOf(id, last) }),
+      ...(bot && { profile: profileOf(bot, last) }),
       questions,
       tasks: progress,
       reply: reply ? { id: reply.runId, text: excerpt(replies.get(id)?.text ?? '') } : null,
@@ -286,7 +290,7 @@ export function createMobileSession({
       emit({ kind: 'busy', botId, busy: false, runId })
     }
   }
-  return { thread, act, running: (id: string) => replies.get(id) ?? running(id) }
+  return { snapshot, act, running: (id: string) => replies.get(id) ?? running(id) }
 }
 
 function accepted(ref: string) {

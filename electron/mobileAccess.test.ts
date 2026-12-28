@@ -30,6 +30,7 @@ function desktop(
   directory = home(),
   listenPort = port,
   recipient = () => ({ label: 'example.org', id: 'a'.repeat(64) }),
+  bots = [bot, { id: 'hidden', name: 'Private' }],
 ) {
   const access = createMobileAccess({
     home: directory,
@@ -37,10 +38,10 @@ function desktop(
     host: () => host,
     port: listenPort,
     session: {
-      thread: (id) => ({ id, messages: [], tasks: [], questions: [], reply: null }),
+      snapshot: () => ({ thread: (id) => ({ id, messages: [], tasks: [], questions: [], reply: null }) }),
       act: () => ({ kind: 'accepted', ref: '1' }),
     },
-    bots: () => [bot, { id: 'hidden', name: 'Private' }],
+    bots: () => bots,
     changed: () => {},
   })
   afterEachClose.push(access.close)
@@ -243,6 +244,33 @@ onMac('isolates two live computers with identical bot names across disconnect an
   left.revoke(left.view().phones[0].id)
   expect(await post('/bots', read, first)).toMatchObject({ error: 'revoked' })
   expect(await list(second)).toMatchObject({ bots: [bot] })
+})
+
+onMac('requires batch support to approve and stream more than eight readable bots', async () => {
+  const bots = Array.from({ length: 10 }, (_, index) => ({ id: 'bot' + index, name: 'Bot ' + index }))
+  const access = desktop(home(), port, undefined, bots)
+  const approval = { code, botIds: bots.slice(1).map((bot) => bot.id), permissions: ['read', 'history'] }
+  const old = { ...read, versions: [4, 3, 2, 1] }
+  const latest = { ...read, versions: [5, 4, 3, 2, 1] }
+  const invite = await start(access)
+  const legacy = post('/pair', { ...old, invite, code, phone: 'Test' })
+  await vi.waitFor(() => expect(access.view().pending?.canWork).toBe(true))
+  expect(() => access.answer(access.view().pending?.id, approval)).toThrow()
+  expect(await legacy).toMatchObject({ error: 'denied' })
+  const pending = post('/pair', { ...latest, invite: await start(access), code, phone: 'Test' })
+  await vi.waitFor(() => expect(access.view().pending?.canBatch).toBe(true))
+  access.answer(access.view().pending?.id, approval)
+  const grant = MobileFrame.parse(await pending)
+  if (grant.kind !== 'grant') throw new Error('Missing grant')
+  expect(await post('/bots', old, grant.token)).toMatchObject({ error: 'upgrade' })
+  expect(await post('/bots', latest, grant.token)).toMatchObject({
+    kind: 'session',
+    protocol: 5,
+    batch: { offset: 0, total: 9 },
+    bots: bots.slice(1, 9),
+  })
+  access.restrict(access.view().phones[0].id, [])
+  expect(await post('/bots', old, grant.token)).toMatchObject({ bots: bots.slice(1), permissions: [], threads: [] })
 })
 
 onMac('requires the exact v4 scopes even with a valid token, including both sides of a handoff', async () => {

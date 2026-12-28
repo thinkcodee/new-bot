@@ -8,8 +8,21 @@ export const devices = {
     copy: '复制邀请',
     instructions: '用手机 App 扫码，或在手机上输入下方邀请。邀请 2 分钟内有效，仅可使用一次。',
     requestAccess: '请求连接',
-    scope:
-      '默认只分享所选名称。额外权限对所有选中 Bot 生效（最多 8 个）。发送会把文字及近期对话交给电脑主模型，可能产生费用，不调用工具。',
+    scope: '默认只分享名称。权限对所选 Bot 一起生效。发送会将文字和近期对话交给电脑主模型，可能产生费用，不调用工具。',
+    selectedBots: (count: number, total: number) => `已选 ${count} / ${total} 个 Bot`,
+    legacyLimit: (limit: number) => `当前手机 App 开启权限时最多选 ${limit} 个 Bot。`,
+    selection: (count: number, permissions: number) =>
+      `已选 ${count} 个 Bot · ${permissions ? permissions + ' 项权限' : '仅分享名称'}`,
+    selectAll: '全选 Bot 和权限',
+    clearAll: '取消全选',
+    selectBots: '全选 Bot',
+    clearBots: '取消全选 Bot',
+    selectPermissions: '全选权限',
+    clearPermissions: '取消全选权限',
+    chooseBot: '请至少选择一个 Bot。',
+    enterCode: '请输入手机上的 6 位核对码。',
+    tooManyBots: (count: number, limit: number) =>
+      `已选 ${count} 个 Bot，当前手机 App 最多可授权 ${limit} 个。请取消勾选 ${count - limit} 个，或更新手机 App 后重新配对。`,
     read: '查看近期对话、任务与问题',
     send: '发送文字给电脑主模型',
     stopReply: '停止回复',

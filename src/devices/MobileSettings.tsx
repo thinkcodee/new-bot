@@ -1,7 +1,7 @@
 import { AnimatePresence } from 'motion/react'
 import { useState } from 'react'
 import { extraPermissions, type Permissions } from '../../shared/mobileSession'
-import type { MobileBridge, MobileView } from '../../shared/mobile'
+import { MAX_MOBILE_THREADS, type MobileBridge, type MobileView } from '../../shared/mobile'
 import { strings } from '../../shared/strings'
 import { ipcErrorMessage } from '../ipcErrorMessage'
 import { SettingsRow, SettingsSection } from '../settings/SettingsSection'
@@ -134,22 +134,57 @@ function Approval({ request, bots, answer }: Props) {
   const choices: Permissions = ['read', 'send', 'stopReply', 'stopTask', 'decide']
   if (request.canHandoff) choices.push('handoff')
   if (request.canWork) choices.push(...extraPermissions)
+  const available = choices.filter((choice) => request.recipient || (choice !== 'send' && choice !== 'handoff'))
   const [code, setCode] = useState('')
-  const [botIds, setBotIds] = useState<string[]>([])
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
+  const allIds = bots.map((bot) => bot.id)
+  const botIds = allIds.filter((id) => selected.has(id))
+  const hasAllBots = botIds.length === bots.length
+  const hasAllPermissions = available.every((choice) => permissions.includes(choice))
+  const isAll = hasAllBots && hasAllPermissions
+  const canSelectAll = request.canBatch || bots.length <= MAX_MOBILE_THREADS
+  const isOverLimit = !request.canBatch && permissions.length > 0 && botIds.length > MAX_MOBILE_THREADS
+  const reason = isOverLimit
+    ? words.tooManyBots(botIds.length, MAX_MOBILE_THREADS)
+    : !botIds.length
+      ? words.chooseBot
+      : code.length !== 6
+        ? words.enterCode
+        : null
   return (
     <div>
-      <p className="text-md font-semibold">
-        <bdi>{request.phone}</bdi> {request.canChoose ? words.requestAccess : words.request}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-md font-semibold break-all">
+          <bdi>{request.phone}</bdi> {request.canChoose ? words.requestAccess : words.request}
+        </p>
+        {request.canChoose && canSelectAll && (
+          <Button
+            disabled={!bots.length}
+            onClick={() => {
+              setSelected(new Set(isAll ? [] : allIds))
+              setPermissions(isAll ? [] : available)
+            }}
+          >
+            {isAll ? words.clearAll : words.selectAll}
+          </Button>
+        )}
+      </div>
       <p className="mt-1 text-sm text-soft">{request.canChoose ? words.scope : words.choose}</p>
-      <div className="my-3 grid max-h-40 grid-cols-2 gap-2 overflow-y-auto">
+      {request.canChoose && !canSelectAll && <p className="mt-1 text-sm">{words.legacyLimit(MAX_MOBILE_THREADS)}</p>}
+      <div className="mt-3 flex items-center justify-between gap-2 text-sm">
+        <span>{words.selectedBots(botIds.length, bots.length)}</span>
+        <Button disabled={!bots.length} onClick={() => setSelected(new Set(hasAllBots ? [] : allIds))}>
+          {hasAllBots ? words.clearBots : words.selectBots}
+        </Button>
+      </div>
+      <div className="mt-2 mb-3 grid max-h-40 grid-cols-2 gap-2 overflow-y-auto">
         {bots.map(({ id, name }) => (
           <label key={id} className="flex min-w-0 items-center gap-2 text-md">
             <input
               type="checkbox"
-              checked={botIds.includes(id)}
+              checked={selected.has(id)}
               onChange={(event) =>
-                setBotIds(event.target.checked ? [...botIds, id] : botIds.filter((other) => other !== id))
+                setSelected(new Set(event.target.checked ? [...botIds, id] : botIds.filter((other) => other !== id)))
               }
             />
             <span className="truncate">{name}</span>
@@ -158,18 +193,18 @@ function Approval({ request, bots, answer }: Props) {
       </div>
       {request.canChoose && (
         <div className="mb-3 grid gap-1 text-sm">
-          <p className="break-all text-soft">
-            <bdi>{request.recipient ?? words.noModel}</bdi>
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <bdi className="break-all text-soft">{request.recipient ?? words.noModel}</bdi>
+            <Button onClick={() => setPermissions(hasAllPermissions ? [] : available)}>
+              {hasAllPermissions ? words.clearPermissions : words.selectPermissions}
+            </Button>
+          </div>
           {choices.map((choice) => (
             <label key={choice} className="flex items-center gap-2">
               <input
                 type="checkbox"
                 checked={permissions.includes(choice)}
-                disabled={
-                  (choice !== 'read' && !permissions.includes('read')) ||
-                  ((choice === 'send' || choice === 'handoff') && !request.recipient)
-                }
+                disabled={(choice !== 'read' && !permissions.includes('read')) || !available.includes(choice)}
                 onChange={(event) =>
                   setPermissions(
                     event.target.checked
@@ -185,6 +220,14 @@ function Approval({ request, bots, answer }: Props) {
           ))}
         </div>
       )}
+      <p
+        id="mobile-approval-hint"
+        role="status"
+        data-error={isOverLimit}
+        className="mb-2 text-sm text-soft data-[error=true]:text-danger"
+      >
+        {reason ?? words.selection(botIds.length, permissions.length)}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
           className="h-8 min-w-0 flex-1 rounded-md border border-line px-3 text-sm"
@@ -198,7 +241,8 @@ function Approval({ request, bots, answer }: Props) {
         />
         <Button onClick={() => answer(null)}>{words.deny}</Button>
         <PrimaryButton
-          disabled={botIds.length === 0 || code.length !== 6 || (permissions.length > 0 && botIds.length > 8)}
+          aria-describedby="mobile-approval-hint"
+          disabled={reason !== null}
           onClick={() => answer({ code, botIds, ...(permissions.length ? { permissions } : {}) })}
         >
           {permissions.length ? words.approve : words.allow}

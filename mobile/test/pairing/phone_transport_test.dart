@@ -20,6 +20,104 @@ void main() {
   final invite = Invitation.parse('NB1 192.168.1.3 $pin $nonce');
   final pairing = Pairing(invite.host, pin, token);
 
+  Map<String, Object?> batch(int offset, List<String> ids) => {
+    'kind': 'session',
+    'protocol': 5,
+    'seq': 0,
+    'batch': {'offset': offset, 'total': 9},
+    'grant': '04c4c89e-b4fb-48f2-b70d-1545d58085c7',
+    'recipient': null,
+    'permissions': ['read', 'history'],
+    'bots': [
+      for (final id in ids) {'id': id, 'name': id},
+    ],
+    'threads': [
+      for (final id in ids)
+        {
+          'id': id,
+          'messages': <Object>[],
+          'tasks': <Object>[],
+          'questions': <Object>[],
+          'reply': null,
+          'profile': {'color': '#123456', 'level': 5, 'shape': 'blob'},
+        },
+    ],
+  };
+  final first = batch(0, List.generate(8, (index) => 'bot$index'));
+  final last = batch(8, ['bot8']);
+  Stream<Frame> watch(List<Map<String, Object?>> frames, {bool close = true}) {
+    messenger.setMockStreamHandler(
+      connection,
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          for (final frame in frames) {
+            events.success(utf8.encode(jsonEncode(frame)));
+          }
+          if (close) events.endOfStream();
+        },
+      ),
+    );
+    return transport.watch(pairing);
+  }
+
+  test('A phone publishes only complete snapshots, including bots in later batches', () async {
+    final snapshot = await watch([first, last]).single;
+    if (snapshot is! Snapshot) fail('Expected a complete session');
+    expect(snapshot.bots.keys, List.generate(9, (index) => 'bot$index'));
+    expect(snapshot.session?.threads.keys, snapshot.bots.keys);
+    expect(snapshot.profiles.keys, snapshot.bots.keys);
+    expect(await watch([first]).isEmpty, isTrue);
+    expect(request['versions'], [5, 4, 3, 2, 1]);
+  });
+
+  test('The next snapshot drops bots no longer shared and leaves the previous one intact', () async {
+    final frames = await watch([
+      first,
+      last,
+      {
+        ...batch(0, []),
+        'seq': 1,
+        'batch': {'offset': 0, 'total': 0},
+      },
+    ]).toList();
+    expect(frames, hasLength(2));
+    if (frames case [Snapshot previous, Snapshot current]) {
+      expect(previous.session?.threads, hasLength(9));
+      expect(current.sequence, 1);
+      expect(current.bots, isEmpty);
+      expect(current.profiles, isEmpty);
+      expect(current.session?.threads, isEmpty);
+    } else {
+      fail('Expected two complete sessions');
+    }
+  });
+
+  test(
+    'A missing, duplicate or mismatched batch cannot mix bots or permissions',
+    () async {
+      for (final part in [
+        first,
+        batch(8, ['bot0']),
+        {...last, 'seq': 1},
+        {...last, 'recipient': 'example.org'},
+        {
+          ...last,
+          'permissions': ['read', 'history', 'send'],
+        },
+        {...last, 'grant': '04c4c89e-b4fb-48f2-b70d-1545d58085c8'},
+      ]) {
+        await expectLater(
+          watch([first, part], close: false).first,
+          throwsA(Problem.invalid),
+        );
+      }
+      await expectLater(
+        watch([last], close: false).first,
+        throwsA(Problem.invalid),
+      );
+    },
+  );
+
   tearDown(() {
     messenger.setMockMethodCallHandler(methods, null);
     messenger.setMockStreamHandler(connection, null);

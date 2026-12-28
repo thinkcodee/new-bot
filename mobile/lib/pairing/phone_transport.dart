@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
+import 'package:new_bot_mobile/pairing/session.dart';
 
 typedef ScanLabels = ({String prompt, String cancel});
 
@@ -82,8 +84,12 @@ class NativeTransport implements PhoneTransport {
   }
 
   @override
-  Stream<Frame> watch(Pairing pairing) =>
-      _frames('bots', pairing.host, pairing.pin, token: pairing.token);
+  Stream<Frame> watch(Pairing pairing) => _frames(
+    'bots',
+    pairing.host,
+    pairing.pin,
+    token: pairing.token,
+  ).expand(_Batches().accept);
   @override
   Future<void> forget(Pairing pairing) async {
     final frame = await _frames(
@@ -131,5 +137,49 @@ class NativeTransport implements PhoneTransport {
             _ => Problem.offline,
           };
         });
+  }
+}
+
+class _Batches {
+  SessionBatch? _first;
+  final _bots = <String, String>{};
+  final _profiles = <String, Bot>{};
+  final _threads = <String, SharedThread>{};
+
+  List<Frame> accept(Frame frame) {
+    if (frame is! SessionBatch) {
+      if (_first != null) throw Problem.invalid;
+      return [frame];
+    }
+    final first = _first ??= frame;
+    final initial = first.snapshot.session;
+    final part = frame.snapshot;
+    final session = part.session;
+    if (initial == null ||
+        session == null ||
+        frame.offset != _bots.length ||
+        frame.total != first.total ||
+        part.sequence != first.snapshot.sequence ||
+        initial.grant != session.grant ||
+        initial.recipient != session.recipient ||
+        !setEquals(initial.permissions, session.permissions) ||
+        part.bots.keys.any(_bots.containsKey)) {
+      throw Problem.invalid;
+    }
+    _bots.addAll(part.bots);
+    _profiles.addAll(part.profiles);
+    _threads.addAll(session.threads);
+    if (_bots.length < frame.total) return [];
+    final snapshot = Snapshot(part.sequence, Map.unmodifiable(_bots), (
+      grant: session.grant,
+      recipient: session.recipient,
+      permissions: session.permissions,
+      threads: Map.unmodifiable(_threads),
+    ), Map.unmodifiable(_profiles));
+    _first = null;
+    _bots.clear();
+    _profiles.clear();
+    _threads.clear();
+    return [snapshot];
   }
 }

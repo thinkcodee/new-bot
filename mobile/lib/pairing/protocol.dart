@@ -4,10 +4,11 @@ import 'package:new_bot_mobile/devices/device.dart';
 import 'dart:convert';
 
 const request = {
-  'versions': [4, 3, 2, 1],
+  'versions': [5, 4, 3, 2, 1],
   'capability': 'botNames',
 };
 const _invalid = FormatException('Invalid mobile protocol');
+const _maxBots = 256;
 final _identifier = RegExp(r'^[a-zA-Z0-9_-]{1,40}$');
 
 bool _opaque(String text, int size) {
@@ -113,6 +114,13 @@ class Snapshot extends Frame {
   final Map<String, String> bots;
 }
 
+class SessionBatch extends Frame {
+  SessionBatch(this.offset, this.total, this.snapshot);
+  final int offset;
+  final int total;
+  final Snapshot snapshot;
+}
+
 enum Problem implements Exception {
   invalid,
   upgrade,
@@ -184,14 +192,19 @@ Frame parseFrame(Object? input) {
       return Accepted(ref);
     case {
           'kind': 'session',
-          'protocol': 2 || 3 || 4,
+          'protocol': 2 || 3 || 4 || 5,
           'seq': int sequence,
           'bots': List<Object?> rows,
           'grant': String _,
           'permissions': List<Object?> _,
           'threads': List<Object?> threads,
         }
-        when input.length == (input['protocol'] == 2 ? 7 : 8):
+        when input.length ==
+            switch (input['protocol']) {
+              2 => 7,
+              5 => 9,
+              _ => 8,
+            }:
       final snapshot = parseFrame({
         'kind': 'bots',
         'protocol': 1,
@@ -200,7 +213,7 @@ Frame parseFrame(Object? input) {
         'bots': rows,
       });
       if (snapshot is! Snapshot) throw _invalid;
-      return Snapshot(
+      final part = Snapshot(
         sequence,
         snapshot.bots,
         decodeSession(input, snapshot.bots.keys),
@@ -228,6 +241,19 @@ Frame parseFrame(Object? input) {
               ),
         },
       );
+      if (input['protocol'] != 5) return part;
+      final batch = input['batch'];
+      if (batch case {'offset': int offset, 'total': int total}
+          when batch is Map<String, dynamic> &&
+              batch.length == 2 &&
+              offset >= 0 &&
+              total <= _maxBots &&
+              offset + rows.length <= total &&
+              (rows.isNotEmpty || total == 0) &&
+              part.session?.permissions.contains('read') == true) {
+        return SessionBatch(offset, total, part);
+      }
+      throw _invalid;
     case {'kind': 'removed'} when input.length == 1:
       return Removed();
     case {'kind': 'grant', 'protocol': 1, 'botNames': 1, 'token': String token}
@@ -243,7 +269,7 @@ Frame parseFrame(Object? input) {
         when input.length == 5 &&
             sequence >= 0 &&
             sequence <= 9007199254740991 &&
-            rows.length <= 256:
+            rows.length <= _maxBots:
       final names = <String, String>{};
       for (final row in rows) {
         if (row case {'id': String id, 'name': String name}

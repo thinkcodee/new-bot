@@ -4326,6 +4326,17 @@ describe('phone sessions', () => {
     text: 'Draft a note',
   } as const
 
+  it('reads the sidebar only once for all bot profiles in a phone snapshot', () => {
+    const { store, harness } = setup(null)
+    const bots = Array.from({ length: 12 }, (_, index) => ({ ...MAIN_BOT, id: 'bot' + index }))
+    store.saveSidebar(SidebarState.parse({ bots: [MAIN_BOT, ...bots] }))
+    const sidebar = vi.spyOn(store, 'sidebar')
+    const snapshot = harness.mobile.snapshot(phone)
+    for (const bot of bots) expect(snapshot.thread(bot.id).profile?.shape).toBe(bot.shape)
+    expect(sidebar).toHaveBeenCalledTimes(1)
+    store.close()
+  })
+
   it('updates the phone level for older messages without loading the full chat', () => {
     const { store, harness } = setup(null)
     store.saveSidebar(SidebarState.parse({ bots: [MAIN_BOT] }))
@@ -4334,9 +4345,9 @@ describe('phone sessions', () => {
     store.deleteMessages('chief', [105])
     const history = vi.spyOn(store, 'history')
     const range = vi.spyOn(store, 'range')
-    expect(harness.mobile.thread('chief', phone).profile?.level).toBe(2)
+    expect(harness.mobile.snapshot(phone).thread('chief').profile?.level).toBe(2)
     store.deleteMessages('chief', [1])
-    expect(harness.mobile.thread('chief', phone).profile?.level).toBe(1)
+    expect(harness.mobile.snapshot(phone).thread('chief').profile?.level).toBe(1)
     expect(history).not.toHaveBeenCalled()
     expect(range).not.toHaveBeenCalledWith('chief', 1)
     store.close()
@@ -4373,9 +4384,9 @@ describe('phone sessions', () => {
     const { store, harness } = setup(model)
     const receipt = harness.mobile.act(phone, request)
     if (receipt.kind !== 'accepted') throw new Error('Missing message receipt')
-    await vi.waitFor(() => expect(harness.mobile.thread('chief').reply?.text).toBe('partial'))
+    await vi.waitFor(() => expect(harness.mobile.snapshot().thread('chief').reply?.text).toBe('partial'))
     harness.stopReply('chief', receipt.ref)
-    await vi.waitFor(() => expect(harness.mobile.thread('chief').reply).toBeNull())
+    await vi.waitFor(() => expect(harness.mobile.snapshot().thread('chief').reply).toBeNull())
     store.close()
   })
 
@@ -4398,9 +4409,9 @@ describe('phone sessions', () => {
     await vi.waitFor(() => expect(model.doGenerateCalls).toHaveLength(1))
     harness.mobile.act(phone, request)
     wait.resolve()
-    await vi.waitFor(() => expect(harness.mobile.thread('chief').reply).toBeNull())
+    await vi.waitFor(() => expect(harness.mobile.snapshot().thread('chief').reply).toBeNull())
     expect(model.doGenerateCalls[0].abortSignal?.aborted).toBe(true)
-    expect(harness.mobile.thread('chief').questions).toHaveLength(1)
+    expect(harness.mobile.snapshot().thread('chief').questions).toHaveLength(1)
     store.close()
   })
 
@@ -4571,7 +4582,12 @@ describe('phone sessions', () => {
       name: 'ask_user',
       output: { question: 'Publish tomorrow?', answers: original.answers, replaces: [old.seq] },
     })
-    expect(harness.mobile.thread('chief').questions.map((question) => question.seq)).toEqual([revised.seq])
+    expect(
+      harness.mobile
+        .snapshot()
+        .thread('chief')
+        .questions.map((question) => question.seq),
+    ).toEqual([revised.seq])
     expect(() =>
       harness.mobile.act(phone, { ...request, kind: 'answer', text: 'Yes', seq: old.seq, at: old.at }),
     ).toThrow(strings().devices.mobile.mismatch)
