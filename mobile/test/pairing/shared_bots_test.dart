@@ -57,6 +57,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(tester.getCenter(find.text('Pinned bots')).dy, lessThan(44));
+      expect(find.text('Shared bots'), findsNothing);
+      expect(find.bySemanticsLabel('Rename computer'), findsNothing);
+      expect(find.text('Remove computer'), findsNothing);
+      expect(find.textContaining('Fees may apply'), findsNothing);
       expect(
         tester.getCenter(find.text('Second')).dx,
         lessThan(tester.getCenter(find.text('First')).dx),
@@ -77,7 +82,7 @@ void main() {
       expect(find.text('Third'), findsOneWidget);
       feed.addError(Problem.offline);
       await tester.pumpAndSettle();
-      expect(find.textContaining('Read only'), findsNothing);
+      expect(find.text('Verifying computer…'), findsOneWidget);
       expect(find.text('Third'), findsNothing);
       await tester.pump(const Duration(milliseconds: 600));
       transport.feeds.last.add(frame(0));

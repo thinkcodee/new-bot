@@ -219,7 +219,7 @@ void main() {
     await press(tester, 'Send', icon: true);
     expect(office.actions.last['quote'], 21);
     expect(office.actions.last['historical'], true);
-    await press(tester, '1');
+    await press(tester, 'Proceed?');
     await press(tester, 'Yes');
     expect(office.actions.last['kind'], 'answer');
   });

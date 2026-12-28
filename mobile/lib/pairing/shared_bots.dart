@@ -123,60 +123,24 @@ class _SharedBotsState extends State<SharedBots> {
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    final readable = link.session?.permissions.contains("read") == true;
-    final soft = Palette.soft.resolveFrom(context);
     return ListView(
       key: PageStorageKey(link.computer?.id),
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 20),
       children: [
-        Semantics(
-          container: true,
-          explicitChildNodes: true,
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  !readable && link.computer?.isOnline == true
-                      ? strings.accessScope
-                      : strings.remoteBots,
-                  style: Font.name,
-                ),
-              ),
-              CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: () => renameComputer(context, link),
-                child: Icon(
-                  CupertinoIcons.pencil,
-                  semanticLabel: strings.rename,
-                ),
-              ),
-              CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: link.busy
-                    ? null
-                    : () => forgetComputer(context, link),
-                child: Text(strings.forget, style: Font.preview),
-              ),
-            ],
-          ),
-        ),
-        if (link.computer?.isOnline == true)
-          Text(
-            readable
-                ? strings.remoteHelp
-                : link.session == null
-                ? strings.oldMac
-                : strings.noAccess,
-            style: Font.preview.copyWith(color: soft),
-          ),
-        const SizedBox(height: 16),
         if (link.problem != null || link.computer?.isOnline != true)
           ConnectionStatus(link)
         else if (link.names.isEmpty)
           Text(strings.noNames, style: Font.body)
-        else if (link.groups.isEmpty)
-          for (final id in link.names.keys) row(id)
-        else
+        else if (link.groups.isEmpty) ...[
+          if (!link.can('read'))
+            Text(
+              link.session == null ? strings.oldMac : strings.noAccess,
+              style: Font.preview.copyWith(
+                color: Palette.soft.resolveFrom(context),
+              ),
+            ),
+          for (final id in link.names.keys) row(id),
+        ] else
           for (final (index, group) in link.groups.indexed)
             ...section(group, index),
       ],

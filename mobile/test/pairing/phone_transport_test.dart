@@ -278,6 +278,51 @@ void main() {
       },
     );
   }
+  test('An action keeps its channel until the native end event so the next answer cannot consume it', () async {
+    const actions = EventChannel('newbot/action');
+    late MockStreamHandlerEventSink response;
+    void prepare() => messenger.setMockStreamHandler(
+      actions,
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          response = events;
+          events.success(utf8.encode('{"kind":"accepted","ref":"8"}'));
+        },
+      ),
+    );
+    addTearDown(() => messenger.setMockStreamHandler(actions, null));
+    var completed = false;
+    prepare();
+    final first = transport
+        .act(pairing, {'kind': 'ignore'})
+        .whenComplete(() => completed = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+    response.endOfStream();
+    expect(await first, isA<Accepted>());
+    prepare();
+    final second = transport.act(pairing, {'kind': 'restore'});
+    await Future<void>.delayed(Duration.zero);
+    response.endOfStream();
+    expect(await second, isA<Accepted>());
+  });
+  test('An action preserves the rejection from the computer after the channel closes', () async {
+    const actions = EventChannel('newbot/action');
+    messenger.setMockStreamHandler(
+      actions,
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          events.success(utf8.encode('{"kind":"error","error":"denied"}'));
+          events.endOfStream();
+        },
+      ),
+    );
+    addTearDown(() => messenger.setMockStreamHandler(actions, null));
+    await expectLater(
+      transport.act(pairing, {'kind': 'answer'}),
+      throwsA(Problem.denied),
+    );
+  });
   test(
     'An empty response reports a lost receipt, including when unpairing',
     () async {

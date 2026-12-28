@@ -26,12 +26,14 @@ class Activity extends StatefulWidget {
     required this.links,
     required this.devices,
     required this.openLocal,
+    required this.openQuestions,
     required this.select,
   });
   final Handoffs? jobs;
   final List<ComputerLink> links;
   final List<Device> devices;
   final ValueChanged<Bot> openLocal;
+  final ValueChanged<Bot> openQuestions;
   final ValueChanged<Device> select;
   @override
   State<Activity> createState() => _ActivityState();
@@ -62,6 +64,21 @@ class _ActivityState extends State<Activity> {
               subtitle: detail,
               open: open,
             );
+        for (final bot in bots.values) {
+          final questions = local.phone.thread(bot).questions;
+          if (questions.isEmpty) continue;
+          count += questions.length;
+          decisions.add(
+            row(
+              bot,
+              questions.length == 1
+                  ? questions.single.text
+                  : s.decisionCount(questions.length),
+              '${s.phone} · ${bot.label(s)}',
+              () => widget.openQuestions(bot),
+            ),
+          );
+        }
         if (local.active case final id?) {
           final bot = bots[id];
           if (bot != null) {

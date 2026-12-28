@@ -3,7 +3,8 @@ import 'package:new_bot_mobile/pairing/task_detail.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/draft_field.dart';
 import 'package:new_bot_mobile/devices/device.dart';
-import 'package:new_bot_mobile/chat/chrome.dart';
+import 'package:new_bot_mobile/pairing/decision_island.dart';
+import 'package:new_bot_mobile/pairing/decision_source.dart';
 import 'package:new_bot_mobile/chat/panel.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/pairing/workspace.dart';
@@ -12,7 +13,6 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
-import 'package:new_bot_mobile/pairing/session.dart';
 import 'package:new_bot_mobile/theme.dart';
 
 class RemoteChat extends StatefulWidget {
@@ -43,26 +43,14 @@ class _RemoteChatState extends State<RemoteChat> {
     super.dispose();
   }
 
-  Future<void> _send({
-    int? quote,
-    bool historical = false,
-    Question? question,
-    String? answer,
-  }) {
+  Future<void> _send({int? quote, bool historical = false}) {
     if (scroll.hasClients) scroll.jumpTo(0);
-    return link.send(
-      id,
-      quote: quote,
-      historical: historical,
-      question: question,
-      answer: answer,
-    );
+    return link.send(id, quote: quote, historical: historical);
   }
 
   Message? quote;
   int? citationGeneration;
   bool failed = false, historical = false;
-  late bool expanded = widget.showQuestions;
   void _cite(int seq, String text) => setState(() {
     historical = true;
     citationGeneration = link.generation;
@@ -146,57 +134,22 @@ class _RemoteChatState extends State<RemoteChat> {
         return CupertinoPageScaffold(
           child: SafeArea(
             child: LayoutBuilder(
-              builder: (context, constraints) => Column(
+              builder: (context, constraints) => DecisionIsland(
+                key: ValueKey((link, id)),
+                source: ComputerDecisions(link, id),
+                bot: data == null ? Bot(id, strings.remoteBots) : link.bot(id),
+                device: widget.device,
+                devices: widget.devices,
+                initiallyOpen: widget.showQuestions,
+                panel: data == null
+                    ? null
+                    : () => showPanel(
+                        context,
+                        widget.bot,
+                        widget.device,
+                        link: link,
+                      ),
                 children: [
-                  ChatHeader(
-                    data == null ? Bot(id, strings.remoteBots) : link.bot(id),
-                    widget.device,
-                    widget.devices,
-                    isConnecting:
-                        link.problem == null && !widget.device.isOnline,
-                    pending: data?.questions.length ?? 0,
-                    questions: () => setState(() => expanded = !expanded),
-                    panel: data == null
-                        ? null
-                        : () => showPanel(
-                            context,
-                            widget.bot,
-                            widget.device,
-                            link: link,
-                          ),
-                  ),
-                  if (expanded && data != null && data.questions.isNotEmpty)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: constraints.maxHeight * .4,
-                      ),
-                      child: Container(
-                        margin: const EdgeInsets.all(10),
-                        padding: const EdgeInsets.all(12),
-                        decoration: const BoxDecoration(
-                          color: CupertinoColors.black,
-                          borderRadius: cardRadius,
-                        ),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              for (final question in data.questions)
-                                _question(question, strings),
-                              if (can('history'))
-                                CupertinoButton(
-                                  onPressed: () => openHistory(
-                                    context,
-                                    link,
-                                    widget.bot,
-                                    questions: true,
-                                  ),
-                                  child: Text(strings.waitingForYou),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
                   Expanded(
                     child: data == null
                         ? Center(
@@ -472,40 +425,6 @@ class _RemoteChatState extends State<RemoteChat> {
       },
     );
   }
-
-  Widget _question(Question question, Strings strings) => Column(
-    children: [
-      Text(
-        question.text,
-        style: Font.name.copyWith(color: CupertinoColors.white),
-      ),
-      if (can('decide'))
-        Wrap(
-          children: [
-            if (can('send'))
-              for (final answer in question.answers)
-                CupertinoButton(
-                  onPressed: () =>
-                      _perform(() => _send(question: question, answer: answer)),
-                  child: Text(
-                    answer,
-                    style: const TextStyle(color: CupertinoColors.white),
-                  ),
-                ),
-            CupertinoButton(
-              onPressed: () => _perform(
-                () => _act({
-                  'kind': 'ignore',
-                  'seq': question.seq,
-                  'at': question.at,
-                }),
-              ),
-              child: Text(strings.ignore),
-            ),
-          ],
-        ),
-    ],
-  );
 
   Future<void> _stop(Map<String, Object> action) async {
     if (await confirmStop(context) && mounted) {

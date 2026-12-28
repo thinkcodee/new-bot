@@ -160,14 +160,10 @@ void main() {
       await tester.tap(find.text('Shared'));
       await tester.pumpAndSettle();
       expect(find.byType(EditableText), findsNothing);
-      expect(find.bySemanticsLabel('Remove computer'), findsOneWidget);
-      await tester.tap(find.text('Remove computer'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Remove computer').last);
-      await tester.pumpAndSettle();
-      expect(transport.saved, isNull);
-      expect(find.text('Shared'), findsNothing);
-      expect(find.text('This phone'), findsOneWidget);
+      expect(find.textContaining('Shared bots'), findsNothing);
+      expect(find.bySemanticsLabel('Rename computer'), findsNothing);
+      expect(find.text('Remove computer'), findsNothing);
+      expect(find.textContaining('shares names only'), findsOneWidget);
     },
   );
 }

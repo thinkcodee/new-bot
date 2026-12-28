@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:new_bot_mobile/devices/welcome.dart';
 import 'package:new_bot_mobile/theme.dart';
 import 'package:new_bot_mobile/devices/alert_target.dart';
@@ -150,6 +151,8 @@ class _AlertsState extends State<Alerts> {
         toggle(Alert.task, s.finishAlerts),
         toggle(Alert.sound, s.sound),
       ], label: s.inAppAlerts),
+      if (defaultTargetPlatform == TargetPlatform.iOS)
+        Caption(s.liveDecisionPrivacy),
       Section([
         Entry(
           s.systemAlerts,

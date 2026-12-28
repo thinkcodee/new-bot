@@ -21,6 +21,12 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		F1B7F4CA2703D33DC934EB4C /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = C83DAB18528C10B87C38FEA7 /* InfoPlist.strings */; };
+		0CE5C1189297C95748F6E97E /* DecisionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A41F6ED9800C0672ABCCF8A /* DecisionActivity.swift */; };
+		3D84D469905F0AE0AA00D50D /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 89E2AB499921E26A69DB2E85 /* Images.xcassets */; };
+		6565CFA2AFE28C863C810DCD /* DecisionIsland.swift in Sources */ = {isa = PBXBuildFile; fileRef = 439B088A8B71B8958A68A541 /* DecisionIsland.swift */; };
+		6C9B5A5B94DF7C47414DD735 /* DecisionActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 7D4418A7179229DF71E09B1D /* DecisionActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		853AF8BC67771E3FE38AF4A2 /* DecisionAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26A574F97B0223C4DC34C81 /* DecisionAttributes.swift */; };
+		B2F046E9AFD4A5F90DF7261F /* DecisionAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26A574F97B0223C4DC34C81 /* DecisionAttributes.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -31,9 +37,27 @@
 			remoteGlobalIDString = 97C146ED1CF9000F007C117D;
 			remoteInfo = Runner;
 		};
+		B5147451F22837D01A05D58D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 083C3EF3416EDF5C8910DA25;
+			remoteInfo = DecisionActivity;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		3FA86A03782D0B4F5DDA9DB7 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				6C9B5A5B94DF7C47414DD735 /* DecisionActivity.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		9705A1C41CF9048500538489 /* Embed Frameworks */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -70,6 +94,12 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		8ACD9E7F60E95BC3364BD411 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "Flutter/permissions/en.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
 		C2F8B5E260ECD5765CCE4AD8 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Flutter/permissions/zh-Hans.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
+		3859F73C3A2BDDDF91C0E239 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		439B088A8B71B8958A68A541 /* DecisionIsland.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DecisionIsland.swift; sourceTree = "<group>"; };
+		5A41F6ED9800C0672ABCCF8A /* DecisionActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DecisionActivity.swift; sourceTree = "<group>"; };
+		7D4418A7179229DF71E09B1D /* DecisionActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DecisionActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		89E2AB499921E26A69DB2E85 /* Images.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Images.xcassets; sourceTree = "<group>"; };
+		C26A574F97B0223C4DC34C81 /* DecisionAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DecisionAttributes.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -78,6 +108,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D283101B602EB6002FEE7161 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -90,6 +127,18 @@
 				331C807B294A618700263BE5 /* RunnerUITests.swift */,
 			);
 			path = ../integration_test;
+			sourceTree = "<group>";
+		};
+		6E8DC975C2E2DF58B53E6E0D /* DecisionActivity */ = {
+			isa = PBXGroup;
+			children = (
+				C26A574F97B0223C4DC34C81 /* DecisionAttributes.swift */,
+				5A41F6ED9800C0672ABCCF8A /* DecisionActivity.swift */,
+				89E2AB499921E26A69DB2E85 /* Images.xcassets */,
+				3859F73C3A2BDDDF91C0E239 /* Info.plist */,
+			);
+			name = DecisionActivity;
+			path = DecisionActivity;
 			sourceTree = "<group>";
 		};
 		9740EEB11CF90186004384FC /* Flutter */ = {
@@ -111,6 +160,7 @@
 				97C146F01CF9000F007C117D /* Runner */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerUITests */,
+				6E8DC975C2E2DF58B53E6E0D /* DecisionActivity */,
 			);
 			sourceTree = "<group>";
 		};
@@ -119,6 +169,7 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerUITests.xctest */,
+				7D4418A7179229DF71E09B1D /* DecisionActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -140,6 +191,7 @@
 				3CEBED55E72ED95534FF8C0D /* PhonePlatform.swift */,
 				FEA36D28236490DBE689E8B3 /* MobileConnection.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
+				439B088A8B71B8958A68A541 /* DecisionIsland.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -147,6 +199,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		083C3EF3416EDF5C8910DA25 /* DecisionActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EEAB4C6DCE832A55EC97B4C7 /* Build configuration list for PBXNativeTarget "DecisionActivity" */;
+			buildPhases = (
+				9D899D9E0B05EA6CB2E2EBCB /* Sources */,
+				D283101B602EB6002FEE7161 /* Frameworks */,
+				D1BE14618EE00C8E4AF18935 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DecisionActivity;
+			productName = DecisionActivity;
+			productReference = 7D4418A7179229DF71E09B1D /* DecisionActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		331C8080294A63A400263BE5 /* RunnerUITests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 331C8087294A63A400263BE5 /* Build configuration list for PBXNativeTarget "RunnerUITests" */;
@@ -173,11 +242,13 @@
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
+				3FA86A03782D0B4F5DDA9DB7 /* Embed App Extensions */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D349A77052363B31A6DDC634 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -226,6 +297,7 @@
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerUITests */,
+				083C3EF3416EDF5C8910DA25 /* DecisionActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -247,6 +319,14 @@
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				F1B7F4CA2703D33DC934EB4C /* InfoPlist.strings in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D1BE14618EE00C8E4AF18935 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3D84D469905F0AE0AA00D50D /* Images.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -306,6 +386,17 @@
 				C412167DFA92AE79192BC1DB /* PhonePairing.swift in Sources */,
 				D512167DFA92AE79192BC1DB /* PhonePlatform.swift in Sources */,
 				70E06BCEBA76245EC11CB366 /* MobileConnection.swift in Sources */,
+				853AF8BC67771E3FE38AF4A2 /* DecisionAttributes.swift in Sources */,
+				6565CFA2AFE28C863C810DCD /* DecisionIsland.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9D899D9E0B05EA6CB2E2EBCB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2F046E9AFD4A5F90DF7261F /* DecisionAttributes.swift in Sources */,
+				0CE5C1189297C95748F6E97E /* DecisionActivity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -316,6 +407,12 @@
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
+		};
+		D349A77052363B31A6DDC634 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = DecisionActivity;
+			target = 083C3EF3416EDF5C8910DA25 /* DecisionActivity */;
+			targetProxy = B5147451F22837D01A05D58D /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -458,6 +555,69 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_TARGET_NAME = Runner;
+			};
+			name = Profile;
+		};
+		353E185AD24CD91569970D2C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = DecisionActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nengyongbot.dev.flutterMobile.DecisionActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		789B393557A95CA0410EF087 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = DecisionActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nengyongbot.dev.flutterMobile.DecisionActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		795FD9ACDCD5F133D2718EBE /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = DecisionActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nengyongbot.dev.flutterMobile.DecisionActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Profile;
 		};
@@ -646,6 +806,16 @@
 				97C147061CF9000F007C117D /* Debug */,
 				97C147071CF9000F007C117D /* Release */,
 				249021D4217E4FDB00AE95B9 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EEAB4C6DCE832A55EC97B4C7 /* Build configuration list for PBXNativeTarget "DecisionActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				789B393557A95CA0410EF087 /* Release */,
+				353E185AD24CD91569970D2C /* Debug */,
+				795FD9ACDCD5F133D2718EBE /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

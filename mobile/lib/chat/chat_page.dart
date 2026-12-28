@@ -2,6 +2,8 @@ import 'package:new_bot_mobile/handoff/handoff_page.dart';
 import 'package:new_bot_mobile/handoff/handoffs.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/chat/chrome.dart';
+import 'package:new_bot_mobile/pairing/decision_island.dart';
+import 'package:new_bot_mobile/pairing/decision_source.dart';
 import 'package:new_bot_mobile/chat/message_swipe.dart';
 import 'package:new_bot_mobile/chat/local_actions.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
@@ -27,6 +29,7 @@ class ChatPage extends StatelessWidget {
     required this.bot,
     required this.action,
     this.handoffs,
+    this.showQuestions = false,
   });
 
   final List<Device> devices;
@@ -34,6 +37,7 @@ class ChatPage extends StatelessWidget {
   final Bot bot;
   final Widget? action;
   final Handoffs? handoffs;
+  final bool showQuestions;
 
   @override
   Widget build(BuildContext context) {
@@ -49,9 +53,12 @@ class ChatPage extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) => ListenableBuilder(
             listenable: Listenable.merge([thread, handoffs]),
-            child: _header(context, bot, local),
-            builder: (context, header) {
+            builder: (context, _) {
               final jobs = device.isLocal ? handoffs?.forBot(bot.id) : null;
+              final active = [
+                for (final job in jobs ?? const <Handoff>[])
+                  if (isPending(job) && handoffs?.follows(job) == true) job,
+              ];
               final empty =
                   thread.history.isEmpty &&
                   local?.active != bot.id &&
@@ -60,45 +67,37 @@ class ChatPage extends StatelessWidget {
               final notice = local == null
                   ? null
                   : LocalComposer.notice(local, bot, strings);
-              return Column(
-                children: [
-                  ?header,
-                  Container(
-                    height: 1,
-                    color: Palette.line.resolveFrom(context),
-                  ),
-                  Expanded(
-                    child: empty
-                        ? notice == null
-                              ? _EmptyChat(bot: bot, local: local)
-                              : Center(child: DraftNotice(notice))
-                        : _History(
-                            thread: thread,
-                            partial: partial,
-                            bot: bot,
-                            local: local,
-                            service: handoffs,
-                            jobs: jobs ?? const [],
-                          ),
-                  ),
-                  if (local != null) DraftImage(local, bot.id),
-                  ConstrainedBox(
-                    constraints: DraftField.constraintsFor(constraints),
-                    child: local != null
-                        ? LocalComposer(
-                            runtime: local,
-                            more: () =>
-                                localActions(context, local, bot, handoffs),
-                            bot: bot,
-                            status: empty ? null : notice,
-                          )
-                        : DraftField(
-                            thread: thread,
-                            botName: bot.label(strings),
-                          ),
-                  ),
-                ],
-              );
+              final children = <Widget>[
+                Container(height: 1, color: Palette.line.resolveFrom(context)),
+                Expanded(
+                  child: empty
+                      ? notice == null
+                            ? _EmptyChat(bot: bot, local: local)
+                            : Center(child: DraftNotice(notice))
+                      : _History(
+                          thread: thread,
+                          partial: partial,
+                          bot: bot,
+                          local: local,
+                          service: handoffs,
+                          jobs: jobs ?? const [],
+                        ),
+                ),
+                if (local != null) DraftImage(local, bot.id),
+                ConstrainedBox(
+                  constraints: DraftField.constraintsFor(constraints),
+                  child: local != null
+                      ? LocalComposer(
+                          runtime: local,
+                          more: () =>
+                              localActions(context, local, bot, handoffs),
+                          bot: bot,
+                          status: empty ? null : notice,
+                        )
+                      : DraftField(thread: thread, botName: bot.label(strings)),
+                ),
+              ];
+              return _conversation(context, bot, local, active, children);
             },
           ),
         ),
@@ -106,21 +105,44 @@ class ChatPage extends StatelessWidget {
     );
   }
 
-  Widget _header(BuildContext context, Bot current, PhoneRuntime? local) {
-    return ChatHeader(
-      current,
-      device,
-      devices,
-      action: action,
-      panel: local == null
+  Widget _conversation(
+    BuildContext context,
+    Bot current,
+    PhoneRuntime? local,
+    List<Handoff> active,
+    List<Widget> children,
+  ) {
+    if (local == null) {
+      return Column(
+        children: [
+          ChatHeader(current, device, devices, action: action),
+          ...children,
+        ],
+      );
+    }
+    final strings = Strings.of(context);
+    final count =
+        active.length + (local.active == current.id && local.shortTask ? 1 : 0);
+    void open() =>
+        showPanel(context, current, device, local: local, jobs: handoffs);
+    return DecisionIsland(
+      key: ValueKey((local, current.id)),
+      source: PhoneDecisions(local, current),
+      bot: current,
+      device: device,
+      devices: devices,
+      initiallyOpen: showQuestions,
+      panel: open,
+      fallback: count == 0
           ? null
-          : () => showPanel(
-              context,
-              current,
-              device,
-              local: local,
-              jobs: handoffs,
+          : (
+              label: count == 1
+                  ? active.firstOrNull?.task?.title ?? strings.remoteRunning
+                  : strings.taskCount(count),
+              running: true,
+              open: open,
             ),
+      children: children,
     );
   }
 }

@@ -25,7 +25,11 @@ final class Incoming {
   }
 
   func open(_ contexts: Set<UIOpenURLContext>) {
-    guard let url = contexts.first?.url, url.isFileURL else { return }
+    guard let url = contexts.first?.url else { return }
+    if !url.isFileURL {
+      DecisionIsland.shared.open(url)
+      return
+    }
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     do {

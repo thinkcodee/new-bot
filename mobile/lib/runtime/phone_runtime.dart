@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:new_bot_mobile/runtime/ask_user.dart';
 import 'package:new_bot_mobile/runtime/clean_image.dart';
 import 'package:new_bot_mobile/runtime/organization.dart';
 import 'package:new_bot_mobile/runtime/online.dart';
@@ -16,9 +17,12 @@ final class PhoneRuntime extends ChangeNotifier {
   PhoneRuntime(this.store) {
     purgeExpired();
     for (final profile in store.bots) {
-      phone
-          .thread(Bot(profile.id, profile.name))
-          .load(profile.draft, store.history(profile.id, limit: 60));
+      final questions = store.questions(profile.id);
+      phone.thread(Bot(profile.id, profile.name))
+        ..questions = questions.isNotEmpty && _restoreBy(profile.id) != null
+            ? const []
+            : questions
+        ..load(profile.draft, store.history(profile.id, limit: 60));
     }
   }
   final PhoneStore store;
@@ -45,13 +49,15 @@ final class PhoneRuntime extends ChangeNotifier {
         store.handoffs.hasPending(id)) {
       return false;
     }
-    change(
+    store.setOption(
       'restoreBy/$id',
       DateTime.now()
           .add(const Duration(days: 7))
           .millisecondsSinceEpoch
           .toString(),
     );
+    phone.thread(Bot(id, '')).questions = const [];
+    notifyListeners();
     return true;
   }
 
@@ -90,6 +96,7 @@ final class PhoneRuntime extends ChangeNotifier {
 
   void restore(String id) {
     if (recoverable.any((item) => item.bot.id == id)) {
+      phone.thread(Bot(id, '')).questions = store.questions(id);
       change('restoreBy/$id', '');
     }
   }
@@ -109,6 +116,7 @@ final class PhoneRuntime extends ChangeNotifier {
       .toList();
   late bool useBotColor = store.option('bubble') == 'bot';
   bool shortTask = false;
+  bool _answering = false;
   String? active;
   String? failureBot;
   LocalFailure? failure;
@@ -153,6 +161,7 @@ final class PhoneRuntime extends ChangeNotifier {
 
   void refresh(String id, {bool earlier = false, Set<int> removed = const {}}) {
     final thread = phone.thread(Bot(id, ''));
+    if (removed.isNotEmpty) thread.questions = store.questions(id);
     final remaining = removed.isEmpty
         ? thread.history
         : thread.history
@@ -232,21 +241,48 @@ final class PhoneRuntime extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> send(String id, {bool task = false}) async {
+  void ignoreQuestion(Bot bot, Question item, {required bool restore}) {
+    if (active != null || _restoreBy(bot.id) != null) {
+      throw const FormatException();
+    }
+    store.ignoreQuestion(bot.id, item, restore: restore);
+    phone.thread(bot).questions = store.questions(bot.id);
+    notifyListeners();
+  }
+
+  Future<void> send(
+    String id, {
+    bool task = false,
+    ({Question question, String text})? answer,
+  }) async {
     if (active != null || _restoreBy(id) != null) return;
     final thread = phone.thread(Bot(id, ''));
-    final input = thread.draft;
+    final input = answer?.text ?? thread.draft;
+    final pending = thread.questions;
+    if (answer != null && (task || !pending.any(answer.question.matches))) {
+      return;
+    }
+    final matches = pending
+        .where((q) => q.answers.contains(input.trim()))
+        .toList();
+    final resolved =
+        answer?.question ??
+        (!task && matches.length == 1 ? matches.single : null);
+    final ask = !task && (pending.length < maxQuestions || resolved != null)
+        ? AskUser()
+        : null;
     if (input.trim().isEmpty) return;
     final destination = _route(id);
     if (destination == null) return _failed(id, LocalFailure.noModel);
     final sentAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final image = store.option('image/$id');
+    final image = answer == null ? store.option('image/$id') : null;
     final bot = store.bots.singleWhere((row) => row.id == id);
     final history = store.history(id, limit: 60);
     String encode() => jsonEncode({
       'task': task
           ? 'Complete the short writing task. Return only the result.'
           : 'Reply to the latest message.',
+      if (resolved != null) 'replyTo': resolved.text,
       'name': bot.name,
       if (id == 'chief' && (store.option('address') ?? '').isNotEmpty)
         'addressUserAs': store.option('address'),
@@ -269,7 +305,8 @@ final class PhoneRuntime extends ChangeNotifier {
     if (prompt.length > 12000) return _failed(id, LocalFailure.tooLong);
     savedInputAsNote = false;
     sending = input;
-    thread.draft = '';
+    _answering = answer != null;
+    if (!_answering) thread.draft = '';
     shortTask = task;
     _destination = destination;
     active = id;
@@ -300,6 +337,7 @@ final class PhoneRuntime extends ChangeNotifier {
       yield* provider.reply(
         prompt,
         image: picture,
+        ask: ask,
         usage: (count) => store.setOption(
           'tokens/$id',
           '${count + (int.tryParse(store.option("tokens/$id") ?? "") ?? 0)}',
@@ -316,6 +354,13 @@ final class PhoneRuntime extends ChangeNotifier {
         notifyListeners();
       }
       if (_generation != generation || !ready(id)) return;
+      final question = ask?.result;
+      if (question != null && !partial.contains(question.text)) {
+        partial = [
+          if (partial.trim().isNotEmpty) partial.trimRight(),
+          question.text,
+        ].join('\n\n');
+      }
       if (partial.trim().isEmpty) throw LocalFailure.cloud;
       try {
         store.finish(
@@ -323,12 +368,18 @@ final class PhoneRuntime extends ChangeNotifier {
           input,
           partial,
           nextDraft: thread.draft,
+          question: question,
+          resolved: resolved,
+          preserveDraft: _answering,
           task: task,
           sentAt: sentAt,
           model: model,
         );
         if (image != null && store.option('image/$id') == image) {
           store.setOption('image/$id', '');
+        }
+        if (question != null || resolved != null) {
+          thread.questions = store.questions(id);
         }
         thread.load(thread.draft, [
           ...thread.history,
@@ -356,10 +407,10 @@ final class PhoneRuntime extends ChangeNotifier {
   void _recover(String id, LocalFailure issue) {
     final thread = phone.thread(Bot(id, ''));
     try {
-      if (thread.draft.isEmpty) {
+      if (!_answering && thread.draft.isEmpty) {
         thread.draft = sending;
         store.draft(id, sending);
-      } else if (thread.draft != sending) {
+      } else if (!_answering && thread.draft != sending) {
         store.keep(id, sending);
         savedInputAsNote = true;
       }

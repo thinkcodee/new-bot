@@ -71,6 +71,34 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Device settings can rename and remove the selected computer', (
+    tester,
+  ) async {
+    final transport = TestTransport();
+    final link = ComputerLink(transport, store: store);
+    addTearDown(link.dispose);
+    await link.pair(invite);
+    store.setOption('device', invite.pin);
+    transport.feeds.single.add(Snapshot(0, {'chief': 'Shared'}));
+    await start(tester, links: [link]);
+    expect(find.text('Shared'), findsOneWidget);
+    await tap(tester, 'Settings');
+    await tap(tester, 'Devices');
+    await tap(tester, 'Permissions');
+    await tap(tester, 'Rename computer');
+    await tester.enterText(find.byType(EditableText), 'Work Mac');
+    await tap(tester, 'Save');
+    expect(find.text('Work Mac'), findsOneWidget);
+    await tap(tester, 'Remove computer');
+    expect(transport.saved, isNotNull);
+    await tap(tester, 'Remove computer');
+    expect(transport.saved, isNull);
+    await back(tester);
+    await tap(tester, 'Bot');
+    expect(find.text('Shared'), findsNothing);
+    expect(find.text('This phone'), findsOneWidget);
+  });
+
   testWidgets(
     'Permanent deletion requires confirmation and cancel preserves data',
     (tester) async {

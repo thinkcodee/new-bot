@@ -4,6 +4,8 @@ import 'package:new_bot_mobile/devices/alert_target.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/handoff/handoff_page.dart';
 import 'package:new_bot_mobile/pairing/decision.dart';
+import 'package:new_bot_mobile/pairing/live_decisions.dart';
+import 'package:new_bot_mobile/pairing/shared_bots.dart';
 import 'package:new_bot_mobile/pairing/task_detail.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 

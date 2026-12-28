@@ -170,13 +170,15 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    expect(find.text('Check report'), findsOneWidget);
+    await tester.pump();
+    expect(find.text('Check report'), findsNWidgets(2));
     await tester.tap(find.text('Stop'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(first.actions, isEmpty);
     await tester.tap(find.text('Stop').last);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(first.actions.single, {
       'kind': 'stopTask',
       'botId': 'chief',

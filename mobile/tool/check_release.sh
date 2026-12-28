@@ -6,6 +6,18 @@ if find "$app" \( -iname '*.gguf' -o -name 'Qwen-LICENSE.txt' -o -name 'llama-LI
   exit 1
 fi
 plutil -lint "$app/Info.plist"
+widget="$app/PlugIns/DecisionActivity.appex"
+test -s "$widget/DecisionActivity"
+test -s "$widget/Assets.car"
+plutil -lint "$widget/Info.plist"
+test "$(plutil -extract NSSupportsLiveActivities raw -o - "$app/Info.plist")" = true
+test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$widget/Info.plist")" = com.apple.widgetkit-extension
+for key in CFBundleVersion CFBundleShortVersionString; do
+  if [ "$(plutil -extract "$key" raw -o - "$widget/Info.plist")" != "$(plutil -extract "$key" raw -o - "$app/Info.plist")" ]; then
+    echo "Match the decision widget $key to the app in the Flutter build configuration." >&2
+    exit 1
+  fi
+done
 for key in NSCameraUsageDescription NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
   for locale in en zh-Hans; do
     expected=$(plutil -extract "$key" raw -o - "ios/Flutter/permissions/$locale.lproj/InfoPlist.strings")

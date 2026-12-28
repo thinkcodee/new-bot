@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:new_bot_mobile/runtime/ask_user.dart';
 
 enum Api {
   chat('Chat Completions', '/chat/completions'),
@@ -31,6 +32,8 @@ String endpoint(String base, Api api) {
   return address.endsWith(api.path) ? address : '$address${api.path}';
 }
 
+final class _ToolsUnavailable implements Exception {}
+
 final class Online {
   Online(this.address, this.model, this.key, [this.api = Api.chat]);
   final String address, model, key;
@@ -55,8 +58,29 @@ final class Online {
     _client?.close(force: true);
   }
 
-  Map<String, Object> payload(String prompt, String? image) {
+  Map<String, Object> payload(
+    String prompt,
+    String? image, {
+    bool questions = false,
+  }) {
     final data = <String, Object>{'model': model, 'stream': true};
+    if (questions) {
+      data['tools'] = [
+        switch (api) {
+          Api.chat => const {'type': 'function', 'function': AskUser.function},
+          Api.responses => const {
+            'type': 'function',
+            ...AskUser.function,
+            'strict': false,
+          },
+          Api.messages => const {
+            'name': AskUser.name,
+            'description': AskUser.description,
+            'input_schema': AskUser.schema,
+          },
+        },
+      ];
+    }
     if (api == Api.responses) {
       return {
         ...data,
@@ -144,6 +168,17 @@ final class Online {
       request.add(utf8.encode(jsonEncode(body)));
     }
     final response = await request.close().timeout(const Duration(seconds: 60));
+    if (body?['tools'] != null &&
+        (response.statusCode == 400 || response.statusCode == 422)) {
+      final reason = (await _read(response).join()).toLowerCase();
+      if ((reason.contains('tools') || reason.contains('function calling')) &&
+          (reason.contains('not support') ||
+              reason.contains('unsupported') ||
+              reason.contains('unknown parameter') ||
+              reason.contains('extra inputs are not permitted'))) {
+        throw _ToolsUnavailable();
+      }
+    }
     if (response.statusCode != 200) throw const FormatException();
     return response;
   }
@@ -244,11 +279,22 @@ final class Online {
     String prompt, {
     String? image,
     void Function(int)? usage,
+    AskUser? ask,
   }) async* {
     if (model.trim().isEmpty) throw const FormatException();
     try {
-      final response = await _request(address, payload(prompt, image));
-      yield* decode(response, usage, api);
+      late final HttpClientResponse response;
+      try {
+        response = await _request(
+          address,
+          payload(prompt, image, questions: ask != null),
+        );
+      } on _ToolsUnavailable {
+        _close();
+        ask = null;
+        response = await _request(address, payload(prompt, image));
+      }
+      yield* decode(response, usage, api, ask);
     } finally {
       _close();
     }
@@ -258,6 +304,7 @@ final class Online {
     Stream<List<int>> source,
     void Function(int)? usage, [
     Api api = Api.chat,
+    AskUser? ask,
   ]) async* {
     var text = '';
     var input = 0;
@@ -270,11 +317,21 @@ final class Online {
       if (part case {'error': Object()}) throw const FormatException();
       switch (api) {
         case Api.chat:
+          ask?.chat(part);
           if (part case {'usage': {'total_tokens': int count}}) {
             usage?.call(count);
           }
           if (part case {
-            'choices': [{'finish_reason': 'length' || 'content_filter'}, ...],
+            'choices': [
+              {
+                'finish_reason':
+                    'length' ||
+                    'content_filter' ||
+                    'aborted' ||
+                    'insufficient_system_resource',
+              },
+              ...,
+            ],
           }) {
             throw const FormatException();
           }
@@ -290,6 +347,7 @@ final class Online {
               text += delta;
               yield text;
             case {'type': 'response.completed', 'response': final response}:
+              ask?.responses(response);
               if (response case {'usage': {'total_tokens': int count}}) {
                 usage?.call(count);
               }
@@ -300,6 +358,7 @@ final class Online {
               throw const FormatException();
           }
         case Api.messages:
+          ask?.messages(part);
           switch (part) {
             case {
               'type': 'message_start',

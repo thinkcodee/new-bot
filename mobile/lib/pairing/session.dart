@@ -10,7 +10,6 @@ typedef Progress = ({
   int step,
   String? result,
 });
-typedef Question = ({int seq, int at, String text, List<String> answers});
 typedef Reply = ({String id, String text});
 typedef SharedThread = ({
   List<Message> messages,
@@ -120,7 +119,7 @@ Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
     threads[id] = (
       messages: messages,
       tasks: _list(row['tasks'], 6).map(progress).toList(),
-      questions: _list(row['questions'], 6).map(_question).toList(),
+      questions: _list(row['questions'], maxQuestions).map(_question).toList(),
       reply: reply == null
           ? null
           : (

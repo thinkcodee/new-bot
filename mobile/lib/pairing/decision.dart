@@ -1,10 +1,9 @@
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:new_bot_mobile/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
-import 'package:new_bot_mobile/pairing/session.dart';
+import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 
 class DecisionPage extends StatefulWidget {
@@ -28,11 +27,7 @@ class _DecisionState extends State<DecisionPage> {
       link.session?.grant == grant &&
       link.session?.recipient == recipient &&
       link.session?.threads[widget.bot]?.questions.any(
-            (row) =>
-                row.seq == widget.question.seq &&
-                row.at == widget.question.at &&
-                row.text == widget.question.text &&
-                listEquals(row.answers, widget.question.answers),
+            widget.question.matches,
           ) ==
           true;
   Future<void> answer(String text) async {

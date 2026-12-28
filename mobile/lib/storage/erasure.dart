@@ -53,6 +53,7 @@ extension Erasure on PhoneStore {
       'image',
       'online',
       'placement',
+      'questions',
       'restoreBy',
       'style',
       'summary',

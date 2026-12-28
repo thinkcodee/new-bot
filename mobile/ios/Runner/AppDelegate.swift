@@ -16,6 +16,7 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     TaskAlerts.shared.register(engineBridge.applicationRegistrar.messenger())
+    DecisionIsland.shared.register(engineBridge.applicationRegistrar.messenger())
     Incoming.shared.register(engineBridge.applicationRegistrar.messenger())
     PhonePlatform.register(engineBridge.applicationRegistrar.messenger())
     pairing.register(engineBridge.applicationRegistrar.messenger())

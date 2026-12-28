@@ -29,13 +29,22 @@ class NativeTransport implements PhoneTransport {
   final EventChannel _connection;
   final EventChannel _actions;
   @override
-  Future<Frame> act(Pairing pairing, Map<String, Object> action) => _frames(
-    'action',
-    pairing.host,
-    pairing.pin,
-    token: pairing.token,
-    fields: action,
-  ).firstWhere((_) => true, orElse: () => throw Problem.offline);
+  Future<Frame> act(Pairing pairing, Map<String, Object> action) async {
+    final frames = _frames(
+      'action',
+      pairing.host,
+      pairing.pin,
+      token: pairing.token,
+      fields: action,
+    );
+    // Canceling on the first frame can leave the native end event buffered for the next action.
+    Frame? receipt;
+    await for (final frame in frames) {
+      receipt = receipt == null ? frame : Failure(Problem.invalid);
+    }
+    if (receipt is Failure) throw receipt.error;
+    return receipt ?? (throw Problem.offline);
+  }
 
   @override
   Future<Pairing?> read() async {
@@ -123,7 +132,7 @@ class NativeTransport implements PhoneTransport {
           if (data is! Uint8List) throw Problem.invalid;
           try {
             final frame = parseFrame(jsonDecode(utf8.decode(data)));
-            if (frame is Failure) throw frame.error;
+            if (frame is Failure && operation != 'action') throw frame.error;
             return frame;
           } on FormatException {
             throw Problem.invalid;

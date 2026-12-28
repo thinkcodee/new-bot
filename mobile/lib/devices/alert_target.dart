@@ -43,6 +43,11 @@ class AlertTarget {
   String save(PhoneStore store) {
     final token = operationId();
     final routes = _all(store);
+    if (kind == 'island') {
+      routes.removeWhere(
+        (_, value) => value is List<Object?> && value.firstOrNull == kind,
+      );
+    }
     while (routes.length >= 32) {
       routes.remove(routes.keys.first);
     }

@@ -284,7 +284,7 @@ final class RunnerUITests: XCTestCase {
     tap("电脑 B")
     XCTAssertTrue(button("离线 · 1 条未读").waitForExistence(timeout: 5))
     tap("电脑 A")
-    XCTAssertTrue(button("1 条未读").waitForExistence(timeout: 5))
+    XCTAssertTrue(app.otherElements["1 条未读"].waitForExistence(timeout: 5))
     tap("主 Bot")
     XCTAssertTrue(button("电脑 A · 离线").waitForExistence(timeout: 5))
     XCTAssertEqual(draft.value as? String, "私人项目")

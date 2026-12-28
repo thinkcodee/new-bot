@@ -106,12 +106,15 @@ class _BotListState extends State<BotList> {
     super.dispose();
   }
 
-  Future<void> _open(Bot bot, {Device? from}) async {
+  void _openQuestions(Bot bot) => _open(bot, from: phone, questions: true);
+
+  Future<void> _open(Bot bot, {Device? from, bool questions = false}) async {
     final device = from ?? current;
     final thread = device.thread(bot)..open();
     final route = _ChatRoute(
       reduceMotion: MediaQuery.disableAnimationsOf(context),
       builder: (context) => ChatPage(
+        showQuestions: questions,
         handoffs: widget.handoffs,
         devices: devices,
         device: device,
@@ -376,12 +379,15 @@ class _BotListState extends State<BotList> {
       return CupertinoPageScaffold(child: SafeArea(child: list()));
     }
     final pending = widget.computers.fold(
-      0,
+      phone.decisions,
       (sum, device) => sum + device.decisions,
     );
     return ActivityAlerts(
+      openQuestions: _openQuestions,
       local: local,
       links: widget.links,
+      devices: devices,
+      select: _select,
       jobs: widget.handoffs,
       child: CupertinoPageScaffold(
         backgroundColor: Palette.side.resolveFrom(context),
@@ -396,6 +402,7 @@ class _BotListState extends State<BotList> {
                     jobs: widget.handoffs,
                     links: widget.links,
                     devices: devices,
+                    openQuestions: _openQuestions,
                     openLocal: (bot) => _open(bot, from: phone),
                     select: _select,
                   ),

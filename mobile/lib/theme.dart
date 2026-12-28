@@ -1,6 +1,9 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 abstract final class Palette {
+  static const island = Color(0xff0b0b0c);
+  static const islandChoice = Color(0xff29292b);
+  static const islandDetail = Color(0xffb8b8bf);
   static const side = CupertinoDynamicColor.withBrightness(
     color: Color(0xfff3f3f3),
     darkColor: Color(0xff171717),

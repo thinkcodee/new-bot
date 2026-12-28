@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:new_bot_mobile/pairing/session.dart';
+import 'package:new_bot_mobile/runtime/ask_user.dart';
 
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 part 'handoff_store.dart';
 part 'conversation.dart';
+part 'questions.dart';
 part 'erasure.dart';
 
 const _initialBots =
@@ -236,6 +238,10 @@ final class PhoneStore {
     if (high != null && ids.contains(high)) {
       setOption('messageHigh', '${maxMarker(high)}');
     }
+    final pending = questions(bot);
+    if (pending.any((q) => ids.contains(q.seq))) {
+      _saveQuestions(bot, pending.where((q) => !ids.contains(q.seq)).toList());
+    }
     for (final seq in ids) {
       _database.execute(
         'UPDATE handoffs SET anchor=NULL WHERE origin=? AND anchor=?',
@@ -370,6 +376,9 @@ final class PhoneStore {
     bool task = false,
     int? sentAt,
     String? model,
+    Question? resolved,
+    QuestionDraft? question,
+    bool preserveDraft = false,
   }) {
     _transaction(() {
       if (id == 'chief' && input.trim().isNotEmpty && reply.trim().isNotEmpty) {
@@ -383,6 +392,10 @@ final class PhoneStore {
         ''',
         [maxMarker(0), id, input, sentAt, id, reply, task ? 1 : 0, model],
       );
+      if (resolved != null || question != null) {
+        _finishQuestion(id, resolved, question);
+      }
+      if (preserveDraft) return;
       _database.execute('UPDATE bots SET draft=? WHERE id=? AND draft=?', [
         nextDraft,
         id,

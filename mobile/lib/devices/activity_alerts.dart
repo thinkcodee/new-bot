@@ -5,11 +5,17 @@ class ActivityAlerts extends StatefulWidget {
     super.key,
     required this.local,
     required this.links,
+    required this.devices,
+    required this.select,
+    required this.openQuestions,
     required this.jobs,
     required this.child,
   });
   final PhoneRuntime local;
   final List<ComputerLink> links;
+  final List<Device> devices;
+  final ValueChanged<Device> select;
+  final ValueChanged<Bot> openQuestions;
   final Handoffs? jobs;
   final Widget child;
   @override
@@ -44,6 +50,9 @@ class _ActivityAlertsState extends State<ActivityAlerts> {
     super.initState();
     events.addListener(_check);
     local.addListener(_checkLocal);
+    LiveDecisions.listen(local.store, (target) {
+      if (mounted) unawaited(_open(target));
+    });
     lifecycle = AppLifecycleListener(onHide: _away, onResume: _resume);
     alertChannel.setMethodCallHandler((call) async {
       if (call.method == 'available') await _take();
@@ -63,6 +72,7 @@ class _ActivityAlertsState extends State<ActivityAlerts> {
 
   @override
   void dispose() {
+    LiveDecisions.stopListening();
     alertChannel.setMethodCallHandler(null);
     events.removeListener(_check);
     local.removeListener(_checkLocal);
@@ -168,7 +178,14 @@ class _ActivityAlertsState extends State<ActivityAlerts> {
     _clear();
     final jobs = widget.jobs;
     final bot = local.bots.where((item) => item.id == target.bot).firstOrNull;
-    if (target.kind == 'local' && bot != null) {
+    if (target.kind == 'island' && target.pin == null && target.grant == null) {
+      if (bot != null &&
+          Alert.question.enabled(local) &&
+          local.phone.thread(bot).questions.isNotEmpty) {
+        if (!LiveDecisions.reopen(null, bot.id)) widget.openQuestions(bot);
+        return;
+      }
+    } else if (target.kind == 'local' && bot != null) {
       final seq = int.tryParse(target.ref);
       if (seq != null && local.store.around(bot.id, seq).isNotEmpty) {
         await page<bool>(
@@ -200,7 +217,22 @@ class _ActivityAlertsState extends State<ActivityAlerts> {
           link.session?.grant == target.grant &&
           link.can('read') &&
           link.names.containsKey(target.bot)) {
-        if (target.question) {
+        if (target.kind == 'island') {
+          if (Alert.question.enabled(local) &&
+              link.session?.threads[target.bot]?.questions.isNotEmpty == true) {
+            if (!LiveDecisions.reopen(link, target.bot)) {
+              await openRemoteChat(
+                context,
+                link,
+                widget.devices,
+                widget.select,
+                target.bot,
+                questions: true,
+              );
+            }
+            return;
+          }
+        } else if (target.question) {
           final item = link.session?.threads[target.bot]?.questions
               .where((q) => '${q.seq}' == target.ref && q.at == target.at)
               .firstOrNull;
@@ -282,7 +314,9 @@ class _ActivityAlertsState extends State<ActivityAlerts> {
         for (final question in row.value.questions) {
           final key = (row.key, question.seq, question.at);
           questions.add(key);
-          if (same && !old.questions.contains(key)) {
+          if (same &&
+              !old.questions.contains(key) &&
+              !LiveDecisions.showing(link, row.key)) {
             target = AlertTarget(
               'question',
               row.key,

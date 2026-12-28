@@ -9,11 +9,14 @@ final class Device extends ChangeNotifier {
   final String id;
   String? name;
   int running = 0;
-  int decisions = 0;
+  int _decisions = 0;
+  int get decisions => isLocal
+      ? _threads.values.fold(0, (sum, thread) => sum + thread.questions.length)
+      : _decisions;
 
   void refresh(int active, int pending) {
     running = active;
-    decisions = pending;
+    _decisions = pending;
     _lastSynced = DateTime.now().toUtc();
     notifyListeners();
   }
@@ -35,7 +38,7 @@ final class Device extends ChangeNotifier {
       thread.load(thread.draft, const []);
     }
     running = 0;
-    decisions = 0;
+    _decisions = 0;
     notifyListeners();
   }
 
@@ -109,6 +112,18 @@ final class Bot {
   static const values = [chief, secretary];
 }
 
+const maxQuestions = 6;
+
+typedef Question = ({int seq, int at, String text, List<String> answers});
+
+extension QuestionIdentity on Question {
+  bool matches(Question other) =>
+      seq == other.seq &&
+      at == other.at &&
+      text == other.text &&
+      listEquals(answers, other.answers);
+}
+
 typedef Message = ({
   String id,
   int sequence,
@@ -124,6 +139,7 @@ final class Thread extends ChangeNotifier {
   String draft = '';
   double scrollOffset = 0;
   List<Message> _history = const [];
+  List<Question> questions = const [];
   int _unread = 0;
   bool _isOpen = false;
 
