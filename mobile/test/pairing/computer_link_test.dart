@@ -36,7 +36,7 @@ class TestTransport implements PhoneTransport {
   }
 
   @override
-  Future<String?> scan() async => null;
+  Future<String?> scan(ScanLabels labels) async => null;
   @override
   Stream<Frame> watch(Pairing pairing) {
     final feed = StreamController<Frame>();

@@ -2,14 +2,12 @@ package com.nengyongbot.dev.new_bot_mobile
 
 import android.content.Intent
 import android.net.Uri
-import java.io.ByteArrayOutputStream
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,13 +21,16 @@ class MainActivity : FlutterActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val active = mutableListOf<MobileConnection>()
     private var alerts: TaskAlerts? = null
+    private var scanner: InvitationScanner? = null
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == InvitationScanner.PERMISSION) {
+            scanner?.open()
+            return
+        }
         if (alerts?.permissionResult(requestCode) == true) return
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
-
-    private var scanning = false
 
     private var inbox: MethodChannel? = null
 
@@ -102,7 +103,7 @@ class MainActivity : FlutterActivity() {
             }
             MethodChannel(messenger, "newbot/pairing$slot").setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "scan" -> scan(result)
+                    "scan" -> scan(call, result)
                     "save", "remove", "read" -> scope.launch {
                         try {
                             val data = withContext(Dispatchers.IO) {
@@ -131,28 +132,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun scan(result: MethodChannel.Result) {
-        if (scanning) return result.error("camera", null, null)
-        scanning = true
-        try {
-            val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-            GmsBarcodeScanning.getClient(this, options).startScan().addOnCompleteListener { task ->
-                scanning = false
-                if (!isDestroyed) {
-                    when {
-                        task.isCanceled -> result.success(null)
-                        task.isSuccessful -> result.success(task.result.rawValue)
-                        else -> result.error("camera", null, null)
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            scanning = false
-            result.error("camera", null, null)
+    private fun scan(call: MethodCall, result: MethodChannel.Result) {
+        if (scanner != null) return result.error("cameraBusy", null, null)
+        val prompt = requireNotNull(call.argument<String>("prompt"))
+        val cancel = requireNotNull(call.argument<String>("cancel"))
+        scanner = InvitationScanner(this, prompt, cancel) { text, error ->
+            scanner = null
+            if (error == null) result.success(text) else result.error(error, null, null)
         }
+        scanner?.start()
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        scanner?.finish()
         active.forEach { it.onCancel(null) }
         active.clear()
         alerts?.close()

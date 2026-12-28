@@ -22,6 +22,7 @@ extension ProblemLabel on Problem {
     Problem.identity => strings.identity,
     Problem.duplicate => strings.duplicate,
     Problem.camera => strings.camera,
+    Problem.cameraBusy => strings.cameraBusy,
     Problem.permission => strings.permission,
     Problem.storage => strings.storage,
   };
@@ -193,9 +194,16 @@ class _ConnectPageState extends State<ConnectPage> {
   }
 
   Future<void> _scan() async {
-    setState(() => scanning = true);
+    final strings = Strings.of(context);
+    setState(() {
+      scanning = true;
+      problem = null;
+    });
     try {
-      final text = await widget.link.scan();
+      final text = await widget.link.scan((
+        prompt: strings.pairIntro,
+        cancel: strings.cancel,
+      ));
       if (mounted && text != null) _check(text);
     } on Problem catch (error) {
       if (mounted) setState(() => problem = error);
@@ -323,8 +331,21 @@ class _ConnectPageState extends State<ConnectPage> {
                         ),
                       ),
                     ),
-                    if (defaultTargetPlatform == TargetPlatform.android)
-                      Caption(strings.androidServices),
+                    if (problem case final issue?)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          issue.label(strings),
+                          textAlign: TextAlign.center,
+                          style: Font.preview.copyWith(
+                            color: CupertinoColors.systemRed.resolveFrom(
+                              context,
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (defaultTargetPlatform == TargetPlatform.android)
+                      Caption(strings.scanPrivacy),
                     CupertinoButton.filled(
                       onPressed: scanning ? null : _scan,
                       child: Row(
@@ -355,13 +376,6 @@ class _ConnectPageState extends State<ConnectPage> {
                     ),
                     Caption(strings.pairHint),
                   ],
-                  if (problem case final issue?)
-                    Text(
-                      issue.label(strings),
-                      style: Font.preview.copyWith(
-                        color: CupertinoColors.systemRed.resolveFrom(context),
-                      ),
-                    ),
                 ],
               ),
             ),

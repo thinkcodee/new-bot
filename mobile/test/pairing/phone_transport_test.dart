@@ -55,19 +55,23 @@ void main() {
   );
 
   test(
-    'Camera denial is distinct from unsupported hardware and cancellation',
+    'Camera denial, contention, startup failure and cancellation are distinct',
     () async {
+      const labels = (prompt: 'Scan', cancel: 'Cancel');
       String? issue = 'permission';
       messenger.setMockMethodCallHandler(methods, (call) async {
         expect(call.method, 'scan');
+        expect(call.arguments, {'prompt': 'Scan', 'cancel': 'Cancel'});
         if (issue case final code?) throw PlatformException(code: code);
         return null;
       });
-      await expectLater(transport.scan(), throwsA(Problem.permission));
+      await expectLater(transport.scan(labels), throwsA(Problem.permission));
+      issue = 'cameraBusy';
+      await expectLater(transport.scan(labels), throwsA(Problem.cameraBusy));
       issue = 'camera';
-      await expectLater(transport.scan(), throwsA(Problem.camera));
+      await expectLater(transport.scan(labels), throwsA(Problem.camera));
       issue = null;
-      expect(await transport.scan(), isNull);
+      expect(await transport.scan(labels), isNull);
     },
   );
 

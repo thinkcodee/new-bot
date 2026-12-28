@@ -5,11 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 
+typedef ScanLabels = ({String prompt, String cancel});
+
 abstract interface class PhoneTransport {
   Future<Pairing?> read();
   Future<void> save(Pairing pairing);
   Future<void> remove();
-  Future<String?> scan();
+  Future<String?> scan(ScanLabels labels);
   Stream<String> pair(Invitation invitation, String code);
   Stream<Frame> watch(Pairing pairing);
   Future<void> forget(Pairing pairing);
@@ -45,11 +47,18 @@ class NativeTransport implements PhoneTransport {
   @override
   Future<void> remove() => _channel.invokeMethod<void>('remove');
   @override
-  Future<String?> scan() async {
+  Future<String?> scan(ScanLabels labels) async {
     try {
-      return await _channel.invokeMethod<String>('scan');
+      return await _channel.invokeMethod<String>('scan', {
+        'prompt': labels.prompt,
+        'cancel': labels.cancel,
+      });
     } on PlatformException catch (error) {
-      throw error.code == 'permission' ? Problem.permission : Problem.camera;
+      throw switch (error.code) {
+        'permission' => Problem.permission,
+        'cameraBusy' => Problem.cameraBusy,
+        _ => Problem.camera,
+      };
     }
   }
 

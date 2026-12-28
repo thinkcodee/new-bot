@@ -14,10 +14,12 @@ if echo "$info" | grep 'application-debuggable'; then
 fi
 permissions=$(echo "$info" | awk -F"'" '/^uses-permission/ {print $2}')
 echo "$permissions" | grep -Fx 'android.permission.INTERNET'
+echo "$permissions" | grep -Fx 'android.permission.CAMERA'
 echo "$permissions" | grep -Fx 'android.permission.RECORD_AUDIO'
 echo "$permissions" | grep -Fx 'android.permission.POST_NOTIFICATIONS'
 if echo "$permissions" | grep -Fxv \
     -e android.permission.INTERNET \
+    -e android.permission.CAMERA \
     -e android.permission.POST_NOTIFICATIONS \
     -e android.permission.RECORD_AUDIO \
     -e android.permission.ACCESS_NETWORK_STATE \
@@ -26,6 +28,11 @@ if echo "$permissions" | grep -Fxv \
   exit 1
 fi
 manifest=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
+if echo "$info" | grep -E "^[[:space:]]*uses-feature: name='android\.hardware\.camera" ||
+    echo "$manifest" | grep -F 'com.google.mlkit.vision.codescanner'; then
+  echo 'Keep camera hardware optional and handle QR scans without Google Play services.'
+  exit 1
+fi
 echo "$manifest" | grep 'android:dataExtractionRules('
 for attribute in allowBackup fullBackupContent usesCleartextTraffic; do
   echo "$manifest" | grep "android:$attribute(.*=(type 0x12)0x0"

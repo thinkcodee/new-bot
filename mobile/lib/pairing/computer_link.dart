@@ -221,7 +221,7 @@ final class ComputerLink extends ChangeNotifier {
       _pairing != null &&
       _problem != Problem.identity &&
       _problem != Problem.upgrade;
-  Future<String?> scan() => _transport.scan();
+  Future<String?> scan(ScanLabels labels) => _transport.scan(labels);
 
   Future<void> restore() async {
     if (_busy || _computer != null) return;

@@ -125,6 +125,7 @@ enum Problem implements Exception {
   storage,
   duplicate,
   camera,
+  cameraBusy,
   permission,
 }
 
