@@ -1,8 +1,20 @@
-import { APP_NAME, LEGACY_NAME } from '../../appIdentity'
+import { APP_NAME, LEGACY_NAME, PREVIOUS_NAMES } from '../../appIdentity'
 import type { Strings } from '../../strings'
 
 export const releases: Strings['releases'] = {
   versions: {
+    '1.0.4': {
+      title: 'Task avatars and faster chats',
+      others: [
+        `${PREVIOUS_NAMES[0]} is now ${APP_NAME}. Your chats, accounts and backups stay in place. Keep your existing data folder names`,
+        'Version 1.0.4 upgrades the database on first launch. Version 1.0.3 can’t open the upgraded database or restore backups made after the upgrade. To go back, use a copy you exported before updating',
+        `On a Mac, you can keep ${PREVIOUS_NAMES[0]}, ${LEGACY_NAME} or both after a manual install. The app remembers each choice`,
+        'The island skips notifications when a bot in another chat simply says it started a task. You’ll still get notifications for results and questions',
+        'If the app can’t read your saved model accounts, it offers “View recovery steps” instead of asking you to reenter your API keys',
+        'Sharing a chat as an image is faster. If the image is too large, the app suggests sharing fewer messages at a time or copying the text',
+        'Database backups now run in the background. If you quit or import data while the app is preparing a restore, it cancels the restore and cleans up temporary files first',
+      ],
+    },
     '1.0.3': {
       title: 'Bot handoffs and follow-ups',
       others: [
@@ -139,6 +151,21 @@ export const releases: Strings['releases'] = {
     },
   },
   highlights: {
+    taskAvatars: {
+      title: 'See which bot is handling each task',
+      text: 'Bots now specify who will run a task when they start it. Look for the assigned bot’s avatar on the task card, on its island, in Activity and in the live task view. Tasks handed to a coding agent still show its logo.',
+      alt: 'Two task cards show Feedback’s orange cat sorting 23 reports and Release helper’s green rice ball checking merged pull requests',
+    },
+    longChats: {
+      title: 'Switch between long chats faster',
+      text: 'When you switch between long chats, recent messages load first. Chats and tasks also use less memory. As new messages arrive, the task result you’re reading stays open and keyboard focus stays in place.',
+      alt: 'A feedback table stays open above a new reply. It shows 12 reports of slow sync this week, up 7 from last week',
+    },
+    typedReplies: {
+      title: 'Keep unanswered questions open',
+      text: 'If two questions both offer “No”, typing just “No” leaves both open. Clarify in the same turn with “No screenshots in the notes” and the bot can close just that question. You can still decide whether to attach feedback to the report. Choose “Reopen options” to bring a closed question back.',
+      alt: 'The screenshot question has closed and offers “Reopen options”. The question about attaching feedback to the report is still waiting for an answer',
+    },
     flowChange: {
       title: 'Hand recurring work to another bot',
       text: 'Name the bot in chat and describe the change. Try “Update Release helper’s flow to include resolved issues in every set of release notes.” Review the changes to existing flows on desktop. If both bots need to update their flows, your approval saves both changes together.',

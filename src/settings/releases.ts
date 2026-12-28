@@ -47,6 +47,12 @@ import flowChangeEn from './releases/1.0.3/flow-change-en.webp'
 import flowChangeZh from './releases/1.0.3/flow-change-zh.webp'
 import followUpEn from './releases/1.0.3/follow-up-en.webp'
 import followUpZh from './releases/1.0.3/follow-up-zh.webp'
+import longChatsEn from './releases/1.0.4/long-chats-en.webp'
+import longChatsZh from './releases/1.0.4/long-chats-zh.webp'
+import taskAvatarsEn from './releases/1.0.4/task-avatars-en.webp'
+import taskAvatarsZh from './releases/1.0.4/task-avatars-zh.webp'
+import typedRepliesEn from './releases/1.0.4/typed-replies-en.webp'
+import typedRepliesZh from './releases/1.0.4/typed-replies-zh.webp'
 
 export type ReleaseMedia =
   | { kind: 'image'; src: string; alt: string }
@@ -70,6 +76,16 @@ const words = strings().releases
 
 /** Newest first; the first one is the version running now. */
 export const RELEASES: Release[] = [
+  {
+    version: '1.0.4',
+    date: '2026-12-28',
+    ...words.versions['1.0.4'],
+    highlights: [
+      image(words.highlights.taskAvatars, { zh: taskAvatarsZh, en: taskAvatarsEn }),
+      image(words.highlights.longChats, { zh: longChatsZh, en: longChatsEn }),
+      image(words.highlights.typedReplies, { zh: typedRepliesZh, en: typedRepliesEn }),
+    ],
+  },
   {
     version: '1.0.3',
     date: '2026-12-24',
