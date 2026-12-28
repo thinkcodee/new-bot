@@ -28,7 +28,7 @@ NEW_BOT_HOME=/tmp/new-bot-dev npm run app  # 换一个应用目录，开发数�
 
 从 Nengyong Bot 升级时，`electron/prepareHome.ts` 在打开数据库和启动例行任务前处理迁移。默认应用目录从 `~/.nengyongbot` 迁到 `~/.new-bot`，校验后原目录留在 `~/.new-bot.before-upgrade`。用户通过环境变量指定的应用目录和移到外部的数据目录在原位升级。新旧应用目录都有数据时由用户选择，不合并。
 
-迁移后 `~/.nengyongbot` 是一个标记文件，防止 beta.1–8 误建空库。只有 `electron/upgradeRecord.ts` 识别的内容才表示已迁移。产品名去掉空格后沿用原标记、应用目录、Electron profile 和加密身份。macOS 手动安装时，`electron/previousInstallation.ts` 识别同一安装目录中的旧应用，用户明确同意后重新核对再移到废纸篓。Dock 由用户管理。
+迁移后 `~/.nengyongbot` 是一个标记文件，防止 beta.1–8 误建空库。只有 `electron/upgradeRecord.ts` 识别的内容才表示已迁移。产品名去掉空格后沿用原标记、应用目录、Electron profile 和加密身份。macOS 的应用包和主程序沿用 `New Bot`（`MAC_INSTALL_NAME`），显示名为 `NewBot`（`APP_NAME`）。手动安装时，`electron/previousInstallation.ts` 识别同一安装目录中的旧应用，用户明确同意后重新核对再移到废纸篓。Dock 由用户管理。
 
 ## 技术选型
 

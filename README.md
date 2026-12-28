@@ -56,7 +56,9 @@ On a fresh install, the app walks you through setup. You can name the main bot, 
 
 If you might need to return to `1.0.3`, use **Settings → Data → Export…** before updating and keep the exported folder separate. NewBot upgrades the database on first launch. Version `1.0.3` can't open the upgraded database or restore backups made after the upgrade.
 
-If your installed app has a space in its name, update as usual. NewBot uses the same app folder, chats, accounts and backups. Leave any existing data folders in place, even if their names still contain the space. For a manual Mac install, quit the old app with ⌘Q and open `NewBot.app` from Applications. Check the path before agreeing to move the old copy to the Trash.
+We recommend updating from inside the app. NewBot uses the same app folder, chats, accounts and backups. Leave any existing data folders in place, even if their names still contain the space.
+
+On Mac, the window and menus say NewBot. The app keeps its original filename, `New Bot.app`. To update manually, quit the old app with ⌘Q. If your only copy in Applications is `NewBot.app` from `1.0.4`, rename it to `New Bot.app` first. Drag the app from the DMG into the same folder and choose Replace. If you have both copies, open the newly installed `New Bot.app` and check both paths in the prompt before deciding whether to move the old copy to the Trash.
 
 #### Upgrading from Nengyong Bot
 
