@@ -58,6 +58,7 @@ export function MessageList({ messages, receipts, initialPages, snapshot, hasHis
     <div className="pt-6" data-testid="messages">
       <MessagePages
         messages={messages}
+        isReady={hasHistory}
         scrollRef={rest.scrollRef}
         initialPages={initialPages}
         snapshot={snapshot}

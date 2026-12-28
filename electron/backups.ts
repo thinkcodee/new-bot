@@ -78,11 +78,13 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
     secrets = { ...secrets, dataKey: null }
   let progress: BackupProgress | null = null
   let running: Promise<void> | null = null
-  let isMovingOrRestoring = false
+  let restoring: PromiseWithResolvers<void> | undefined
+  let isMoving = false
   let progressShownAt = 0
   const hashes: HashCache = new Map()
   const stopping = new AbortController()
   const snapshot = createDatabaseSnapshot(path.join(dataDir, DATABASE_FILE))
+  const isBusy = () => stopping.signal.aborted || isMoving || Boolean(running || restoring)
 
   const localDir = () => settings.localDir ?? path.join(home, BACKUPS_DIR)
   const isPreviousKey = (keyFile: KeyFile) => settings.previousKeySalts?.includes(keyFile.salt) ?? false
@@ -180,8 +182,7 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
 
   /** Backs up `ids` unless a backup, move or restore is running; a backup already running is waited for instead. */
   function run(ids: string[]): Promise<void> {
-    if (running) return running
-    if (stopping.signal.aborted || isMovingOrRestoring || ids.length === 0) return Promise.resolve()
+    if (isBusy() || ids.length === 0) return running ?? Promise.resolve()
     running = backUp(ids).finally(() => {
       running = null
     })
@@ -271,7 +272,7 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
     const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
     const chosen = picked.canceled ? undefined : picked.filePaths[0]
     if (!chosen) return null
-    if (running || isMovingOrRestoring) throw new Error(words.errors.busy)
+    if (isBusy()) throw new Error(words.errors.busy)
     const previous = localDir()
     const parentDir = fs.realpathSync.native(chosen)
     const source = fs.lstatSync(previous, { throwIfNoEntry: false })
@@ -285,7 +286,7 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
     const target = path.join(chosen, words.folderName)
     const destination = path.join(parentDir, words.folderName)
     if (fs.lstatSync(destination, { throwIfNoEntry: false })) throw new Error(words.errors.folderExists(target))
-    isMovingOrRestoring = true
+    isMoving = true
     let staging: string | undefined
     try {
       staging = await fs.promises.mkdtemp(path.join(parentDir, '.moving-'))
@@ -300,7 +301,7 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
       if (staging) await fs.promises.rm(staging, { recursive: true, force: true }).catch(cleanupFailed)
       throw new Error(words.errors.moveFailed(messageOf(error)))
     } finally {
-      isMovingOrRestoring = false
+      isMoving = false
     }
     publish()
     return target
@@ -330,24 +331,33 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
   }
 
   async function restore(source: string, id: string) {
-    if (running || isMovingOrRestoring) throw new Error(strings().backup.errors.busy)
+    if (isBusy()) throw new Error(strings().backup.errors.busy)
     const place = placeOf(source)
-    isMovingOrRestoring = true
+    const { signal } = stopping
+    restoring = Promise.withResolvers<void>()
     let staging: string | undefined
     try {
       staging = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'new-bot-restore-'))
       showProgress({ kind: 'restore', step: 'download', percent: 0 }, true)
-      await restoreSnapshot(place, id, staging, (percent) =>
-        showProgress({ kind: 'restore', step: 'download', percent }),
+      await restoreSnapshot(
+        place,
+        id,
+        staging,
+        (percent) => showProgress({ kind: 'restore', step: 'download', percent }),
+        signal,
       )
+      signal.throwIfAborted()
       checkBackup(staging, dataDir)
       showProgress({ kind: 'restore', step: 'replace', percent: 100 }, true)
     } catch (error) {
       if (staging) await fs.promises.rm(staging, { recursive: true, force: true }).catch(cleanupFailed)
-      isMovingOrRestoring = false
       progress = null
       publish()
+      if (signal.aborted) return
       throw error
+    } finally {
+      restoring.resolve()
+      restoring = undefined
     }
     const sourceDir = staging
     await changeData(
@@ -406,11 +416,10 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, chan
 
   return {
     handlers,
-    // Wait through both temporary directories' cleanup, even if the worker hasn't started or has already exited.
     stop() {
       stopping.abort()
       snapshot.stop()
-      return running ?? undefined
+      return running ?? restoring?.promise
     },
     /** Checks a while after launch, then every hour, for places due their backup of the day. */
     start() {

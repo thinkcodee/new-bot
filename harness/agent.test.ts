@@ -589,6 +589,22 @@ describe('harness turn', () => {
     expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([3])
   })
 
+  it.each([2, 13])('keeps all %i questions open for a shared option without clarification', async (count) => {
+    const model = new MockLanguageModelV4({
+      doStream: [step('你说的是哪一件？')],
+      doGenerate: reviewResult(`[{"seq":${count},"evidence":"不用"}]`),
+    })
+    const { store, harness } = setup(model)
+    for (let seq = 1; seq <= count; seq++) {
+      const answers = seq === 1 || seq === count ? ['好', '不用'] : ['确认', '取消']
+      store.append('chief', { kind: 'tool', name: 'ask_user', output: { question: `做第${seq}件吗？`, answers } })
+    }
+    await harness.send('chief', ' 不用 ')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(model.doGenerateCalls).toHaveLength(0)
+    expect(store.decisionCount('chief')).toBe(count)
+  })
+
   it('reviews a shared option together with the words that identify its question in the same turn', async () => {
     const model = new MockLanguageModelV4({
       doStream: [step('那就不补日报。')],
@@ -754,7 +770,7 @@ describe('harness turn', () => {
 
   it('quotes a typed answer matching exactly one pending question and leaves the rest open', async () => {
     const model = new MockLanguageModelV4({
-      doStream: [step('收到'), step('收到'), step('收到')],
+      doStream: [step('收到'), step('收到')],
       doGenerate: reviewResult('[]'),
     })
     const { store, harness } = setup(model)
@@ -765,14 +781,12 @@ describe('harness turn', () => {
       store.append('chief', { kind: 'tool', name: 'ask_user', output: { question, answers: [option, '不用'] } })
     await harness.send('chief', '明天几点开会？')
     await vi.waitFor(() => expect(store.usageRuns(0)[0]?.input).toBe(2))
-    await harness.send('chief', '不用')
-    await vi.waitFor(() => expect(store.usageRuns(0).map(({ input }) => input)).toEqual([2, 2]))
     expect(store.decisionCount('chief')).toBe(2)
     await harness.send('chief', ' 换方案 ')
     const reply = store.history('chief').findLast((entry) => entry.kind === 'user')
     expect(reply).toMatchObject({ quote: { seq: 2, text: '换方案吗？' } })
     expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([1])
-    expect(model.doGenerateCalls).toHaveLength(2)
+    expect(model.doGenerateCalls).toHaveLength(1)
   })
 
   it('recovers a duty card from a text-only draft without ever showing the unsupported claim', async () => {
@@ -3088,7 +3102,15 @@ describe('background tasks', () => {
     expect(chatCalls(model)[2].prompt.slice(0, first.length)).toEqual(first)
   })
 
-  it.each([{}, { bot_id: 'secretary' }, { botID: 'secretary' }, { botId: '' }, { botId: '   ' }])(
+  it('requires botId in the start_task schema sent to the model', async () => {
+    const model = scriptedModel({ chat: [now('你好。')], task: [] })
+    const { harness } = setup(model)
+    await harness.send('chief', '你好')
+    const task = chatCalls(model)[0].tools?.find((tool) => tool.name === 'start_task')
+    expect(task).toMatchObject({ inputSchema: { required: expect.arrayContaining(['botId']) } })
+  })
+
+  it.each([{}, { bot_id: 'secretary' }, { botID: 'secretary' }, { botId: '' }, { botId: '   ' }, { botId: null }])(
     'does not start a task without an explicit botId (%j)',
     async (target) => {
       const input = { title: '查日程', brief: '让秘书查明天的日程', ...target }

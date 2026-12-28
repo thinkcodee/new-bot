@@ -12,14 +12,16 @@ interface Props {
   snapshot?: RefObject<ReadonlyMap<number, number>>
   initialPages?: ReadonlyMap<number, number>
   target?: number
+  isReady?: boolean
   children: (message: Message, index: number, atTail: boolean) => ReactNode
 }
 
-export function MessagePages({ messages, scrollRef, initialPages, snapshot, target, children }: Props) {
+export function MessagePages({ messages, scrollRef, initialPages, snapshot, target, isReady, children }: Props) {
   const count = Math.ceil(messages.length / PAGE_SIZE)
   const focused = target === undefined ? -1 : messages.findIndex((message) => containsMessage(message, target))
   const { list, ranges } = usePageWindow({
     scroll: scrollRef,
+    isReady,
     count,
     tail: TAIL_PAGES,
     estimate: PAGE_SIZE * ESTIMATED_ROW_PX,

@@ -201,19 +201,23 @@ export async function restoreSnapshot(
   id: string,
   toDir: string,
   onProgress: (percent: number) => void,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted()
   const manifest = await readManifest(place, id)
   const total = manifest.files.reduce((sum, file) => sum + file.bytes, 0) || 1
   let done = 0
   const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'new-bot-blob-'))
   try {
     for (const file of manifest.files) {
+      signal?.throwIfAborted()
       const encoded = path.join(workDir, 'blob')
       const decoded = path.join(workDir, 'decoded')
       const target = path.join(toDir, file.path === LEGACY_DATABASE_FILE ? DATABASE_FILE : file.path)
       await place.store.download(`blobs/${place.codec.blobName(file.hash)}`, encoded)
-      await place.codec.decode(encoded, decoded)
-      if ((await fileHash(decoded)) !== file.hash) throw new Error(strings().backup.errors.damaged(file.path))
+      signal?.throwIfAborted()
+      await place.codec.decode(encoded, decoded, signal)
+      if ((await fileHash(decoded, signal)) !== file.hash) throw new Error(strings().backup.errors.damaged(file.path))
       await fs.promises.mkdir(path.dirname(target), { recursive: true })
       await fs.promises.copyFile(decoded, target, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE)
       done += file.bytes

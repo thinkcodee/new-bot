@@ -56,16 +56,24 @@ function computer(note: string, stopTasks: () => Promise<boolean> | undefined = 
   store.append('chief', { kind: 'user', text: note })
   fs.writeFileSync(path.join(dataDir, LIBRARY_DIR, 'note.md'), note)
   const restart = vi.fn()
-  const reopen = () =>
-    createBackups({
+  const reopen = () => {
+    const shutdown = createShutdown({
+      closeAccess: () => {},
+      stopBackup: (): Promise<void> | undefined => backups.stop(),
+      stopTasks,
+      restart,
+    })
+    const backups = createBackups({
       home,
       dataDir,
       appDir: path.join(home, 'app'),
       store,
       emit: () => {},
       window: () => null,
-      changeData: createShutdown({ closeAccess: () => {}, stopTasks, restart }).changeData,
+      changeData: shutdown.changeData,
     })
+    return { ...backups, ...shutdown }
+  }
   return { home, dataDir, store, restart, reopen, handlers: reopen().handlers }
 }
 
@@ -379,6 +387,43 @@ it('restores the day picked from this computer, keeping the current data beside 
   expect(restart).toHaveBeenCalled()
   expect(fs.readFileSync(path.join(dataDir, LIBRARY_DIR, 'note.md'), 'utf8')).toBe('备份时的周报')
   expect(fs.readdirSync(path.dirname(dataDir)).some((name) => name.startsWith('data.before-import-'))).toBe(true)
+})
+
+it.each(['quit', 'import'])('cancels a restore and removes both plaintext copies before %s', async (action) => {
+  const { home, store, restart, reopen } = computer('before backup')
+  const { handlers, onQuit, changeData } = reopen()
+  await handlers.runBackup()
+  const [snapshot] = await handlers.backupSnapshots(LOCAL_BACKUP)
+  store.append('chief', { kind: 'user', text: 'after backup' })
+  const temporary = fs.mkdtempSync(path.join(home, 'temporary-'))
+  vi.spyOn(os, 'tmpdir').mockReturnValue(temporary)
+  const copied = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const copy = fs.promises.copyFile
+  const copies = vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (source, target, flags) => {
+    await copy(source, target, flags)
+    if (path.basename(String(target)) !== DATABASE_FILE) return
+    copied.resolve()
+    await resume.promise
+  })
+  const finish = vi.fn(() => fs.readdirSync(temporary))
+  const preventDefault = vi.fn()
+  if (action === 'quit') vi.mocked(app.quit).mockImplementationOnce(finish)
+  const restoring = handlers.restoreBackup(LOCAL_BACKUP, snapshot.id)
+  await copied.promise
+  expect(fs.readdirSync(temporary, { recursive: true }).map((file) => path.basename(String(file)))).toEqual(
+    expect.arrayContaining([DATABASE_FILE, 'decoded']),
+  )
+  const pending = action === 'quit' ? onQuit({ preventDefault }) : changeData('import', finish)
+  resume.resolve()
+  await Promise.all([restoring, pending])
+  if (action === 'quit') expect(preventDefault).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(finish).toHaveReturnedWith([]))
+  expect(restart).toHaveBeenCalledTimes(action === 'quit' ? 0 : 1)
+  expect(copies).toHaveBeenCalledTimes(2)
+  expect(store.history('chief').at(-1)).toMatchObject({ text: 'after backup' })
+  await expect(handlers.restoreBackup(LOCAL_BACKUP, snapshot.id)).rejects.toThrow(strings().backup.errors.busy)
+  store.close()
 })
 
 it('lets the old command finish saving before replacing the library', async () => {

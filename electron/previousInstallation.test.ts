@@ -61,7 +61,7 @@ afterEach(() => {
 })
 
 it('offers only the verified old app next to this installation and waits for confirmation', async () => {
-  const offer = await findPreviousInstallation()
+  const offer = await findPreviousInstallation(root)
   expect(offer?.path).toBe(previous)
   expect(shell.trashItem).not.toHaveBeenCalled()
   expect(run).toHaveBeenCalledWith(
@@ -82,13 +82,34 @@ it('offers only the verified old app next to this installation and waits for con
 it('supports a pair of local ad hoc builds', async () => {
   previousSigner = 'Signature=adhoc\nTeamIdentifier=not set'
   currentSigner = previousSigner
-  expect((await findPreviousInstallation())?.path).toBe(previous)
+  expect((await findPreviousInstallation(root))?.path).toBe(previous)
+})
+
+it('honors a pre-upgrade keep choice only for the beta app it referred to', async () => {
+  fs.writeFileSync(path.join(root, 'keep-previous-app'), '')
+  expect(await findPreviousInstallation(root)).toBeNull()
+  const spaced = path.join(root, 'Applications', 'New Bot.app')
+  bundleAt(spaced, 'New Bot')
+  expect((await findPreviousInstallation(root))?.path).toBe(spaced)
+})
+
+it('remembers each verified app independently when both previous names are installed', async () => {
+  const spaced = path.join(root, 'Applications', 'New Bot.app')
+  bundleAt(spaced, 'New Bot')
+  const first = await findPreviousInstallation(root)
+  expect(first?.path).toBe(spaced)
+  first?.keep()
+  const second = await findPreviousInstallation(root)
+  expect(second?.path).toBe(previous)
+  second?.keep()
+  expect(await findPreviousInstallation(root)).toBeNull()
+  expect(shell.trashItem).not.toHaveBeenCalled()
 })
 
 it('checks the spaced bundle name and executable when upgrading from New Bot', async () => {
   previous = path.join(root, 'Applications', 'New Bot.app')
   bundleAt(previous, 'New Bot')
-  const offer = await findPreviousInstallation()
+  const offer = await findPreviousInstallation(root)
   expect(offer?.path).toBe(previous)
   expect(run).toHaveBeenCalledWith(
     '/usr/bin/codesign',
@@ -105,40 +126,40 @@ it('checks the spaced bundle name and executable when upgrading from New Bot', a
 
 it('does not offer an app signed by a different team', async () => {
   previousSigner = 'TeamIdentifier=B123456789'
-  expect(await findPreviousInstallation()).toBeNull()
+  expect(await findPreviousInstallation(root)).toBeNull()
 })
 
 it('leaves a bundle with an invalid seal or user files alone', async () => {
   verified = false
-  expect(await findPreviousInstallation()).toBeNull()
+  expect(await findPreviousInstallation(root)).toBeNull()
 })
 
 it('ignores an app on a mounted disk or in Downloads', async () => {
   vi.mocked(app.getPath).mockReturnValue(executable(path.join(root, 'Downloads', 'NewBot.app'), 'NewBot'))
-  expect(await findPreviousInstallation()).toBeNull()
+  expect(await findPreviousInstallation(root)).toBeNull()
   expect(run).not.toHaveBeenCalled()
 })
 
 it('ignores another copy that retained the former bundle name', async () => {
   vi.mocked(app.getPath).mockReturnValue(executable(previous, 'NewBot'))
-  expect(await findPreviousInstallation()).toBeNull()
+  expect(await findPreviousInstallation(root)).toBeNull()
 })
 
 it('never follows an application symlink', async () => {
   fs.renameSync(previous, previous + '.real')
   fs.symlinkSync(previous + '.real', previous, 'junction')
-  expect(await findPreviousInstallation()).toBeNull()
+  expect(await findPreviousInstallation(root)).toBeNull()
 })
 
 it('never follows a symlink to another executable', async () => {
   const dir = path.join(previous, 'Contents', 'MacOS')
   fs.renameSync(dir, dir + '.real')
   fs.symlinkSync(dir + '.real', dir, 'junction')
-  expect(await findPreviousInstallation()).toBeNull()
+  expect(await findPreviousInstallation(root)).toBeNull()
 })
 
 it('rejects a different app placed at the same path after the prompt opened', async () => {
-  const offer = await findPreviousInstallation()
+  const offer = await findPreviousInstallation(root)
   fs.renameSync(previous, previous + '.real')
   bundleAt(previous, 'Nengyong Bot')
   await expect(offer?.trash()).rejects.toThrow()
@@ -146,14 +167,14 @@ it('rejects a different app placed at the same path after the prompt opened', as
 })
 
 it('checks the seal again at confirmation', async () => {
-  const offer = await findPreviousInstallation()
+  const offer = await findPreviousInstallation(root)
   verified = false
   await expect(offer?.trash()).rejects.toThrow()
   expect(shell.trashItem).not.toHaveBeenCalled()
 })
 
 it('leaves the previous app in place if it is running at confirmation', async () => {
-  const offer = await findPreviousInstallation()
+  const offer = await findPreviousInstallation(root)
   running = executable(previous, 'Nengyong Bot')
   await expect(offer?.trash()).rejects.toThrow()
   expect(shell.trashItem).not.toHaveBeenCalled()
@@ -176,7 +197,7 @@ it('does not claim the previous app is running when a process check fails', asyn
 it('skips process and installation checks off macOS', async () => {
   vi.spyOn(os, 'platform').mockReturnValue('linux')
   expect(await runningPreviousName()).toBeUndefined()
-  expect(await findPreviousInstallation()).toBeNull()
+  expect(await findPreviousInstallation(root)).toBeNull()
   expect(run).not.toHaveBeenCalled()
 })
 
@@ -200,7 +221,7 @@ it.runIf(process.platform === 'darwin')(
       )
       await execute('/usr/bin/codesign', ['--force', '--sign', '-', bundle])
     }
-    const offer = await findPreviousInstallation()
+    const offer = await findPreviousInstallation(root)
     expect(offer?.path).toBe(previous)
     fs.writeFileSync(path.join(previous, 'Contents', 'MacOS', 'nengyongbot.db'), 'work')
     await expect(offer?.trash()).rejects.toThrow()

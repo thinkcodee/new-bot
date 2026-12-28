@@ -82,6 +82,7 @@ export function chatTools({
       throw new Error('本轮对话开始后这个流程有了新版本。请结束这一轮，下轮读到最新流程后再改。')
   }
   const started: string[] = []
+  const missingTaskBot = `未创建任务。必须填写 botId。请核对执行者后重试，派给其他 Bot 填对方的 id，自己执行才填「${botId}」。`
   function activeTask(taskId: string) {
     const task = store.task(taskId)
     if (
@@ -322,8 +323,9 @@ export function chatTools({
           .max(4000)
           .describe('任务看不到这段聊天：写清目标、已知信息（附相关 ref）、约束、产出形式'),
         botId: z
-          .string()
-          .optional()
+          .string(missingTaskBot)
+          .trim()
+          .min(1, missingTaskBot)
           .describe(`执行任务的 Bot 的 id，每次必填。派给其他 Bot 填对方的 id，自己执行填「${botId}」。`),
         flowId: OptionalId.describe('按你的流程做时填流程 id，botId 填自己的 id。'),
         miniAppId: OptionalId.describe(
@@ -332,10 +334,6 @@ export function chatTools({
         model: MODEL_INPUT,
       }),
       execute: async ({ title, brief, botId: runAs, flowId, miniAppId, model }) => {
-        if (!runAs?.trim())
-          throw new Error(
-            `未创建任务。必须填写 botId。请核对执行者后重试，派给其他 Bot 填对方的 id，自己执行才填「${botId}」。`,
-          )
         if (!store.get().roster.includes(runAs)) throw new Error(`没有 id 为 ${runAs} 的 Bot`)
         if (intent?.blocksTask(runAs, brief)) throw new Error(intent.reminder)
         if (flowId && runAs !== botId)

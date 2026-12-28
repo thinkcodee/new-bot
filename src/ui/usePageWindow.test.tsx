@@ -9,9 +9,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function Transcript({ count }: { count: number }) {
+function Transcript({ count, target = -1 }: { count: number; target?: number }) {
   const scroll = useRef<HTMLDivElement>(null)
-  const { list, ranges } = usePageWindow({ scroll, count, tail: 2, estimate: 2000, target: -1 })
+  const { list, ranges } = usePageWindow({ scroll, count, tail: 2, estimate: 2000, target })
   return (
     <div ref={scroll} role="log">
       <div ref={list}>
@@ -39,7 +39,7 @@ function readTranscript() {
       return { observe() {}, disconnect() {} }
     }),
   )
-  render(<Transcript count={2000} />)
+  const { rerender } = render(<Transcript count={2000} />)
   const viewport = screen.getByRole('log')
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function bounds(this: Element) {
     if (this === viewport) return new DOMRect(0, 0, 500, 600)
@@ -48,14 +48,15 @@ function readTranscript() {
     const end = Number(this.getAttribute('data-end'))
     return new DOMRect(0, start * 2000 - viewport.scrollTop, 500, (end - start) * 2000)
   })
-  return (page: number) => {
+  const jump = (page: number) => {
     viewport.scrollTop = (page - 1) * 2000 + 1000
     act(() => visible())
   }
+  return { jump, search: (page: number) => rerender(<Transcript count={2000} target={page - 1} />) }
 }
 
 it('loads a page in the middle of a large gap, recycles it and keeps the last messages available', () => {
-  const jump = readTranscript()
+  const { jump } = readTranscript()
   expect(screen.getAllByRole('button')).toHaveLength(2)
   jump(900)
   expect(screen.getByRole('button', { name: '900' })).toBeInTheDocument()
@@ -66,7 +67,7 @@ it('loads a page in the middle of a large gap, recycles it and keeps the last me
 })
 
 it('keeps an offscreen control with keyboard focus until focus moves away', () => {
-  const jump = readTranscript()
+  const { jump } = readTranscript()
   jump(5)
   const first = screen.getByRole('button', { name: '5' })
   first.focus()
@@ -78,7 +79,7 @@ it('keeps an offscreen control with keyboard focus until focus moves away', () =
 })
 
 it('keeps expanded reports mounted while the reader scrolls away', () => {
-  const jump = readTranscript()
+  const { jump } = readTranscript()
   jump(5)
   const report = screen.getByRole('button', { name: '5' })
   report.setAttribute('aria-expanded', 'true')
@@ -89,8 +90,24 @@ it('keeps expanded reports mounted while the reader scrolls away', () => {
   expect(report).not.toBeInTheDocument()
 })
 
+it('keeps a report opened in a previously measured page until it closes after the next search', () => {
+  const { jump, search } = readTranscript()
+  jump(5)
+  jump(70)
+  expect(screen.queryByRole('button', { name: '5' })).not.toBeInTheDocument()
+  search(5)
+  const report = screen.getByRole('button', { name: '5' })
+  report.setAttribute('aria-expanded', 'true')
+  search(900)
+  jump(900)
+  expect(report).toBeInTheDocument()
+  report.setAttribute('aria-expanded', 'false')
+  jump(1200)
+  expect(report).not.toBeInTheDocument()
+})
+
 it('anchors the chat to its own page even when an open report contains the same page number', () => {
-  const jump = readTranscript()
+  const { jump } = readTranscript()
   jump(1)
   screen.getByRole('button', { name: '1' }).focus()
   jump(900)

@@ -10,29 +10,36 @@ interface Options {
   tail: number
   estimate: number
   target: number
+  isReady?: boolean
   initial?: Pages
   snapshot?: RefObject<Pages>
 }
 
 /** Zero means mounted. Adjacent placeholders share a single element, including pages already measured. */
-export function usePageWindow({ scroll, count, tail, estimate, target, initial, snapshot }: Options) {
+export function usePageWindow({ scroll, count, tail, estimate, target, initial, snapshot, isReady = true }: Options) {
   const list = useRef<HTMLDivElement>(null)
   const [pages, setPages] = useState<Pages>(() => initial ?? new Map())
   const anchor = useRef<{ index: number; top: number } | null>(null)
-  const canObserve = typeof IntersectionObserver !== 'undefined'
+  const canObserve = isReady && typeof IntersectionObserver !== 'undefined'
+  let mounted: Map<number, number> | undefined
   const ranges: Range[] = []
   for (let index = 0; index < count; index++) {
-    const pinned = !canObserve || index >= count - tail || index === target
-    const height = pinned ? 0 : (pages.get(index) ?? estimate)
+    const isPinned = index >= count - tail || index === target
+    if (canObserve && isPinned && pages.get(index) !== 0) {
+      mounted ??= new Map(pages)
+      mounted.set(index, 0)
+    }
+    const height = !canObserve || isPinned ? 0 : (pages.get(index) ?? estimate)
     const previous = ranges.at(-1)
     if (height && previous?.height) {
       previous.height += height
       previous.end++
     } else ranges.push({ start: index, end: index + 1, height })
   }
+  if (mounted) setPages(mounted)
 
   useLayoutEffect(() => {
-    if (snapshot) snapshot.current = target < 0 ? pages : new Map(pages).set(target, 0)
+    if (snapshot) snapshot.current = pages
     // Keep the first visible page still as estimates above it give way to measured heights.
     const position = anchor.current
     anchor.current = null
@@ -41,7 +48,7 @@ export function usePageWindow({ scroll, count, tail, estimate, target, initial, 
     if (!page) return
     const shift = page.getBoundingClientRect().top - position.top
     if (shift) scroll.current.scrollTop += shift
-  }, [pages, scroll, snapshot, target])
+  }, [pages, scroll, snapshot])
 
   useEffect(() => {
     const viewport = scroll.current
@@ -66,7 +73,7 @@ export function usePageWindow({ scroll, count, tail, estimate, target, initial, 
           let offset = rect.top
           for (let index = start; index < end && offset <= bottom + OVERSCAN_PX; index++) {
             const height = child.childElementCount ? rect.height : (pages.get(index) ?? estimate)
-            if (offset + height >= top - OVERSCAN_PX && index < count - tail && index !== target) next.set(index, 0)
+            if (offset + height >= top - OVERSCAN_PX) next.set(index, 0)
             if (!position && offset + height > top) position = { index, top: offset }
             offset += height
           }

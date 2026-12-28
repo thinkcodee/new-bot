@@ -18,7 +18,12 @@ vi.mock('electron', () => ({
 }))
 vi.mock('./previousInstallation', () => ({ findPreviousInstallation: vi.fn() }))
 
-const installation = { name: 'Nengyong Bot', path: '/Applications/Nengyong Bot.app', trash: vi.fn() } as const
+const installation = {
+  name: 'Nengyong Bot',
+  path: '/Applications/Nengyong Bot.app',
+  keep: vi.fn(),
+  trash: vi.fn(),
+} as const
 let root: string
 let home: string
 let previous: string
@@ -44,10 +49,11 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-it('shows the exact old app and Dock instructions once, with keeping it as the default', async () => {
+it('shows the exact old app and Dock instructions and remembers the default keep choice', async () => {
   vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false })
   await offer()
-  await offer()
+  expect(findPreviousInstallation).toHaveBeenCalledWith(home)
+  expect(installation.keep).toHaveBeenCalledOnce()
   expect(dialog.showMessageBox).toHaveBeenCalledOnce()
   expect(dialog.showMessageBox).toHaveBeenCalledWith(
     window,
@@ -68,6 +74,7 @@ it('only moves the verified bundle when explicitly requested', async () => {
   vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 1, checkboxChecked: false })
   await offer()
   expect(installation.trash).toHaveBeenCalledOnce()
+  expect(installation.keep).not.toHaveBeenCalled()
   expect(fs.statSync(previous).isFile()).toBe(true)
   expect(dialog.showErrorBox).not.toHaveBeenCalled()
 })

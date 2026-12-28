@@ -17,7 +17,12 @@ afterEach(() => {
 // jsdom loads no Tailwind: the box needs its line height to tell one line from several
 document.head.insertAdjacentHTML('beforeend', '<style>[role="textbox"] { line-height: 24px }</style>')
 
-function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: number; query?: string; nonce: number }) {
+function renderChat(
+  entries: Entry[],
+  queued: string[] = [],
+  focus?: { seq: number; query?: string; nonce: number },
+  hasHistory = true,
+) {
   const drafts = createDrafts()
   const streamedReplies = createStreamedReplies()
   const onSend = vi.fn(() => true)
@@ -58,7 +63,7 @@ function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: numb
     </NavigationContext>
   )
   const initial = { ...EMPTY_THREAD, entries, queued, hasHistory: true }
-  const { rerender } = render(view(initial, MAIN_BOT))
+  const { rerender } = render(view({ ...initial, hasHistory }, MAIN_BOT))
   return {
     user: userEvent.setup(),
     drafts,
@@ -97,6 +102,25 @@ it('opens a long chat at its tail and can jump straight to an unmounted search h
   expect(screen.getByText('第 1 条')).toBeInTheDocument()
   update(transcript, [], MAIN_BOT, { seq: 56, nonce: 2 })
   expect(screen.getByText('第 56 条')).toBeInTheDocument()
+})
+
+it('keeps keyboard focus on the first message as a 33rd message starts a new page', () => {
+  mockViewport()
+  const { update } = renderChat(transcript.slice(0, 32))
+  const first = screen.getAllByRole('button', { name: '更多' })[0]
+  first.focus()
+  update(transcript.slice(0, 33))
+  expect(first).toHaveFocus()
+  expect(screen.getByText('第 33 条')).toBeInTheDocument()
+})
+
+it('does not treat preview pages as the beginning of the full history', () => {
+  mockViewport()
+  const { update } = renderChat(transcript.slice(-32), [], undefined, false)
+  expect(screen.getByText('第 120 条')).toBeInTheDocument()
+  update(transcript)
+  expect(screen.queryByText('第 1 条')).not.toBeInTheDocument()
+  expect(screen.getByText('第 120 条')).toBeInTheDocument()
 })
 
 it('selects and deletes the full transcript even when only a window is mounted', async () => {
