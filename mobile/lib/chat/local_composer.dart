@@ -20,10 +20,15 @@ class LocalComposer extends StatelessWidget {
 
   static String? notice(PhoneRuntime runtime, Bot bot, Strings strings) {
     final failure = runtime.failureBot == bot.id ? runtime.failure : null;
+    final hasNewDraft =
+        failure != null && runtime.phone.thread(bot).draft != runtime.sending;
     return switch (failure) {
+      LocalFailure.cloud when hasNewDraft => strings.localFailedWithDraft,
       LocalFailure.cloud => strings.cloudError,
       LocalFailure.noModel => strings.chooseBeforeSending,
       LocalFailure.tooLong => strings.localLong,
+      LocalFailure.interrupted when hasNewDraft =>
+        strings.localStoppedWithDraft,
       LocalFailure.interrupted => strings.localStopped,
       LocalFailure.storage => strings.localError,
       null => runtime.active != null ? strings.localBusy : null,

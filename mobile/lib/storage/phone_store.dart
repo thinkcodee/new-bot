@@ -360,6 +360,7 @@ final class PhoneStore {
     String id,
     String input,
     String reply, {
+    String nextDraft = '',
     bool task = false,
     int? sentAt,
     String? model,
@@ -376,7 +377,8 @@ final class PhoneStore {
         ''',
         [maxMarker(0), id, input, sentAt, id, reply, task ? 1 : 0, model],
       );
-      _database.execute("UPDATE bots SET draft='' WHERE id=? AND draft=?", [
+      _database.execute('UPDATE bots SET draft=? WHERE id=? AND draft=?', [
+        nextDraft,
         id,
         input,
       ]);

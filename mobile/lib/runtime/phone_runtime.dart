@@ -232,6 +232,7 @@ final class PhoneRuntime extends ChangeNotifier {
     }
     if (prompt.length > 12000) return _failed(id, LocalFailure.tooLong);
     sending = input;
+    thread.draft = '';
     shortTask = task;
     _destination = destination;
     active = id;
@@ -275,6 +276,7 @@ final class PhoneRuntime extends ChangeNotifier {
           id,
           input,
           partial,
+          nextDraft: thread.draft,
           task: task,
           sentAt: sentAt,
           model: model,
@@ -282,7 +284,7 @@ final class PhoneRuntime extends ChangeNotifier {
         if (image != null && store.option('image/$id') == image) {
           store.setOption('image/$id', '');
         }
-        thread.load(thread.draft == input ? '' : thread.draft, [
+        thread.load(thread.draft, [
           ...thread.history,
           ...store.history(id, limit: 2),
         ]);
@@ -291,8 +293,7 @@ final class PhoneRuntime extends ChangeNotifier {
       }
     } on Object catch (error) {
       if (_generation == generation) {
-        _recover(id);
-        _failed(id, error is LocalFailure ? error : LocalFailure.cloud);
+        _recover(id, error is LocalFailure ? error : LocalFailure.cloud);
       }
     } finally {
       if (_generation == generation) {
@@ -305,26 +306,34 @@ final class PhoneRuntime extends ChangeNotifier {
     }
   }
 
-  void _recover(String id) {
+  void _recover(String id, LocalFailure issue) {
+    final thread = phone.thread(Bot(id, ''));
     try {
-      if (partial.isNotEmpty) store.keep(id, partial, kind: 'unfinished');
-      if (phone.thread(Bot(id, '')).draft != sending) store.keep(id, sending);
+      if (thread.draft.isEmpty) {
+        thread.draft = sending;
+        store.draft(id, sending);
+      } else if (thread.draft != sending) {
+        store.keep(id, sending);
+      }
+      if (partial.trim().isNotEmpty) {
+        store.keep(id, partial, kind: 'unfinished');
+      }
     } on Exception {
-      _failed(id, LocalFailure.storage);
+      issue = LocalFailure.storage;
     }
+    partial = '';
+    _failed(id, issue);
   }
 
   void stop() {
     final id = active;
     if (id == null) return;
-    _recover(id);
     _online?.cancel();
     _online = null;
     unawaited(_generation?.cancel());
     _generation = null;
     active = null;
-    partial = '';
-    _failed(id, LocalFailure.interrupted);
+    _recover(id, LocalFailure.interrupted);
   }
 
   @override

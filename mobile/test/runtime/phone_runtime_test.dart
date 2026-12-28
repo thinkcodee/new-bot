@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:new_bot_mobile/chat/materials.dart';
+import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
@@ -35,11 +37,14 @@ void main() {
       expect(store.bots.first.draft, 'A');
     },
   );
-  test('Only a complete response commits the original turn and clears its matching draft', () async {
+  test('Starting a short task clears the composer before the reply and only commits a complete turn', () async {
     client = await connectService(runtime, stream: () => stream.stream);
     runtime.edit('secretary', 'private');
     store.saveBot(id: 'chief', name: 'First', duty: 'organize', memory: 'blue');
     final turn = runtime.send('chief', task: true);
+    expect(runtime.phone.thread(Bot.chief).draft, isEmpty);
+    expect(runtime.phone.thread(Bot.secretary).draft, 'private');
+    expect(store.bots.first.draft, 'A');
     stream.add('one');
     await Future<void>.delayed(Duration.zero);
     expect(runtime.partial, 'one');
@@ -59,6 +64,40 @@ void main() {
     await runtime.models.disconnect(runtime.models.accounts.single);
     expect(store.history('chief').last.model, 'test-model');
     expect(store.bots.first.draft, 'next');
+  });
+  test('Re-entering the same text during generation keeps it as the next draft after restart', () async {
+    client = await connectService(runtime, stream: () => stream.stream);
+    final turn = runtime.send('chief');
+    runtime.edit('chief', 'A');
+    stream.add('Answer');
+    unawaited(stream.close());
+    await turn;
+    expect(runtime.phone.thread(Bot.chief).draft, 'A');
+    runtime.dispose();
+    runtime = PhoneRuntime(store);
+    expect(runtime.phone.thread(Bot.chief).draft, 'A');
+    expect(store.history('chief'), hasLength(2));
+  });
+  test('Adding material during generation starts a fresh draft and stopping preserves both texts', () async {
+    client = await connectService(runtime, stream: () => stream.stream);
+    final turn = runtime.send('chief');
+    appendDraft(runtime, 'chief', 'New material');
+    runtime.stop();
+    await turn;
+    expect(runtime.phone.thread(Bot.chief).draft, 'New material');
+    expect(store.bots.first.draft, 'New material');
+    expect(store.notes('chief').single.body, 'A');
+  });
+  test('Stopping with an empty composer restores the original draft without an extra note', () async {
+    client = await connectService(runtime, stream: () => stream.stream);
+    final turn = runtime.send('chief');
+    runtime.edit('chief', 'temporary');
+    runtime.edit('chief', '');
+    runtime.stop();
+    await turn;
+    expect(runtime.phone.thread(Bot.chief).draft, 'A');
+    expect(store.bots.first.draft, 'A');
+    expect(store.notes('chief'), isEmpty);
   });
   test(
     'Revocation cancels generation and suppresses stale output and retries',
@@ -105,6 +144,8 @@ void main() {
       await turn;
       expect(getPrompts(), hasLength(1));
       expect(runtime.failure, isNotNull);
+      expect(runtime.phone.thread(Bot.chief).draft, 'A');
+      expect(store.notes('chief'), isEmpty);
       expect(store.bots.first.draft, 'A');
     },
   );

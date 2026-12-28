@@ -76,6 +76,8 @@
   "localBusy": "Generating…",
   "localLong": "Shorten the input. No other model was used.",
   "localStopped": "Stopped. Your input is still in the draft.",
+  "localStoppedWithDraft": "Stopped. Your new draft is intact. The original message is in this bot’s library.",
+  "localFailedWithDraft": "The reply failed. Your new draft is intact. The original message is in this bot’s library. Check your network and model settings.",
   "localError": "Could not save. Check available storage and retry.",
   "openFailed": "The local database could not be opened. The original was kept. Unlock the phone, check storage and retry. If migration failed, reopen the original with the previous version.",
   "updatePhone": "This database requires a newer app. The original has been kept.",

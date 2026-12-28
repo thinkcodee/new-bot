@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
+import 'package:new_bot_mobile/devices/device.dart';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
@@ -14,9 +15,7 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 
 void appendDraft(PhoneRuntime runtime, String id, String value) {
-  final existing = runtime.store.bots
-      .singleWhere((item) => item.id == id)
-      .draft;
+  final existing = runtime.phone.thread(Bot(id, '')).draft;
   runtime.edit(id, [if (existing.isNotEmpty) existing, value].join('\n'));
   runtime.refresh(id);
 }
