@@ -46,6 +46,7 @@ export const chat = {
     copiedLine: (who: string, text: string) => `${who}：${text}`,
     me: '我',
     attachment: '（附件）',
+    loadEarlier: '加载更早的消息',
     replyPlaceholder: '回复…',
     messagePlaceholder: (name: string) => `跟 ${name} 说点什么`,
     wakePlaceholder: '发一句话叫醒它…',

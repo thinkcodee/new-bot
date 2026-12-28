@@ -133,9 +133,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
       const chat = harness.thread(id)
       notices.onEntry(id, bot.id, entry, before, preferences.isDebug, asleepOf(id, chat, entry.at), chat)
     },
-    onTrace: (id, trace, before) => {
-      if (preferences.isDebug) notices.onTrace(id, bot.id, trace, before)
-    },
+    onTrace: (id, trace, before) => preferences.isDebug && notices.onTrace(id, bot.id, trace, before),
     onBusy: activity.onBusy,
     onOpenBot: openBot,
     onRoutines: (_id, routineIds, before) => {
@@ -161,7 +159,6 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     panelNav.changeTab(tab)
   }
   const mainBot = bots.find((candidate) => candidate.id === MAIN_BOT_ID) ?? bot
-  const taskBot = bots.find((candidate) => candidate.id === guide.taskBotId) ?? mainBot
   const coach = guide.active
     ? coachOf({
         task: guide.active,
@@ -171,7 +168,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
         panelTab: panelNav.tab,
         seenTabs: guide.guide.seenTabs,
         mainBot,
-        taskBot,
+        taskBot: bots.find((candidate) => candidate.id === guide.taskBotId) ?? mainBot,
       })
     : []
   const guideTabs = guide.isOn && bot.id === MAIN_BOT_ID && (
@@ -267,6 +264,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                   />
                 ) : (
                   <ChatView
+                    onLoadEarlier={harness.loadEarlier}
                     header={guideTabs}
                     bot={bot}
                     sidebar={sidebar}
@@ -290,6 +288,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                     drafts={drafts}
                     island={(decisions) => (
                       <BotIsland
+                        onLoadEarlier={harness.loadEarlier}
                         bot={bot}
                         bots={bots}
                         entries={thread.entries}

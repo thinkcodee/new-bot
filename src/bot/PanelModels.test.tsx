@@ -236,3 +236,18 @@ it('returns focus to the row when the menu is dismissed by keyboard', async () =
   expect(row).toHaveAttribute('aria-expanded', 'false')
   expect(bridge.setBotModel).not.toHaveBeenCalled()
 })
+
+it('keeps a fallback warning across a page without any replies until the model answers again', () => {
+  const models = { main, chat: selected, tasks: null }
+  const lastFallback = { model: 'last-main', fallbackFrom: 'kimi' }
+  const { rerender } = render(<PanelModels models={models} entries={[]} lastFallback={lastFallback} />)
+  expect(screen.getByText('上次连不上，用了主模型 last-main')).toBeInTheDocument()
+  rerender(
+    <PanelModels
+      models={models}
+      entries={[{ kind: 'bot', seq: 100, at: 100, text: 'ok' }]}
+      lastFallback={lastFallback}
+    />,
+  )
+  expect(screen.queryByText(/上次连不上/)).not.toBeInTheDocument()
+})

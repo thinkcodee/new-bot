@@ -1,4 +1,13 @@
-import type { Activity, Entry, HarnessEvent, PanelData, Preview, TasksAndRoutines, TaskView } from '../shared/bridge'
+import type {
+  Activity,
+  Entry,
+  HarnessEvent,
+  HistoryPage,
+  PanelData,
+  Preview,
+  TasksAndRoutines,
+  TaskView,
+} from '../shared/bridge'
 import { isUnfinished } from '../shared/bridge'
 import type { Trace } from '../shared/debug'
 import { dutyOf } from '../shared/duty'
@@ -18,7 +27,11 @@ export type Threads = Record<string, Thread>
 
 export interface Thread {
   entries: Entry[]
-  hasHistory: boolean
+  historyError?: string
+  hasHistory: boolean // the latest page is ready
+  beforeSeq?: number // exclusive cursor for older pages
+  earlierDecisions?: Entry[]
+  lastFallback?: NonNullable<HistoryPage['prior']>['lastFallback']
   historyStats?: { tally: TrustTally; joinedAt: number }
   beforePreview?: TaskReply
   deletionCount?: number
@@ -83,7 +96,8 @@ export type ThreadEvent =
   // stamped by the listener, so the reducer needs neither the clock nor a random number
   | { kind: 'busy'; botId: string; busy: boolean; runId: string; since: number; draw: number }
   | { kind: 'trim-history'; botId: string; keepPreview: boolean }
-  | { kind: 'loaded'; botId: string; entries: Entry[] }
+  | { kind: 'history-failed'; botId: string; message: string }
+  | { kind: 'loaded'; botId: string; entries: Entry[]; prior?: HistoryPage['prior'] }
   | { kind: 'panel'; botId: string; panel: Partial<PanelData> }
   | { kind: 'previews'; previews: Record<string, Preview> }
   | { kind: 'tasks-and-routines'; byBot: Record<string, TasksAndRoutines> }
@@ -211,20 +225,32 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
       return patch(state, event.botId, {
         entries,
         hasHistory: false,
+        beforeSeq: undefined,
+        earlierDecisions: undefined,
+        lastFallback: undefined,
         historyStats: event.keepPreview ? historyStats : undefined,
         beforePreview: taskReplyAfter(thread.entries, thread.beforePreview, removed),
       })
     }
+    case 'history-failed':
+      return patch(state, event.botId, { historyError: event.message })
     case 'loaded': {
       // events may have arrived while the history was loading: keep both
       const { entries } = threadOf(state, event.botId)
+      const { prior } = event
+      const check = (entry: Entry) => checkDutyVersion(entry, (id) => state[id]?.panel.duty.version)
       return patch(state, event.botId, {
         hasHistory: true,
-        historyStats: undefined,
+        historyError: undefined,
+        beforeSeq: prior?.beforeSeq,
+        earlierDecisions: prior?.decisions.map(check),
+        lastFallback: prior?.lastFallback,
+        historyStats: prior && {
+          joinedAt: prior.joinedAt,
+          tally: { ...prior.tally, completed: new Set(prior.tally.completed) },
+        },
         beforePreview: undefined,
-        entries: (entries.length ? merge(event.entries, entries) : event.entries).map((entry) =>
-          checkDutyVersion(entry, (id) => state[id]?.panel.duty.version),
-        ),
+        entries: (entries.length ? merge(event.entries, entries) : event.entries).map(check),
       })
     }
     case 'panel': {
@@ -242,10 +268,13 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
       if (duty.version === panel.duty.version) return updated
       const versionOf = (id: string) => updated[id]?.panel.duty.version
       return [...new Set([botId, MAIN_BOT_ID])].reduce((next, chat) => {
-        const entries = next[chat]?.entries
-        return entries?.length
-          ? patch(next, chat, { entries: entries.map((entry) => checkDutyVersion(entry, versionOf)) })
-          : next
+        const thread = next[chat]
+        if (!thread) return next
+        const check = (entry: Entry) => checkDutyVersion(entry, versionOf)
+        return patch(next, chat, {
+          entries: thread.entries.map(check),
+          earlierDecisions: thread.earlierDecisions?.map(check),
+        })
       }, updated)
     }
     case 'skills':

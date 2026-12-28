@@ -50,6 +50,7 @@ export const chat: Strings['chat'] = {
     copiedLine: (who, text) => `${who}: ${text}`,
     me: 'Me',
     attachment: '(attachment)',
+    loadEarlier: 'Load earlier messages',
     replyPlaceholder: 'Reply…',
     messagePlaceholder: (name) => `Message ${name}`,
     wakePlaceholder: 'Say something to wake it…',

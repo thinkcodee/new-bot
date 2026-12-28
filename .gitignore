@@ -5,6 +5,7 @@ dist-electron
 release
 *.tsbuildinfo
 coverage
+performance-results/
 
 # secrets
 .env*

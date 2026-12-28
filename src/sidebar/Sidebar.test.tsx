@@ -668,6 +668,25 @@ describe('bot status', () => {
     expect(await within(row(/GitHub 数据日报/)).findByText('下次例行任务')).toBeInTheDocument()
   })
 
+  it('does not open status cards for bots the pointer passes or clicks on the way to a chat', async () => {
+    renderDemoApp()
+    const first = await screen.findByRole('button', { name: '家庭记账' })
+    const second = row(/健身教练/)
+    vi.useFakeTimers()
+    try {
+      fireEvent.pointerOver(first)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      fireEvent.pointerOut(first)
+      fireEvent.pointerOver(second)
+      fireEvent.click(second)
+      await act(async () => vi.advanceTimersByTimeAsync(700))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: /健身教练/ })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('tells why a task failed in the card shown while the pointer rests on the bot', async () => {
     const { user } = renderDemoApp()
     await within(row(/Bug 反馈整理/)).findByRole('img', { name: '没跑成' })

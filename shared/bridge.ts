@@ -25,6 +25,7 @@ import type {
 import type { SidebarState } from './sidebar'
 import type { SkillFileView, SkillOffer, SkillRef, SkillUploadKind, SkillView } from './skill'
 import type { TaskAgent, TaskProcess } from './taskProcess'
+import type { TrustTally } from './trust'
 import type { Price, UsageView } from './usage'
 
 /** The contract between the Electron main process (harness) and the renderer. */
@@ -52,6 +53,7 @@ export interface AppBridge {
   deleteMiniApp: (botId: string, miniAppId: string, expected: MiniAppRevision) => Promise<void>
   miniAppHtml: (botId: string, miniAppId: string, version: number) => Promise<string> // one file that runs offline, to export
   history: (botId: string) => Promise<Entry[]>
+  historyPage?: (botId: string, before?: number) => Promise<HistoryPage>
   reviewRoutineReports?: (botId: string, replySeqs: number[]) => Promise<void>
   taskConclusion: (botId: string, resultSeq: number) => Promise<string> // from the task result in the requesting chat
   searchChats: (request: ChatSearchRequest) => Promise<ChatSearchResult> // user and bot messages across active roster bots
@@ -266,6 +268,17 @@ export const Entry = z.discriminatedUnion('kind', [
   }), // audit trail, not shown
 ])
 export type Entry = z.infer<typeof Entry>
+
+export interface HistoryPage {
+  entries: Entry[]
+  prior?: {
+    beforeSeq: number
+    joinedAt: number
+    lastFallback?: { model?: string; fallbackFrom: string }
+    tally: Omit<TrustTally, 'completed'> & { completed: string[] }
+    decisions: Entry[]
+  }
+}
 
 export const TaskStatus = z.enum(['waiting', 'running', 'done', 'failed', 'stopped', 'interrupted'])
 export type TaskStatus = z.infer<typeof TaskStatus>

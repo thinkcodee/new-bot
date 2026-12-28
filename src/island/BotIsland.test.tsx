@@ -55,7 +55,7 @@ const context: ContextView = {
 
 function debugFor(botId = MAIN_BOT.id) {
   const debugContext = createDebugContext()
-  debugContext.watch(botId, Promise.resolve(null), vi.fn())
+  debugContext.watch(botId, async () => null, vi.fn())
   debugContext.update(botId, context)
   return debugContext
 }
@@ -242,6 +242,17 @@ it('lists what the chat changed, with the record it came from', async () => {
   await user.click(screen.getByRole('tab', { name: '变更' }))
   expect(screen.getByText('[m1] 周报周五交')).toBeInTheDocument()
   expect(screen.getByText('remember · chief#2')).toBeInTheDocument()
+})
+
+it('requests older records only when opening the changes tab', async () => {
+  const user = userEvent.setup()
+  const onLoadEarlier = vi.fn(async () => true)
+  island({ onLoadEarlier })
+  await user.click(screen.getByRole('button', { name: /CEO/ }))
+  await user.click(screen.getByRole('tab', { name: '本轮' }))
+  expect(onLoadEarlier).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('tab', { name: '变更' }))
+  expect(onLoadEarlier).toHaveBeenCalledExactlyOnceWith(0)
 })
 
 it('jumps from a turn cut off by its step limit to that turn', async () => {

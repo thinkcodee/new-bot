@@ -10,6 +10,7 @@ import { ContextMenu } from '../ui/ContextMenu'
 import { PANEL_TRANSITION } from '../ui/motion'
 import { useHotkey } from '../ui/useHotkey'
 import { useNow } from '../ui/useNow'
+import { useTimerPerKey } from '../ui/useTimerPerKey'
 import { ELAPSED_REFRESH_MS } from '../elapsedLabel'
 import { BotStatusCard, type CardAnchor } from './BotStatusCard'
 import { botStatusOf } from './botStatus'
@@ -21,6 +22,8 @@ import { sidebarMenu } from './sidebarMenu'
 import { createBot } from './sidebarState'
 import { useSidebarMenus } from './useSidebarMenus'
 import { strings } from '../../shared/strings'
+
+const PEEK_DELAY_MS = 450
 
 interface Props {
   activeId: string
@@ -64,6 +67,18 @@ export function Sidebar({
   const [creating, setCreating] = useState(false)
   const [searchFocusNonce, setSearchFocusNonce] = useState(0)
   const [peeking, setPeeking] = useState<{ botId: string; anchor: CardAnchor } | null>(null)
+  const hovered = useRef<Element | null>(null)
+  const startTimer = useTimerPerKey()
+  const peek = (botId: string, entry: Element) => {
+    hovered.current = entry
+    startTimer('peek', PEEK_DELAY_MS, () => {
+      if (hovered.current === entry && entry.isConnected) setPeeking({ botId, anchor: cardAnchor(entry) })
+    })
+  }
+  const unpeek = () => {
+    hovered.current = null
+    setPeeking(null)
+  }
   const now = useNow(ELAPSED_REFRESH_MS) // a bot falls asleep without an event saying so
   const statusOf = (botId: string) =>
     botStatusOf(botId, thread(botId), sidebar.seenAt[botId] ?? 0, botId === activeId, now)
@@ -139,8 +154,8 @@ export function Sidebar({
         select: onSelect,
         thread,
         statusOf,
-        peek: (botId, entry) => setPeeking({ botId, anchor: cardAnchor(entry) }),
-        unpeek: () => setPeeking(null),
+        peek,
+        unpeek,
         editing: menus.editing,
         setEditing: menus.setEditing,
         openBotMenu: menus.openBotMenu,

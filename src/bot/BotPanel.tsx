@@ -82,7 +82,7 @@ export function BotPanel({
       case 'feed':
         return (
           <>
-            {!customTab && <PanelModels models={panel.models} entries={entries} />}
+            {!customTab && <PanelModels models={panel.models} entries={entries} lastFallback={thread.lastFallback} />}
             <FeedTab bot={bot} panel={panel} bots={bots} onToggleRoutine={onToggleRoutine} />
           </>
         )

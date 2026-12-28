@@ -13,12 +13,18 @@ interface StickToBottom {
  * It watches the children `ref` has when it starts, so give it one that stays and put what comes and goes inside.
  * A new `key` (another chat) starts at the bottom again, or where `startNextAt` asked once.
  */
-export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string, ready = true): StickToBottom {
+export function useStickToBottom(
+  ref: RefObject<HTMLElement | null>,
+  key: string,
+  ready = true,
+  before?: number,
+): StickToBottom {
   const isStuck = useRef(true)
   const lastTop = useRef(0)
   const nextStartTop = useRef<number | null>(null)
   const currentKey = useRef<string | null>(null)
   const waitingTop = useRef<number | null>(null)
+  const first = useRef(before)
   const previewBottom = useRef<number | null>(null)
 
   const stick = () => {
@@ -42,6 +48,7 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
     }
     const follow = () => {
       if (isStuck.current) lastTop.current = scrollToBottom(element)
+      else previewBottom.current = distanceToBottom(element)
     }
     const observer = new ResizeObserver(follow)
     observer.observe(element)
@@ -57,6 +64,7 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
   useLayoutEffect(() => {
     if (currentKey.current !== key) {
       currentKey.current = key
+      first.current = undefined
       waitingTop.current = nextStartTop.current
       previewBottom.current = null
       nextStartTop.current = null
@@ -64,8 +72,9 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
     }
     const element = ref.current
     if (!element) return
-    // If the user has already scrolled up in a preview, the new rows are above their reading position.
-    const bottom = previewBottom.current
+    const bottom =
+      first.current === undefined || before === undefined || before < first.current ? previewBottom.current : null
+    first.current = before
     const top = waitingTop.current ?? (bottom === null ? null : element.scrollHeight - element.clientHeight - bottom)
     if (ready && top !== null) {
       waitingTop.current = null
@@ -74,7 +83,7 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
       lastTop.current = element.scrollTop
       isStuck.current = distanceToBottom(element) <= NEAR_BOTTOM_PX
     } else if (isStuck.current) lastTop.current = scrollToBottom(element)
-  }, [ready, ref, key])
+  }, [ready, ref, key, before])
 
   const release = useCallback(() => {
     waitingTop.current = null

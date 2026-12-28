@@ -10,6 +10,7 @@ import type { SendKey } from '../preferences'
 import { BotAvatar } from '../bot/BotAvatar'
 import { ProgressRow, TaskProgressRow } from './ProgressRow'
 import type { Thread } from '../harnessState'
+import { decisionEntries } from '../chatHistories'
 import { ViewingMiniApp } from '../miniApp/ViewingMiniApp'
 import { type MessageFocus, useNavigation } from '../NavigationContext'
 import { useChatCollaborations } from '../TasksContext'
@@ -29,7 +30,8 @@ import { Composer } from './Composer'
 import { MentionContext } from './MentionContext'
 import { MessageList } from './MessageList'
 import { SelectBar } from './SelectBar'
-import { type Selection, type SelectionEvent, selectableMessages, selectionOf } from './selection'
+import { useChatSelection } from './useChatSelection'
+import { useEarlierRows } from '../ui/useEarlierRows'
 import { ShareDialog } from './ShareDialog'
 import { type DraftChange, type Drafts, fillWith, recoverReply, switchDraft, useDraft } from './drafts'
 import type { StreamedReplies } from './streamedReplies'
@@ -40,6 +42,7 @@ interface Props {
   bot: Bot
   sidebar: SidebarState // its bots resolve [name](bot:id) mentions in replies; an @ in the message box offers them
   thread: Thread
+  onLoadEarlier?: (through?: number) => Promise<boolean>
   focus?: MessageFocus // jumped to from chat search: scroll to it, flash row, and highlight terms
   streamedReplies: StreamedReplies
   bubbleColor?: string // fills the user's bubbles; without one they are ink
@@ -67,6 +70,7 @@ interface Jump {
   to: string
   scrollTop: number
   pages: ReadonlyMap<number, number>
+  first?: number
 }
 
 export function ChatView({
@@ -74,6 +78,7 @@ export function ChatView({
   sidebar,
   thread,
   focus,
+  onLoadEarlier,
   streamedReplies,
   bubbleColor,
   sendKey,
@@ -101,18 +106,9 @@ export function ChatView({
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [jumps, setJumps] = useState<Jump[]>([]) // the mention clicks that led to this chat, latest last
   const [returnTo, setReturnTo] = useState<Jump>()
-  const [selection, setSelection] = useState<Selection | null>(null)
   const [deleting, setDeleting] = useState<number[] | null>(null) // asking before these messages are deleted
   const [isSharing, setIsSharing] = useState(false)
   const [shownBotId, setShownBotId] = useState(bot.id)
-  if (shownBotId !== bot.id) {
-    setShownBotId(bot.id)
-    if (returnTo && returnTo.from !== bot.id) setReturnTo(undefined)
-    if (jumps.at(-1)?.to !== bot.id) setJumps([]) // opened from the sidebar, a notice, the island: no way back
-    setSelection(null)
-    setDeleting(null) // its seqs belong to the chat that was open
-    setIsSharing(false)
-  }
   const back = jumps.at(-1)
   const backBot = back && sidebar.bots.find((candidate) => candidate.id === back.from)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -126,20 +122,31 @@ export function ChatView({
   const suggestions = last?.kind === 'bot' ? last.suggestions : undefined
   // the ones it started from here show on their cards; the rest: a routine's, and ones other bots asked for
   const running = thread.panel.tasks.filter((task) => isUnfinished(task) && !carded.has(task.id))
-  const isSelecting = selection !== null
-  const selectable = useMemo(() => (isSelecting ? selectableMessages(messages) : []), [isSelecting, messages])
-  const picked = useMemo(
-    () => (selection ? selectable.filter((message) => selection.seqs.has(message.seq)) : []),
-    [selection, selectable],
+  const before = thread.hasHistory ? thread.beforeSeq : undefined
+  const loadEarlier = before === undefined ? undefined : onLoadEarlier
+  const loadAll = loadEarlier && (() => loadEarlier(0))
+  const { selection, picked, isAll, isReading, selectAll, dispatchSelection } = useChatSelection(
+    messages,
+    thread.hasHistory,
+    loadAll,
   )
   const pickedSeqs = () => picked.map((message) => message.seq)
-  const dispatchSelection = (event: SelectionEvent) =>
-    setSelection((current) => selectionOf(current, event, selectable))
+  if (shownBotId !== bot.id) {
+    setShownBotId(bot.id)
+    if (returnTo && returnTo.from !== bot.id) setReturnTo(undefined)
+    if (jumps.at(-1)?.to !== bot.id) setJumps([]) // opened from the sidebar, a notice, the island: no way back
+    dispatchSelection({ kind: 'end' })
+    setDeleting(null) // its seqs belong to the chat that was open
+    setIsSharing(false)
+  }
   const addFiles = (added: File[]) => editDraft(({ files }) => ({ files: [...files, ...added] }))
-  const scroll = useStickToBottom(scrollRef, bot.id, thread.hasHistory)
+  const returning = returnTo?.from === bot.id ? returnTo.first : undefined
+  const isRestoring = before !== undefined && returning !== undefined && returning < before
+  const scroll = useStickToBottom(scrollRef, bot.id, thread.hasHistory && !isRestoring, before)
+  useEarlierRows(scrollRef, bot.id, before, focus?.seq ?? returning, loadEarlier, focus?.nonce)
   const decisions = useDecisions({
     botId: bot.id,
-    entries: thread.entries,
+    entries: useMemo(() => decisionEntries(thread), [thread]),
     answering: thread.answering,
     onReply: (text, quoteSeq) => {
       if (!onSend(text, [], quoteSeq)) return false
@@ -152,7 +159,10 @@ export function ChatView({
   const send = (text: string) => {
     const { quote, files } = draft
     const restore =
-      quote && (!thread.hasHistory || thread.entries.findLast((entry) => entry.seq === quote.seq)?.kind === 'tool')
+      quote &&
+      (!thread.hasHistory ||
+        (before !== undefined && quote.seq < before) ||
+        thread.entries.findLast((entry) => entry.seq === quote.seq)?.kind === 'tool')
         ? () => editDraft(recoverReply({ text, files, quote }))
         : undefined
     if (!onSend(text, files, quote?.seq ?? null, restore)) return false
@@ -170,6 +180,7 @@ export function ChatView({
           to: botId,
           scrollTop: scrollRef.current?.scrollTop ?? 0,
           pages: pages.current,
+          first: thread.hasHistory ? (before ?? 0) : undefined,
         },
       ])
     openBot(botId)
@@ -187,13 +198,13 @@ export function ChatView({
     inputRef.current?.focus()
   }
 
-  const selectAll = thread.hasHistory ? () => dispatchSelection({ kind: 'all' }) : undefined
   useKeyDown(selection !== null && deleting === null && !isSharing, (event) => {
     if (event.key === 'Escape' && !event.isComposing) return dispatchSelection({ kind: 'end' })
     if ((event.metaKey || event.ctrlKey) && event.key === 'a') {
       event.preventDefault()
       return selectAll?.()
     }
+    if (isReading) return
     if ((event.key === 'Delete' || event.key === 'Backspace') && picked.length > 0) setDeleting(pickedSeqs())
   })
 
@@ -264,6 +275,8 @@ export function ChatView({
               snapshot={pages}
               initialPages={returnTo?.pages}
               hasHistory={thread.hasHistory}
+              before={before}
+              onLoadEarlier={loadEarlier}
               messages={messages}
               receipts={receipts}
               botId={bot.id}
@@ -305,12 +318,21 @@ export function ChatView({
         </div>
       </div>
 
+      {thread.historyError && (
+        <p role="alert" className="mx-6 mb-2 text-sm text-danger">
+          {strings().chat.messages.error(thread.historyError)}
+        </p>
+      )}
       {!selection && pending.length > 0 && (
         <button
           type="button"
           onClick={() => {
-            const { sourceSeq } = pending[0]
-            if (messages.some((message) => message.kind === 'user' && message.seq === sourceSeq))
+            const { sourceSeq, isSourceDeleted } = pending[0]
+            if (isSourceDeleted) return openTask(null)
+            if (
+              (before !== undefined && sourceSeq < before) ||
+              messages.some((message) => message.kind === 'user' && message.seq === sourceSeq)
+            )
               return openMessage(bot.id, sourceSeq)
             openTask(null)
           }}
@@ -345,7 +367,8 @@ export function ChatView({
       {selection ? (
         <SelectBar
           count={picked.length}
-          isAll={thread.hasHistory && picked.length === selectable.length}
+          isAll={isAll}
+          isReading={isReading}
           copyText={() =>
             picked
               .map((message) =>
@@ -363,6 +386,7 @@ export function ChatView({
           key={`${bot.id}:${draft.fills}`}
           initialDraft={draft.text}
           history={thread.hasHistory ? history : []}
+          onLoadHistory={loadAll}
           placeholder={placeholderOf(draft.quote !== null, isAsleep, bot.name)}
           quote={draft.quote ? plainText(draft.quote.text) : undefined}
           viewing={viewing && <ViewingMiniApp app={viewing} />}

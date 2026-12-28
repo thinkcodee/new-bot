@@ -20,6 +20,7 @@ const bridge: AppBridge = {
   deleteMiniApp: (botId, miniAppId, expected) => ipcRenderer.invoke('app:deleteMiniApp', botId, miniAppId, expected),
   miniAppHtml: (botId, miniAppId, version) => ipcRenderer.invoke('app:miniAppHtml', botId, miniAppId, version),
   history: (botId) => ipcRenderer.invoke('app:history', botId),
+  historyPage: (botId, before) => ipcRenderer.invoke('app:historyPage', botId, before),
   reviewRoutineReports: (botId, seqs) => ipcRenderer.invoke('app:reviewRoutineReports', botId, seqs),
   taskConclusion: (botId, resultSeq) => ipcRenderer.invoke('app:taskConclusion', botId, resultSeq),
   searchChats: (request) => ipcRenderer.invoke('app:searchChats', request),

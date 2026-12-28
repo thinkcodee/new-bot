@@ -7,7 +7,7 @@ import { pendingDecisions } from '../shared/decisions'
 import { isDutyRequest } from '../shared/duty'
 import { BYTES_PER_MB, DEFAULT_LIMITS, type Limits, MESSAGE_MAX_CHARS } from '../shared/limits'
 import type { SidebarState } from '../shared/sidebar'
-import { createChatHistories } from './chatHistories'
+import { createChatHistories, decisionEntries } from './chatHistories'
 import { EMPTY_THREAD, harnessState } from './harnessState'
 import type { Tasks } from './TasksContext'
 import { ipcErrorMessage } from './ipcErrorMessage'
@@ -16,6 +16,9 @@ import { createStreamedReplies } from './chat/streamedReplies'
 import { createDebugContext } from './island/debugContext'
 import type { TaskRef } from './NavigationContext'
 import { strings } from '../shared/strings'
+
+const CONTEXT_DELAY_MS = 300
+const GAUGE_REFRESH_DELAY_MS = 1200
 
 interface PanelRead {
   scope: 'chat' | 'full'
@@ -178,7 +181,11 @@ export function useHarness(bridge: AppBridge, options: Options) {
     const thread = threads[botId]
     // Let a returning chat paint its saved tail before IPC and rendering the full transcript compete for the frame.
     const hasPreview = thread?.historyStats && thread.entries.length
-    histories.visit(botId, hasPreview ? (id) => afterPaint().then(() => bridge.history(id)) : bridge.history)
+    histories.visit(
+      botId,
+      hasPreview ? (id) => afterPaint().then(() => bridge.history(id)) : bridge.history,
+      bridge.historyPage,
+    )
     readCollaborations(botId)
   })
   useEffect(() => {
@@ -219,9 +226,13 @@ export function useHarness(bridge: AppBridge, options: Options) {
   useEffect(() => {
     if (!options.isDebug) return debugContext.clear()
     const botId = options.activeId
-    return debugContext.watch(botId, bridge.context(botId), (error) =>
-      report(strings().app.failures.readContext, error),
-    )
+    const stop = debugContext.watch(botId, bridge.context, (error) => report(strings().app.failures.readContext, error))
+    const delay = debugContext.of(botId) ? GAUGE_REFRESH_DELAY_MS : CONTEXT_DELAY_MS
+    const timer = window.setTimeout(() => debugContext.load(botId), delay)
+    return () => {
+      window.clearTimeout(timer)
+      stop()
+    }
   }, [bridge, debugContext, options.activeId, options.isDebug])
 
   useEffect(() => {
@@ -289,6 +300,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
   }
 
   return {
+    loadEarlier: (through?: number) => histories.earlier(options.activeId, through),
     loadLibrary: () => readPanel(options.activeId, 'full'),
     thread: (botId: string) => threads[botId] ?? EMPTY_THREAD,
     tasks: {
@@ -388,7 +400,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
       miniAppId: string | null,
       onFailure?: () => void,
     ): boolean {
-      const refusal = refusalOf(text, files, limits, quoteSeq, threads[botId]?.entries ?? [])
+      const refusal = refusalOf(text, files, limits, quoteSeq, decisionEntries(threads[botId] ?? EMPTY_THREAD))
       if (refusal) {
         dispatch({ kind: 'error', botId, message: refusal })
         return false

@@ -175,6 +175,8 @@ export function createHandlers({ home, dataDir, previousLibrary, store, emit, wi
     miniAppHtml: (botId, miniAppId, version) =>
       miniAppHtml(store, workspace, BotId.parse(botId), MiniAppId.parse(miniAppId), Version.parse(version)),
     history: (botId) => store.history(BotId.parse(botId)),
+    historyPage: (botId, before?: unknown) =>
+      store.historyPage(BotId.parse(botId), z.number().int().positive().optional().parse(before)),
     reviewRoutineReports: (botId, seqs) => reviewReports(BotId.parse(botId), Seqs.max(REPORT_REVIEW_LIMIT).parse(seqs)),
     taskConclusion: (botId, resultSeq) =>
       harness.taskConclusion(BotId.parse(botId), z.number().int().positive().parse(resultSeq)),
