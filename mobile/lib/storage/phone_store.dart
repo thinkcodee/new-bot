@@ -9,6 +9,10 @@ import 'package:sqlite3/sqlite3.dart';
 
 part 'handoff_store.dart';
 part 'conversation.dart';
+part 'erasure.dart';
+
+const _initialBots =
+    "INSERT INTO bots(id,name,draft) VALUES ('chief','',''),('secretary','','');";
 
 class NewerDatabase implements Exception {}
 
@@ -23,13 +27,14 @@ typedef Profile = ({
 });
 
 final class PhoneStore {
-  PhoneStore._(this._database);
+  PhoneStore._(this._database, this._path);
+  final String _path;
   final Database _database;
   late final handoffs = HandoffStore(this);
 
   factory PhoneStore.open(String path) {
     final database = sqlite3.open(path);
-    final store = PhoneStore._(database);
+    final store = PhoneStore._(database, path);
     try {
       final version = database.userVersion;
       if (version > 7) throw NewerDatabase();
@@ -53,7 +58,7 @@ final class PhoneStore {
             if (version == 0) {
               database.execute("""
               CREATE TABLE bots(id TEXT PRIMARY KEY,name TEXT NOT NULL,draft TEXT NOT NULL);
-              INSERT INTO bots VALUES ('chief','',''),('secretary','','');
+              $_initialBots
             """);
             }
             database.execute("""
@@ -98,6 +103,7 @@ final class PhoneStore {
         });
       }
       database.execute('PRAGMA foreign_keys=ON');
+      database.execute('PRAGMA secure_delete=ON');
       return store;
     } catch (_) {
       database.close();

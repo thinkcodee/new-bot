@@ -1,5 +1,7 @@
 import 'package:new_bot_mobile/devices/device.dart';
 
+const maxRecentMessages = 16;
+
 typedef Progress = ({
   String id,
   String title,
@@ -53,7 +55,7 @@ const _statuses = {
 };
 
 Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
-  final work = data['protocol'] == 4 || data['protocol'] == 5;
+  final work = const {4, 5, 6}.contains(data['protocol']);
   final modern = data['protocol'] == 3 || work;
   if (modern != data.containsKey('recipient')) throw _invalid;
   final recipient = data['recipient'] == null
@@ -101,7 +103,7 @@ Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
       throw _invalid;
     }
     final messages = <Message>[];
-    for (final value in _list(row['messages'], 16)) {
+    for (final value in _list(row['messages'], maxRecentMessages)) {
       final message = _fields(value, 3);
       final seq = _positive(message['seq']);
       if (seq <= (messages.lastOrNull?.sequence ?? 0)) throw _invalid;

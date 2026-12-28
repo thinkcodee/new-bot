@@ -27,10 +27,12 @@ it('ships the Apache license and lists the AI SDK packages in the third-party no
   expect(license).toContain('END OF TERMS AND CONDITIONS')
 })
 
-it.each(['', '.zh-CN'])('links the matching license documents from README%s.md', (suffix) => {
+it.each(['', '.zh-CN'])('links the matching license and privacy documents from README%s.md', (suffix) => {
   const readme = fs.readFileSync(`README${suffix}.md`, 'utf8')
   for (const file of [
     'LICENSE',
+    'SECURITY.md',
+    `PRIVACY${suffix}.md`,
     `docs/licenseGuide${suffix}.md`,
     'COMMERCIAL.md',
     'TRADEMARKS.md',
@@ -330,11 +332,10 @@ function chineseOutsideComments(source: string): number[] {
   return offsets
 }
 
-it('uses the same product name in the browser, phone home screen and desktop installers', () => {
+it('uses the same product name in the browser demo and desktop installers', () => {
   const page = fs.readFileSync('index.html', 'utf8')
   expect(APP_NAME).toBe('NewBot')
   expect(page).toContain(`<title>${APP_NAME}</title>`)
-  expect(page).toContain(`name="apple-mobile-web-app-title" content="${APP_NAME}"`)
   expect(BUILDER_CONFIG).toContain(`productName: ${APP_NAME}\n`)
   expect(BUILDER_CONFIG).toContain(`shortcutName: ${APP_NAME}\n`)
 })
@@ -365,7 +366,6 @@ it('keeps the former name at the boundaries that still read it', () => {
     'electron/backupCodec.ts',
     'electron/dataDir.ts',
     'electron/homeLock.ts',
-    'electron/lanServer.ts',
     'electron/prepareHome.ts',
     'electron/previousInstallation.ts',
     'electron/startup.ts',

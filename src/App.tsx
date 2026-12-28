@@ -18,7 +18,6 @@ import { PanelWidth } from './bot/PanelResizer'
 import { usePanelNav } from './bot/usePanelNav'
 import { ChatView } from './chat/ChatView'
 import { createDrafts, fillWith, suggest } from './chat/drafts'
-import { PairingDialog } from './devices/PairingDialog'
 import { coachOf } from './guide/coach'
 import { GuideOverlay } from './guide/GuideOverlay'
 import { GuidePage } from './guide/GuidePage'
@@ -317,7 +316,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                     onIgnoreAsk={(seq, isIgnored) => harness.ignoreAsk(bot.id, seq, isIgnored)}
                     onUploadSkill={(kind) => {
                       panelNav.openSkills()
-                      void skillUpload?.pick(kind)
+                      void skillUpload.pick(kind)
                     }}
                   />
                 )}
@@ -457,7 +456,6 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                     onOkrModeChange={harness.saveOkrMode}
                     limits={harness.limits}
                     onLimitsChange={harness.saveLimits}
-                    devices={settings.devices}
                     dismissed={sidebar.dismissed}
                     onRestore={(id) => setSidebar((state) => restoreBot(state, id))}
                     onDelete={async (id) => {
@@ -483,11 +481,6 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                       settings.open('releases')
                     }}
                   />
-                )}
-              </AnimatePresence>
-              <AnimatePresence>
-                {settings.pairing && (
-                  <PairingDialog key={settings.pairing.id} request={settings.pairing} bridge={bridge} />
                 )}
               </AnimatePresence>
             </SkillsContext>

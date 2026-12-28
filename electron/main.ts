@@ -16,7 +16,6 @@ import { configureProfile, loadPage, startup, warnIfPreviousRunning } from './st
 import { offerPreviousCleanup } from './upgradePrompt'
 import { createMobileAccess } from './mobileAccess'
 import { lanAddresses } from './lanAddresses'
-import { createLanAccess, type LanAccess } from './lanAccess'
 import { imageResponse, miniAppResponse, pdfResponse } from './libraryResponses'
 
 const FOLLOW_UP_TICK_MS = 30_000
@@ -35,13 +34,11 @@ else void warnIfPreviousRunning().finally(() => app.exit(0))
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null // an unreferenced Tray is garbage-collected and its icon disappears
-let lan: LanAccess | null = null // set once the handlers it serves to devices exist
 let isQuitting = false
 let releaseHome: (() => void) | null = null
 
 const emit = (event: HarnessEvent) => {
   win?.webContents.send('app:event', event)
-  lan?.broadcast(event)
 }
 
 function restart() {
@@ -59,15 +56,6 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
     tray?.setContextMenu(trayMenu())
   }
   const core = createHandlers({ home, dataDir, previousLibrary, store, emit, window: () => win, onLanguageChange })
-  const access = createLanAccess({
-    home,
-    handlers: core.handlers,
-    store,
-    workspace: core.workspace,
-    limits: core.limits,
-    emit,
-    devUrl: DEV_URL,
-  })
   const mobile = createMobileAccess({
     home,
     port: 4318,
@@ -78,10 +66,7 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
     changed: (view) => win?.webContents.send('mobile:changed', view),
   })
   const shutdown = createShutdown({
-    closeAccess: () => {
-      mobile.close()
-      access.close()
-    },
+    closeAccess: mobile.close,
     stopBackup: (): Promise<void> | undefined => backups.stop(),
     stopTasks: core.harness.stopAllTasks,
     restart,
@@ -91,7 +76,6 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
   backups.start()
   const handlers: Record<string, Handler> = {
     ...core.handlers,
-    ...access.handlers,
     ...(process.platform === 'darwin'
       ? {
           mobileRead: mobile.view,
@@ -115,9 +99,7 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
   checkFollowUps()
   const followUpTimer = setInterval(checkFollowUps, FOLLOW_UP_TICK_MS)
   app.once('will-quit', () => clearInterval(followUpTimer))
-  lan = access
   app.on('will-quit', shutdown.onQuit)
-  void access.start()
 }
 
 function serveAttachments(workspace: Workspace) {

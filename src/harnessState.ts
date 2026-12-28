@@ -86,8 +86,6 @@ export type ThreadEvent =
           | 'open-settings'
           | 'open-bot'
           | 'okr-mode'
-          | 'devices'
-          | 'pairing'
           | 'update-progress'
           | 'update-error'
           | 'backup'

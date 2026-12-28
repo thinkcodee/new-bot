@@ -18,6 +18,12 @@ final class Device extends ChangeNotifier {
     notifyListeners();
   }
 
+  void forgetThread(String id) {
+    final thread = _threads.remove(id);
+    thread?._discard();
+    thread?.dispose();
+  }
+
   void discardExcept(Iterable<String> shared) {
     for (final item in _threads.entries) {
       if (!shared.contains(item.key)) item.value._discard();

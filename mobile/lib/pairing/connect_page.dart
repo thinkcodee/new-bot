@@ -28,6 +28,34 @@ extension ProblemLabel on Problem {
   };
 }
 
+class ConnectionStatus extends StatelessWidget {
+  const ConnectionStatus(this.link, {super.key});
+  final ComputerLink link;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final problem = link.problem;
+    final message = switch (problem) {
+      Problem.offline => strings.connectionDelayed,
+      null when link.computer?.isOnline == true => strings.botUnavailable,
+      null => strings.connecting,
+      _ => problem.label(strings),
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(message, textAlign: TextAlign.center, style: Font.body),
+        if (problem != null && link.canReconnect)
+          CupertinoButton(
+            onPressed: link.busy ? null : link.reconnect,
+            child: Text(strings.retry),
+          ),
+      ],
+    );
+  }
+}
+
 class ConnectPage extends StatefulWidget {
   const ConnectPage({super.key, required this.link});
   final ComputerLink link;

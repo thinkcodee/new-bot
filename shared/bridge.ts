@@ -6,7 +6,6 @@ import type { ChatSearchRequest, ChatSearchResult } from './chatSearch'
 import type { Collaboration } from './collaboration'
 import type { ContextView, Trace } from './debug'
 import type { MobileBridge } from './mobile'
-import type { DevicesView, PairingRequest } from './devices'
 import type { Duty } from './duty'
 import type { Flow } from './flow'
 import type { Limits } from './limits'
@@ -31,7 +30,7 @@ import type { Price, UsageView } from './usage'
 
 /** The contract between the Electron main process (harness) and the renderer. */
 
-/** What preload exposes as window.appBridge; a paired device's browser gets the methods it may use over HTTP (src/remote). */
+/** What preload exposes as window.appBridge. */
 export interface AppBridge {
   mobileAccess?: MobileBridge
   isMac: boolean // macOS draws its window buttons over the sidebar's top bar; other platforms keep that space free
@@ -69,7 +68,7 @@ export interface AppBridge {
     isAccepted: boolean,
     expectedStatus: Collaboration['status'],
   ) => Promise<void>
-  getCustomPrompt: (botId: string) => Promise<string> // desktop only, kept out of the panel data sent to devices
+  getCustomPrompt: (botId: string) => Promise<string>
   setCustomPrompt: (botId: string, text: string) => Promise<void>
   setBotModel: (botId: string, target: BotModelTarget, choice: ModelChoice | null) => Promise<void>
   tasksAndRoutines: () => Promise<Record<string, TasksAndRoutines>> // of every bot, for the status the sidebar shows before one is opened
@@ -156,10 +155,6 @@ export interface AppBridge {
   setModelPrice: (model: string, price: Price) => Promise<UsageView> // for a model the catalog does not list; prices past calls too
   onboard: (choices: OnboardingChoices) => Promise<Bot[]> // the hired bots: the secretary, then the ones asked in order; the main bot greets
   openRepository: () => Promise<void>
-  getDevices: () => Promise<DevicesView>
-  setLanAccess: (isOn: boolean) => Promise<DevicesView> // off: every device is cut off at once, and let in again once it is back on
-  removeDevice: (deviceId: string) => Promise<DevicesView> // cut off at once; it has to pair again
-  answerPairing: (requestId: string, code: string | null) => Promise<void> // the code on the device's screen; null turns it away
   checkForUpdate: () => Promise<UpdateCheck> // asks GitHub Releases; throws a readable reason when it cannot
   installUpdate: () => Promise<void> // downloads what the last check found, reporting update-progress, then restarts into it
   onEvent: (cb: (e: HarnessEvent) => void) => () => void
@@ -323,8 +318,6 @@ export type HarnessEvent =
   | { kind: 'open-settings'; page?: 'data' } // app menu, or a backup notice: open the settings window
   | { kind: 'backup'; backup: BackupView } // a backup or restore moved on, or a place changed
   | { kind: 'open-bot'; botId: string } // a system notification was clicked: show this bot
-  | { kind: 'devices'; devices: DevicesView } // a device came or went, was removed, or 局域网访问 was switched
-  | { kind: 'pairing'; request: PairingRequest | null } // a device asks to be let in; null once answered or expired
   | { kind: 'update-progress'; percent: number; transferredBytes: number; totalBytes: number } // installUpdate downloading
   | { kind: 'update-error'; message: string } // electron-updater gave up: after installUpdate answered, nothing else says so
 

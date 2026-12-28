@@ -21,7 +21,6 @@ import { miniApp } from './en/miniApp'
 import { models } from './en/models'
 import { onboarding } from './en/onboarding'
 import { releases } from './en/releases'
-import { remote } from './en/remote'
 import { settings } from './en/settings'
 import { sidebar } from './en/sidebar'
 import { skills } from './en/skills'
@@ -53,7 +52,6 @@ export const en: Strings = {
   models,
   onboarding,
   releases,
-  remote,
   settings,
   sidebar,
   skills,

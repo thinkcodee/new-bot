@@ -1,6 +1,7 @@
 import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:new_bot_mobile/devices/device.dart';
-import 'package:new_bot_mobile/devices/bot_avatar.dart';
+import 'package:new_bot_mobile/devices/bot_row.dart';
+import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/pairing/remote_chat.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -8,7 +9,7 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/theme.dart';
 
-class SharedBots extends StatelessWidget {
+class SharedBots extends StatefulWidget {
   const SharedBots({
     super.key,
     required this.link,
@@ -20,12 +21,113 @@ class SharedBots extends StatelessWidget {
 
   final ComputerLink link;
   @override
+  State<SharedBots> createState() => _SharedBotsState();
+}
+
+class _SharedBotsState extends State<SharedBots> {
+  ComputerLink get link => widget.link;
+  final folded = <String>{'archived', 'hidden'};
+
+  void open(Bot bot) =>
+      openRemoteChat(context, link, widget.devices, widget.onChanged, bot.id);
+
+  String? status(Bot bot) {
+    final strings = Strings.of(context);
+    final thread = link.session?.threads[bot.id];
+    if (thread == null) return null;
+    final parts = [
+      if (thread.questions.isNotEmpty)
+        '${thread.questions.length} · ${strings.waitingForYou}',
+      if (thread.reply != null ||
+          thread.tasks.any(
+            (job) => job.status == 'running' || job.status == 'waiting',
+          ))
+        strings.remoteRunning,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  Widget row(String id) {
+    final bot = link.bot(id);
+    return BotRow(
+      key: ValueKey(id),
+      bot: bot,
+      thread: link.computer!.thread(bot),
+      status: status(bot),
+      onOpen: link.can('read') ? () => open(bot) : null,
+    );
+  }
+
+  Iterable<Widget> section(BotGroup group, int index) sync* {
+    final strings = Strings.of(context);
+    final key = group.kind == 'section' ? '$index/${group.name}' : group.kind;
+    final collapsed = folded.contains(key);
+    final name = switch (group.kind) {
+      'pinned' => strings.pinnedGroup,
+      'archived' => strings.archive,
+      'hidden' => strings.remoteHidden,
+      'other' => strings.remoteOther,
+      _ => group.name ?? strings.remoteOther,
+    };
+    final soft = Palette.soft.resolveFrom(context);
+    yield CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      onPressed: () => setState(() {
+        if (!folded.remove(key)) folded.add(key);
+      }),
+      child: Row(
+        children: [
+          if (group.kind == 'pinned') ...[
+            Icon(CupertinoIcons.pin_fill, size: 14, color: soft),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Font.preview.copyWith(
+                color: soft,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text('${group.ids.length}', style: Font.detail.copyWith(color: soft)),
+          const SizedBox(width: 6),
+          Icon(
+            collapsed
+                ? CupertinoIcons.chevron_right
+                : CupertinoIcons.chevron_down,
+            size: 12,
+            color: soft,
+          ),
+        ],
+      ),
+    );
+    if (collapsed) return;
+    if (group.kind == 'pinned') {
+      yield PinnedBots(
+        items: group.ids.map(link.bot).toList(),
+        device: link.computer!,
+        open: open,
+        status: status,
+      );
+    } else {
+      for (final id in group.ids) {
+        yield row(id);
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final readable = link.session?.permissions.contains("read") == true;
     final soft = Palette.soft.resolveFrom(context);
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 4),
+      key: PageStorageKey(link.computer?.id),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 20),
       children: [
         Semantics(
           container: true,
@@ -34,7 +136,9 @@ class SharedBots extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  readable ? strings.remoteBots : strings.accessScope,
+                  !readable && link.computer?.isOnline == true
+                      ? strings.accessScope
+                      : strings.remoteBots,
                   style: Font.name,
                 ),
               ),
@@ -66,80 +170,15 @@ class SharedBots extends StatelessWidget {
             style: Font.preview.copyWith(color: soft),
           ),
         const SizedBox(height: 16),
-        if (link.problem case final problem?) ...[
-          Text(problem.label(strings), style: Font.body),
-          if (link.canReconnect)
-            CupertinoButton(
-              onPressed: link.busy ? null : link.reconnect,
-              child: Text(strings.retry),
-            ),
-        ] else if (link.computer?.isOnline != true)
-          Text(strings.connecting, style: Font.body)
+        if (link.problem != null || link.computer?.isOnline != true)
+          ConnectionStatus(link)
         else if (link.names.isEmpty)
           Text(strings.noNames, style: Font.body)
+        else if (link.groups.isEmpty)
+          for (final id in link.names.keys) row(id)
         else
-          for (final bot in link.names.entries)
-            CupertinoButton(
-              key: ValueKey(bot.key),
-              onPressed: readable
-                  ? () => openRemoteChat(
-                      context,
-                      link,
-                      devices,
-                      onChanged,
-                      bot.key,
-                    )
-                  : null,
-              padding: EdgeInsets.zero,
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      color: Palette.line.resolveFrom(context),
-                    ),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    BotAvatar(link.bot(bot.key), size: 44),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        bot.value,
-                        style: Font.name.copyWith(
-                          color: Palette.ink.resolveFrom(context),
-                        ),
-                      ),
-                    ),
-                    if (link.computer?.thread(Bot(bot.key, bot.value)).unread
-                        case final count? when count > 0)
-                      Text(strings.unread(count)),
-                    if (link.session?.threads[bot.key] case final thread?)
-                      Flexible(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            if (thread.questions.isNotEmpty)
-                              Text(
-                                '${thread.questions.length} · ${strings.waitingForYou}',
-                                style: Font.detail.copyWith(
-                                  color: Palette.accent.resolveFrom(context),
-                                ),
-                              ),
-                            if (thread.tasks.any(
-                              (job) =>
-                                  job.status == 'running' ||
-                                  job.status == 'waiting',
-                            ))
-                              Text(strings.remoteRunning, style: Font.detail),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+          for (final (index, group) in link.groups.indexed)
+            ...section(group, index),
       ],
     );
   }

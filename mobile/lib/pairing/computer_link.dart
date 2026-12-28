@@ -10,6 +10,14 @@ import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/pairing/phone_transport.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 
+final class OutgoingMessage {
+  OutgoingMessage(this.text, this._after);
+  final String text;
+  final int _after;
+  bool _accepted = false;
+  bool get accepted => _accepted;
+}
+
 final class ComputerLink extends ChangeNotifier {
   ComputerLink(this._transport, {this.store, this.contains});
   final PhoneStore? store;
@@ -38,9 +46,12 @@ final class ComputerLink extends ChangeNotifier {
     return thread;
   }
 
+  String? _sendingDraft;
+
   void edit(String id, String text) {
     final identity = _identity;
     if (identity == null || _pairing == null) return;
+    if (_sendingDraft == id) _sendingDraft = null;
     _computer?.thread(Bot(id, '')).draft = text;
     store?.editRemote(identity, id, text);
   }
@@ -97,6 +108,28 @@ final class ComputerLink extends ChangeNotifier {
     }
   }
 
+  final _outgoing = <String, List<OutgoingMessage>>{};
+  Iterable<OutgoingMessage> outgoing(String id) => _outgoing[id] ?? const [];
+
+  void _reconcile(String id, Thread current, List<Message> messages) {
+    final pending = _outgoing[id];
+    if (pending == null) return;
+    final previous = current.history.lastOrNull?.sequence ?? 0;
+    for (final row in messages) {
+      if (!row.isUser || row.sequence <= previous) continue;
+      final index = pending.indexWhere(
+        (item) => row.sequence > item._after && row.text == item.text,
+      );
+      if (index >= 0) pending.removeAt(index);
+    }
+    if (messages.length == maxRecentMessages) {
+      pending.removeWhere(
+        (item) => item._accepted && item._after < messages.first.sequence,
+      );
+    }
+    if (pending.isEmpty) _outgoing.remove(id);
+  }
+
   Future<void> send(
     String id, {
     int? quote,
@@ -128,19 +161,44 @@ final class ComputerLink extends ChangeNotifier {
       if (question == null && can('core')) 'useDuty': true,
       if (question != null) ...{'seq': question.seq, 'at': question.at},
     };
+    final nextOperation = operationId();
     final operation = database.operation(
       delivery,
       id,
       jsonEncode(action),
-      operationId(),
+      nextOperation,
     );
-    final response = await act({...action, 'operation': operation});
-    if (response is! Accepted) throw Problem.invalid;
-    database.received(delivery, id, operation, answer == null ? text : null);
-    if (question != null) database.markGuide('decide');
-    if (!fromQueue && answer == null && thread.draft == text) {
+    final alreadyVisible =
+        operation != nextOperation &&
+        thread.history.any((row) => row.isUser && row.text == text);
+    final pending = _outgoing.putIfAbsent(id, () => []);
+    final outgoing = OutgoingMessage(
+      text,
+      thread.history.lastOrNull?.sequence ?? 0,
+    );
+    if (!alreadyVisible) pending.add(outgoing);
+    if (!fromQueue && answer == null) {
+      _sendingDraft = id;
       thread.load('', thread.history);
     }
+    try {
+      final response = await act({...action, 'operation': operation});
+      if (response is! Accepted) throw Problem.invalid;
+      outgoing._accepted = true;
+      if (pending.length > maxRecentMessages) pending.removeAt(0);
+    } on Exception {
+      pending.remove(outgoing);
+      if (_sendingDraft == id) {
+        _sendingDraft = null;
+        if (!_disposed) thread.load(text, thread.history);
+      }
+      if (!_disposed) notifyListeners();
+      rethrow;
+    }
+    final clear = fromQueue || _sendingDraft == id;
+    if (_sendingDraft == id) _sendingDraft = null;
+    database.received(delivery, id, operation, clear ? text : null);
+    if (question != null) database.markGuide('decide');
     notifyListeners();
   }
 
@@ -203,10 +261,15 @@ final class ComputerLink extends ChangeNotifier {
   bool get canCancel => _pending != null;
   Future<void> cancelPair() async => _pending?.cancel();
   Timer? _retry;
+  Timer? _offlineNotice;
+  Timer? _stable;
+  final _random = Random();
   int _attempt = 0;
   int _generation = 0;
   bool _disposed = false;
   bool _paused = false;
+  List<BotGroup> _groups = const [];
+  List<BotGroup> get groups => _groups;
   Map<String, Bot> _profiles = const {};
   Bot bot(String id) => _profiles[id] ?? Bot(id, _names[id] ?? "");
   Map<String, String> _names = const {};
@@ -290,7 +353,16 @@ final class ComputerLink extends ChangeNotifier {
   }
 
   void _stop() {
+    _offlineNotice?.cancel();
+    _offlineNotice = null;
+    _dropStream();
+  }
+
+  void _dropStream() {
+    _stable?.cancel();
     _liveQueue.clear();
+    _outgoing.clear();
+    _sendingDraft = null;
     _generation++;
     _retry?.cancel();
     unawaited(_stream?.cancel());
@@ -299,16 +371,31 @@ final class ComputerLink extends ChangeNotifier {
     _online = null;
     _names = const {};
     _profiles = const {};
+    _groups = const [];
     _session = null;
     _computer?.clearShared();
   }
 
   void reconnect() {
+    if (_paused || _disposed || !canReconnect) return;
+    _stop();
+    _attempt = 0;
+    _problem = null;
+    _watch();
+  }
+
+  void _waitForComputer() {
+    _offlineNotice ??= Timer(const Duration(seconds: 6), () {
+      _problem = Problem.offline;
+      notifyListeners();
+    });
+  }
+
+  void _watch() {
     final pairing = _pairing;
     if (pairing == null || _paused || _disposed || !canReconnect) return;
-    _stop();
     final generation = _generation;
-    _problem = null;
+    if (_problem == null) _waitForComputer();
     var next = 0;
     _stream = _transport
         .watch(pairing)
@@ -325,7 +412,12 @@ final class ComputerLink extends ChangeNotifier {
               _online ??= _computer?.connect();
               _names = frame.bots;
               _profiles = frame.profiles;
+              _groups = frame.groups;
               _session = frame.session;
+              _outgoing.removeWhere(
+                (id, _) =>
+                    !can('send') || _session?.threads.containsKey(id) != true,
+              );
               _computer?.discardExcept(frame.session?.threads.keys ?? const []);
               if (frame.session case final session?) {
                 final identity = '${pairing.pin}/${session.grant}';
@@ -342,8 +434,12 @@ final class ComputerLink extends ChangeNotifier {
                   final messages = item.value;
                   final position = 'read/$identity/${item.key}';
                   final through = int.tryParse(store?.option(position) ?? '');
+                  _reconcile(item.key, current, messages.messages);
                   current.sync(
-                    store?.remoteDraft(identity, item.key) ?? current.draft,
+                    _sendingDraft == item.key
+                        ? current.draft
+                        : store?.remoteDraft(identity, item.key) ??
+                              current.draft,
                     messages.messages,
                     readThrough: through,
                   );
@@ -366,7 +462,17 @@ final class ComputerLink extends ChangeNotifier {
               } else {
                 _computer?.refresh(0, 0);
               }
-              _attempt = 0;
+              if (next == 1) {
+                _offlineNotice?.cancel();
+                _offlineNotice = null;
+                _problem = null;
+                if (_attempt > 0) {
+                  _stable = Timer(
+                    const Duration(seconds: 20),
+                    () => _attempt = 0,
+                  );
+                }
+              }
               notifyListeners();
               unawaited(_drain());
               return;
@@ -386,14 +492,24 @@ final class ComputerLink extends ChangeNotifier {
   }
 
   void _failed(Problem issue) {
-    _stop();
-    _problem = issue;
+    if (issue == Problem.offline) {
+      _dropStream();
+      if (_problem != Problem.offline) {
+        _problem = null;
+        _waitForComputer();
+      }
+    } else {
+      _stop();
+      _problem = issue;
+    }
     if (issue == Problem.revoked) {
       _pairing = null;
       unawaited(_erase());
     } else if ((issue == Problem.offline || issue == Problem.invalid) &&
         !_paused) {
-      _retry = Timer(Duration(seconds: 1 << min(_attempt++, 5)), reconnect);
+      final ceiling = 600 << min(_attempt++, 4);
+      final delay = ceiling - _random.nextInt(ceiling ~/ 4);
+      _retry = Timer(Duration(milliseconds: delay), _watch);
     }
     notifyListeners();
   }
@@ -442,11 +558,11 @@ final class ComputerLink extends ChangeNotifier {
   void pause() {
     _paused = true;
     _stop();
-    if (_pairing != null) _problem ??= Problem.offline;
     notifyListeners();
   }
 
   void resume() {
+    if (!_paused && !needsUnlock) return;
     _paused = false;
     if (_busy) return;
     if (needsUnlock) {

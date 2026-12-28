@@ -31,6 +31,7 @@ function desktop(
   listenPort = port,
   recipient = () => ({ label: 'example.org', id: 'a'.repeat(64) }),
   bots = [bot, { id: 'hidden', name: 'Private' }],
+  messages: { seq: number; isUser: boolean; text: string }[] = [],
 ) {
   const access = createMobileAccess({
     home: directory,
@@ -38,7 +39,10 @@ function desktop(
     host: () => host,
     port: listenPort,
     session: {
-      snapshot: () => ({ thread: (id) => ({ id, messages: [], tasks: [], questions: [], reply: null }) }),
+      snapshot: (grant, allowed) => ({
+        thread: (id) => ({ id, messages, tasks: [], questions: [], reply: null }),
+        ...(grant && allowed && { groups: [{ kind: 'other', ids: [...allowed] }] }),
+      }),
       act: () => ({ kind: 'accepted', ref: '1' }),
     },
     bots: () => bots,
@@ -114,7 +118,9 @@ onMac(
     expect(await post('/bots', read, token)).toEqual({ kind: 'bots', protocol: 1, botNames: 1, seq: 0, bots: [bot] })
     expect(await post('/bots', { ...read, versions: [2] }, token)).toMatchObject({ error: 'upgrade' })
     expect(await post('/bots', { ...read, botIds: ['hidden'] }, token)).toMatchObject({ error: 'invalid' })
-    expect(await post('/api/call/send', read, token)).toMatchObject({ error: 'invalid' })
+    for (const route of ['/api/session', '/api/pair', '/api/events', '/api/call/send']) {
+      expect(await post(route, read, token)).toMatchObject({ error: 'invalid' })
+    }
     expect(await post('/bots', read, randomBytes(32).toString('base64url'))).toMatchObject({ error: 'revoked' })
     access.close()
     const again = desktop(directory)
@@ -269,6 +275,15 @@ onMac('requires batch support to approve and stream more than eight readable bot
     batch: { offset: 0, total: 9 },
     bots: bots.slice(1, 9),
   })
+  const grouped = { ...read, versions: [6, ...latest.versions] }
+  expect(await post('/bots', grouped, grant.token)).toMatchObject({
+    protocol: 6,
+    groups: [{ kind: 'other', ids: approval.botIds }],
+  })
+  access.restrict(access.view().phones[0].id, ['read'])
+  const withoutHistory = await post('/bots', grouped, grant.token)
+  expect(withoutHistory).toMatchObject({ protocol: 5 })
+  expect(withoutHistory).not.toHaveProperty('groups')
   access.restrict(access.view().phones[0].id, [])
   expect(await post('/bots', old, grant.token)).toMatchObject({ bots: bots.slice(1), permissions: [], threads: [] })
 })
@@ -341,3 +356,53 @@ onMac('negotiates handoff separately and keeps protocol two clients compatible',
   expect(await post('/bots', latest, grant.token)).toMatchObject({ recipient: null })
   expect(await post('/action', { ...request, kind: 'send' }, grant.token)).toMatchObject({ error: 'denied' })
 })
+
+onMac(
+  'continues sending heartbeats after two large batches on the same phone connection',
+  async () => {
+    const bots = Array.from({ length: 10 }, (_, index) => ({ id: 'bot' + index, name: 'Bot ' + index }))
+    const messages = Array.from({ length: 16 }, (_, index) => ({
+      seq: index + 1,
+      isUser: false,
+      text: '好'.repeat(1000),
+    }))
+    const access = desktop(home(), port, undefined, bots, messages)
+    const latest = { ...read, versions: [5, 4, 3, 2, 1] }
+    const result = post('/pair', { ...latest, invite: await start(access), code, phone: 'Android' })
+    await vi.waitFor(() => expect(access.view().pending?.canBatch).toBe(true))
+    access.answer(access.view().pending?.id, { code, botIds: bots.map((bot) => bot.id), permissions: ['read'] })
+    const grant = MobileFrame.parse(await result)
+    if (grant.kind !== 'grant') throw new Error('Missing grant')
+    const response = Promise.withResolvers<string>()
+    const call = request(
+      {
+        host,
+        port,
+        ca: certificate,
+        path: '/bots',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + grant.token },
+      },
+      (res) => {
+        let body = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk: string) => {
+          body += chunk
+          if (body.includes(': alive\n\n')) response.resolve(body)
+        })
+        res.on('close', () => response.reject(new Error('The stream closed before its first heartbeat')))
+      },
+    )
+    call.on('error', response.reject)
+    call.setTimeout(4000, () => call.destroy(new Error('Missing heartbeat after large phone update')))
+    call.end(JSON.stringify(latest))
+    try {
+      const stream = await response.promise
+      expect(stream.split('data: ')).toHaveLength(3)
+      expect(Buffer.byteLength(stream)).toBeGreaterThan(450000)
+    } finally {
+      call.destroy()
+    }
+  },
+  6000,
+)

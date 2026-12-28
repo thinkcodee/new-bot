@@ -1,7 +1,7 @@
 import { motion } from 'motion/react'
 import type { Bot } from '../../shared/bot'
 import { StatusAvatar } from './StatusAvatar'
-import { sidebarView } from '../sidebarView'
+import { sidebarView } from '../../shared/sidebarView'
 import { Icon, type IconName } from '../ui/Icon'
 import { useBotEntry, useSidebar } from './SidebarContext'
 import { PANEL_TRANSITION } from '../ui/motion'

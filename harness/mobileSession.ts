@@ -2,8 +2,10 @@ import { mobileWorkspace } from './mobileWorkspace'
 import type { Workspace } from './workspace'
 import type { Task } from './types'
 import type { Bot } from '../shared/bot'
+import { sidebarView } from '../shared/sidebarView'
+import type { SidebarState } from '../shared/sidebar'
 import type { Entry, HarnessEvent, Quote } from '../shared/bridge'
-import type { MobileAction, SharedThread } from '../shared/mobileSession'
+import type { MobileAction, MobileGroup, SharedThread } from '../shared/mobileSession'
 import type { Limits } from '../shared/limits'
 import { newId } from '../shared/newId'
 import { strings } from '../shared/strings'
@@ -61,9 +63,13 @@ export function createMobileSession({
     }
   }
   const levels = new Map<string, { key: string; level: number }>()
-  function snapshot(grant?: string) {
-    const profiles = grant ? new Map(store.sidebar()?.bots.map((bot) => [bot.id, bot])) : undefined
-    return { thread: (id: string) => thread(id, grant, profiles?.get(id)) }
+  function snapshot(grant?: string, allowed?: ReadonlySet<string>) {
+    const sidebar = grant ? store.sidebar() : undefined
+    const profiles = sidebar && new Map(sidebar.bots.map((bot) => [bot.id, bot]))
+    return {
+      thread: (id: string) => thread(id, grant, profiles?.get(id)),
+      ...(grant && allowed && { groups: sidebar ? phoneGroups(sidebar, allowed) : [] }),
+    }
   }
   function profileOf(bot: Bot, last: number) {
     const { id } = bot
@@ -291,6 +297,19 @@ export function createMobileSession({
     }
   }
   return { snapshot, act, running: (id: string) => replies.get(id) ?? running(id) }
+}
+
+function phoneGroups(sidebar: SidebarState, allowed: ReadonlySet<string>): MobileGroup[] {
+  const view = sidebarView({ ...sidebar, bots: sidebar.bots.filter((bot) => allowed.has(bot.id)) })
+  const ids = (bots: Bot[]) => bots.map((bot) => bot.id)
+  const groups: MobileGroup[] = [
+    { kind: 'pinned', ids: ids(view.pinned) },
+    ...view.sections.map((section): MobileGroup => ({ kind: 'section', name: section.name, ids: ids(section.bots) })),
+    { kind: 'other', ids: ids(view.ungrouped) },
+    { kind: 'archived', ids: ids(view.archived) },
+    { kind: 'hidden', ids: ids(view.hidden) },
+  ]
+  return groups.filter((group) => group.ids.length)
 }
 
 function accepted(ref: string) {

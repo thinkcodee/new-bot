@@ -360,7 +360,8 @@ class _WorkspaceState extends State<Workspace> {
         '${strings.routines} · ${row.title} · ${row.kind == 'paused' ? strings.resumeRoutine : strings.pauseRoutine}',
       'question' || 'ignored' =>
         (jsonDecode(row.body) as Map<String, dynamic>)['question'] as String,
-      'bot' || 'user' => row.body,
+      'bot' => markdownPreview(row.body),
+      'user' => row.body,
       _ => row.title,
     };
   }

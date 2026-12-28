@@ -1,5 +1,5 @@
-import type { Bot } from '../shared/bot'
-import type { Section, SidebarState } from '../shared/sidebar'
+import type { Bot } from './bot'
+import type { Section, SidebarState } from './sidebar'
 
 export function sidebarView(state: SidebarState): SidebarView {
   const visible = state.bots.filter((bot) => !state.hidden.includes(bot.id) && !state.archived.includes(bot.id))

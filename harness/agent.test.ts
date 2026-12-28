@@ -4326,6 +4326,35 @@ describe('phone sessions', () => {
     text: 'Draft a note',
   } as const
 
+  it('shares only authorized groups in desktop order and never repeats a pinned bot in its group', () => {
+    const { store, harness } = setup(null)
+    const bots = ['pinned', 'work', 'private', 'past', 'hidden', 'other'].map((id) => ({ ...MAIN_BOT, id }))
+    store.saveSidebar(
+      SidebarState.parse({
+        bots: [MAIN_BOT, ...bots],
+        sections: [
+          { id: 'one', name: 'Team' },
+          { id: 'two', name: 'Private' },
+        ],
+        placement: { pinned: 'one', work: 'one', private: 'two' },
+        pinned: ['pinned', 'chief'],
+        archived: ['past'],
+        hidden: ['hidden'],
+      }),
+    )
+    const scope = new Set(['chief', 'work', 'past', 'pinned', 'other', 'hidden'])
+    expect(harness.mobile.snapshot(phone, scope).groups).toEqual([
+      { kind: 'pinned', ids: ['pinned', 'chief'] },
+      { kind: 'section', name: 'Team', ids: ['work'] },
+      { kind: 'other', ids: ['other'] },
+      { kind: 'archived', ids: ['past'] },
+      { kind: 'hidden', ids: ['hidden'] },
+    ])
+    expect(harness.mobile.snapshot(phone).groups).toBeUndefined()
+    expect(harness.mobile.snapshot(undefined, scope).groups).toBeUndefined()
+    store.close()
+  })
+
   it('reads the sidebar only once for all bot profiles in a phone snapshot', () => {
     const { store, harness } = setup(null)
     const bots = Array.from({ length: 12 }, (_, index) => ({ ...MAIN_BOT, id: 'bot' + index }))

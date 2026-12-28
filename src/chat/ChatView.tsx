@@ -60,7 +60,7 @@ interface Props {
   isPanelOpen: boolean
   onTogglePanel: () => void
   onIgnoreAsk: (seq: number, isIgnored: boolean) => Promise<boolean> // false: it failed, and the chat says why
-  onUploadSkill?: (kind: SkillUploadKind) => void // absent on a device: skills are uploaded on the computer
+  onUploadSkill: (kind: SkillUploadKind) => void
   header?: ReactNode
 }
 
@@ -461,7 +461,7 @@ function placeholderOf(isQuoting: boolean, isAsleep: boolean, name: string): str
   return isAsleep ? words.wakePlaceholder : words.messagePlaceholder(name)
 }
 
-function composerMenu(hasDuty: boolean, fill: (text: string) => void, onUploadSkill?: (kind: SkillUploadKind) => void) {
+function composerMenu(hasDuty: boolean, fill: (text: string) => void, onUploadSkill: (kind: SkillUploadKind) => void) {
   const words = strings().chat.composer
   const duty = strings().bot.duty
   const upload = strings().skills.upload
@@ -469,7 +469,6 @@ function composerMenu(hasDuty: boolean, fill: (text: string) => void, onUploadSk
     { label: words.planDuty, icon: 'target', onSelect: () => fill(hasDuty ? duty.adjustStarter : duty.planStarter) },
     { label: words.saveFlow, icon: 'flow', onSelect: () => fill(words.saveFlowStarter) },
   ]
-  if (!onUploadSkill) return entries
   const kinds: MenuEntry[] = [
     { label: upload.folder, icon: 'folder', onSelect: () => onUploadSkill('folder') },
     { label: upload.archive, icon: 'file', detail: upload.archiveTypes, onSelect: () => onUploadSkill('archive') },

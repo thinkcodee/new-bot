@@ -72,6 +72,24 @@ void main() {
   }
 
   testWidgets(
+    'Permanent deletion requires confirmation and cancel preserves data',
+    (tester) async {
+      local.saveBot('gone', 'Gone', 'Duty', 'Private');
+      local.dismiss('gone');
+      await start(tester);
+      await tap(tester, 'Settings');
+      await tap(tester, 'Bot recycle bin');
+      await tap(tester, 'Delete permanently');
+      await tap(tester, 'Cancel');
+      expect(local.recoverable.single.bot.id, 'gone');
+      await tap(tester, 'Delete permanently');
+      await tap(tester, 'Delete permanently');
+      expect(store.bots.map((bot) => bot.id), isNot(contains('gone')));
+      expect(find.text('Gone'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'Home tabs hide in chat, retain drafts, update appearance and filter settings',
     (tester) async {
       await start(tester);
@@ -155,6 +173,7 @@ void main() {
         '设备',
         '连接器',
         '数据',
+        '隐私政策',
         'Bot 回收站',
         '用量',
         '社区与反馈',

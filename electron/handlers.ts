@@ -58,6 +58,7 @@ import { LIBRARY_DIR, SKILLS_DIR } from './dataDir'
 import { saveLanguage } from './language'
 import { MiniAppId, Version } from './libraryResponses'
 import { createMcpLoginStore } from './mcpLogins'
+import { mcpProtection } from './mcpProtection'
 import { createModelServices } from './modelServices'
 import { createNotifier } from './notifications'
 import { pickChatImage } from './pickChatImage'
@@ -87,17 +88,13 @@ const Seqs = z.array(z.number().int().min(1)).min(1)
 const OfferId = z.string().min(1).max(100)
 const SkillFilePath = z.string().min(1).max(1000)
 
-/**
- * The bridge methods the main process answers, by name: preload calls them over IPC, a paired device over HTTP.
- * Everything that comes in is untrusted input.
- */
 export function createHandlers({ home, dataDir, previousLibrary, store, emit, window, onLanguageChange }: Context) {
   const modelServices = createModelServices(home)
   const limits = createLimits(home)
   const reviewReports = createReportReviewer(store, modelServices.model, () => limits.get().modelSilenceSeconds, emit)
   const okrMode = createOkrMode(home, store, emit)
   const mcpAuth = createMcpAuth({ store: createMcpLoginStore(home), openUrl: (url) => void shell.openExternal(url) })
-  const mcp = createMcp(home, limits.get, mcpAuth)
+  const mcp = createMcp(home, limits.get, mcpAuth, mcpProtection)
   // a roster means the app was used before connectors: the coding agents it found then stay in use
   const codingAgents = createCodingAgents({ home, isExistingUser: store.get().roster.length > 0 })
   const cliTools = createCliTools({ home })
@@ -206,7 +203,7 @@ export function createHandlers({ home, dataDir, previousLibrary, store, emit, wi
     restoreMiniApp: (botId, miniAppId, version) =>
       restoreMiniApp(miniAppContext(botId), MiniAppId.parse(miniAppId), Version.parse(version)),
     deleteMiniApp: (botId, miniAppId, expected) =>
-      deleteMiniApp(miniAppContext(botId), MiniAppId.parse(miniAppId), MiniAppRevision.optional().parse(expected)),
+      deleteMiniApp(miniAppContext(botId), MiniAppId.parse(miniAppId), MiniAppRevision.parse(expected)),
     miniAppHtml: (botId, miniAppId, version) =>
       miniAppHtml(store, workspace, BotId.parse(botId), MiniAppId.parse(miniAppId), Version.parse(version)),
     history: (botId) => store.history(BotId.parse(botId)),
@@ -376,7 +373,7 @@ export function createHandlers({ home, dataDir, previousLibrary, store, emit, wi
     installUpdate: updates.installUpdate,
   } satisfies Partial<Record<keyof AppBridge, Handler>>
 
-  return { handlers, harness, workspace, limits: limits.get, mobileRecipient }
+  return { handlers, harness, workspace, mobileRecipient }
 }
 
 function messageOf({ attachmentsPerMessage, attachmentMegabytes }: Limits) {

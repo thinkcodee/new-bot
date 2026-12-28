@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { BotId } from './bot'
+import { SECTION_NAME_MAX } from './sidebar'
 import { TaskStatus } from './bridge'
 
 const Operation = z.string().regex(/^[a-f0-9]{32}$/)
@@ -134,7 +135,21 @@ export const SharedThread = z.strictObject({
   reply: z.strictObject({ id: Ref, text: z.string().max(2000) }).nullable(),
 })
 export type SharedThread = z.infer<typeof SharedThread>
+export const MAX_MOBILE_BOTS = 256
+const GroupIds = z.array(BotId).min(1).max(MAX_MOBILE_BOTS)
+export const MobileGroup = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal(['pinned', 'other', 'archived', 'hidden']), ids: GroupIds }),
+  z.strictObject({ kind: z.literal('section'), name: z.string().max(SECTION_NAME_MAX), ids: GroupIds }),
+])
+export type MobileGroup = z.infer<typeof MobileGroup>
+
 export interface MobileSession {
-  snapshot: (grant?: string) => { thread: (botId: string) => SharedThread }
+  snapshot: (
+    grant?: string,
+    allowed?: ReadonlySet<string>,
+  ) => {
+    thread: (botId: string) => SharedThread
+    groups?: MobileGroup[]
+  }
   act: (grant: string, action: MobileAction) => z.infer<typeof Accepted> | z.infer<typeof Receipt> | MobilePage
 }

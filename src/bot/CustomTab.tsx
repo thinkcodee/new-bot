@@ -8,7 +8,6 @@ import { type BotModelBridge, BotModelPicker } from './BotModelPicker'
 import { CustomPrompt } from './CustomPrompt'
 import type { PromptDrafts } from './promptDrafts'
 import { PanelCard, PanelSectionTitle } from './PanelCard'
-import { modelWarning } from './PanelModels'
 
 interface Props {
   bot: Bot
@@ -86,4 +85,19 @@ export function CustomModels({ botId, models, entries, lastFallback, bridge, onS
       <p className="mt-2 text-xs text-muted">{words.exceptions}</p>
     </>
   )
+}
+
+function modelWarning(
+  models: BotModels,
+  target: BotModelTarget,
+  entries: Entry[],
+  lastFallback?: Thread['lastFallback'],
+) {
+  const choice = models[target]
+  if (!choice) return
+  const words = strings().bot.models
+  if (choice.isGone) return words.accountGone(models.main)
+  if (target !== 'chat') return
+  const last = entries.findLast((entry) => entry.kind === 'bot') ?? lastFallback
+  if (last?.fallbackFrom === choice.model) return words.fellBack(last.model ?? models.main ?? words.notSet)
 }

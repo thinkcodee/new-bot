@@ -36,6 +36,29 @@ class RemoteChat extends StatefulWidget {
 class _RemoteChatState extends State<RemoteChat> {
   ComputerLink get link => widget.link;
   String get id => widget.bot.id;
+  final scroll = ScrollController(keepScrollOffset: false);
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send({
+    int? quote,
+    bool historical = false,
+    Question? question,
+    String? answer,
+  }) {
+    if (scroll.hasClients) scroll.jumpTo(0);
+    return link.send(
+      id,
+      quote: quote,
+      historical: historical,
+      question: question,
+      answer: answer,
+    );
+  }
+
   Message? quote;
   int? citationGeneration;
   bool failed = false, historical = false;
@@ -126,9 +149,11 @@ class _RemoteChatState extends State<RemoteChat> {
               builder: (context, constraints) => Column(
                 children: [
                   ChatHeader(
-                    data == null ? Bot(id, strings.offline) : link.bot(id),
+                    data == null ? Bot(id, strings.remoteBots) : link.bot(id),
                     widget.device,
                     widget.devices,
+                    isConnecting:
+                        link.problem == null && !widget.device.isOnline,
                     pending: data?.questions.length ?? 0,
                     questions: () => setState(() => expanded = !expanded),
                     panel: data == null
@@ -175,18 +200,44 @@ class _RemoteChatState extends State<RemoteChat> {
                   Expanded(
                     child: data == null
                         ? Center(
-                            child: Text(
-                              (link.problem ?? Problem.offline).label(strings),
-                              textAlign: TextAlign.center,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                              ),
+                              child: ConnectionStatus(link),
                             ),
                           )
                         : ListView(
+                            controller: scroll,
                             reverse: true,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 8,
                             ),
                             children: [
+                              for (final item
+                                  in link.outgoing(id).toList().reversed)
+                                Column(
+                                  key: ObjectKey(item),
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Bubble(
+                                      item.text,
+                                      mine: true,
+                                      bot: widget.bot,
+                                    ),
+                                    Text(
+                                      item.accepted
+                                          ? strings.remoteAccepted
+                                          : strings.remoteSending,
+                                      style: Font.detail.copyWith(
+                                        color: Palette.soft.resolveFrom(
+                                          context,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               if (data.reply case final reply?) ...[
                                 if (can('stopReply'))
                                   CupertinoButton(
@@ -196,31 +247,16 @@ class _RemoteChatState extends State<RemoteChat> {
                                     }),
                                     child: Text(strings.stop),
                                   ),
-                                Text(
-                                  reply.text.isEmpty
-                                      ? strings.localBusy
-                                      : reply.text,
-                                  style: Font.body,
-                                ),
+                                if (reply.text.isEmpty)
+                                  Text(strings.localBusy, style: Font.preview)
+                                else
+                                  Bubble(reply.text, mine: false),
                               ],
 
-                              for (final task in data.tasks)
-                                TaskProgress(
-                                  task: task,
-                                  onOpen: can("history")
-                                      ? () =>
-                                            openTask(context, link, id, task.id)
-                                      : null,
-                                  onStop: can('stopTask')
-                                      ? () => _stop({
-                                          'kind': 'stopTask',
-                                          'taskId': task.id,
-                                        })
-                                      : null,
-                                ),
                               for (final message in messages.reversed)
                                 Bubble(
                                   message.text,
+                                  key: ValueKey(message.id),
                                   mine: message.isUser,
                                   bot: widget.bot,
                                   onHold: () async {
@@ -280,6 +316,20 @@ class _RemoteChatState extends State<RemoteChat> {
                                       }
                                     });
                                   },
+                                ),
+                              for (final task in data.tasks)
+                                TaskProgress(
+                                  task: task,
+                                  onOpen: can("history")
+                                      ? () =>
+                                            openTask(context, link, id, task.id)
+                                      : null,
+                                  onStop: can('stopTask')
+                                      ? () => _stop({
+                                          'kind': 'stopTask',
+                                          'taskId': task.id,
+                                        })
+                                      : null,
                                 ),
                               if (can('history'))
                                 CupertinoButton(
@@ -389,8 +439,7 @@ class _RemoteChatState extends State<RemoteChat> {
                                     }
                                   })
                                 : () => _perform(
-                                    () => link.send(
-                                      id,
+                                    () => _send(
                                       quote: selected?.sequence,
                                       historical:
                                           selected != null && historical,
@@ -436,9 +485,8 @@ class _RemoteChatState extends State<RemoteChat> {
             if (can('send'))
               for (final answer in question.answers)
                 CupertinoButton(
-                  onPressed: () => _perform(
-                    () => link.send(id, question: question, answer: answer),
-                  ),
+                  onPressed: () =>
+                      _perform(() => _send(question: question, answer: answer)),
                   child: Text(
                     answer,
                     style: const TextStyle(color: CupertinoColors.white),

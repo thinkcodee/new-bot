@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react'
 import { APP_NAME } from '../../shared/appIdentity'
-import { DevicesSettings } from '../devices/DevicesSettings'
+import type { AppBridge } from '../../shared/bridge'
+import { MobileSettings } from '../devices/MobileSettings'
 import { Dialog } from '../ui/Dialog'
 import { Icon, type IconName } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
@@ -51,11 +52,10 @@ type Props = ComponentProps<typeof ModelSettings> &
   ComponentProps<typeof LimitsSettings> &
   ComponentProps<typeof UsageSettings> &
   ComponentProps<typeof DismissedSettings> &
-  Pick<ComponentProps<typeof DevicesSettings>, 'bridge'> &
   UpdateProps & {
+    bridge: Pick<AppBridge, 'mobileAccess'>
     page: SettingsPage
     onPage: (page: SettingsPage) => void
-    devices: ComponentProps<typeof DevicesSettings>['live']
     onClose: () => void
   }
 
@@ -74,13 +74,14 @@ export function SettingsDialog({
   onLimitsChange,
   services,
   onServicesChange,
-  devices,
   dismissed,
   onRestore,
   onDelete,
   ...updateProps
 }: Props) {
-  const pages = PAGES.filter((entry) => !entry.isDebugOnly || preferences.isDebug)
+  const pages = PAGES.filter(
+    (entry) => (entry.page !== 'devices' || bridge.mobileAccess) && (!entry.isDebugOnly || preferences.isDebug),
+  )
   const hasUpdate = updateProps.update.kind === 'available' || updateProps.update.kind === 'installFailed'
 
   return (
@@ -143,7 +144,7 @@ export function SettingsDialog({
         )}
         {page === 'model' && <ModelSettings bridge={bridge} services={services} onServicesChange={onServicesChange} />}
         {page === 'connectors' && <ConnectorsSettings bridge={bridge} />}
-        {page === 'devices' && <DevicesSettings bridge={bridge} live={devices} />}
+        {page === 'devices' && bridge.mobileAccess && <MobileSettings bridge={bridge.mobileAccess} />}
         {page === 'data' && <DataSettings bridge={bridge} />}
         {page === 'dismissed' && <DismissedSettings dismissed={dismissed} onRestore={onRestore} onDelete={onDelete} />}
         {page === 'usage' && <UsageSettings bridge={bridge} bots={bots} />}

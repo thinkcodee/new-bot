@@ -44,7 +44,7 @@ interface Options {
   onRoutines: (botId: string, routineIds: string[], before: string[]) => void
 }
 
-/** The bots behind the bridge, on the computer and on a device: per-bot threads kept up to date by its events, and saving the sidebar. */
+/** The bots behind the bridge: per-bot threads kept up to date by its events, and saving the sidebar. */
 export function useHarness(bridge: AppBridge, options: Options) {
   const [threads, dispatch] = useReducer(harnessState, {})
   const [limits, setLimits] = useState(DEFAULT_LIMITS)
@@ -161,8 +161,6 @@ export function useHarness(bridge: AppBridge, options: Options) {
       case 'context':
         return debugContext.update(event.botId, event.context)
       case 'open-settings':
-      case 'devices':
-      case 'pairing':
       case 'update-progress':
       case 'update-error':
       case 'backup':
@@ -343,15 +341,6 @@ export function useHarness(bridge: AppBridge, options: Options) {
         .catch((error) =>
           dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.switchReview, error) }),
         )
-    },
-    openLibraryItem(botId: string, path: string) {
-      bridge.openLibraryItem(path).catch((error) =>
-        dispatch({
-          kind: 'error',
-          botId,
-          message: failureOf(strings().app.failures.openFile, error),
-        }),
-      )
     },
     stopReply(botId: string) {
       const runId = threads[botId]?.progress?.runId

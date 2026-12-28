@@ -1,9 +1,17 @@
-import { MobilePage, isExtra, Accepted, Receipt, Permissions, SharedThread } from './mobileSession'
+import {
+  MobileGroup,
+  MAX_MOBILE_BOTS,
+  MobilePage,
+  isExtra,
+  Accepted,
+  Receipt,
+  Permissions,
+  SharedThread,
+} from './mobileSession'
 import { z } from 'zod'
 import { BotId, BOT_NAME_MAX } from './bot'
 
 export const MAX_MOBILE_THREADS = 8
-const MAX_MOBILE_BOTS = 256
 
 const Protocol = z.int().positive().max(65535)
 const Code = z.string().regex(/^\d{6}$/)
@@ -40,7 +48,8 @@ export const MobileFrame = z.discriminatedUnion('kind', [
   z
     .strictObject({
       kind: z.literal('session'),
-      protocol: z.literal([2, 3, 4, 5]),
+      protocol: z.literal([2, 3, 4, 5, 6]),
+      groups: z.array(MobileGroup).max(MAX_MOBILE_BOTS).optional(),
       seq: z.int().nonnegative(),
       grant: z.uuid(),
       recipient: z.string().min(1).max(512).nullable().optional(),
@@ -49,8 +58,16 @@ export const MobileFrame = z.discriminatedUnion('kind', [
       threads: z.array(SharedThread).max(MAX_MOBILE_THREADS),
       batch: z.strictObject({ offset: z.int().nonnegative(), total: z.int().min(0).max(MAX_MOBILE_BOTS) }).optional(),
     })
-    .refine(({ bots, threads, permissions, protocol, recipient, batch }) => {
-      if ((protocol === 5) !== Boolean(batch)) return false
+    .refine(({ bots, threads, permissions, protocol, recipient, batch, groups }) => {
+      if (protocol >= 5 !== Boolean(batch)) return false
+      if (protocol === 6 && !permissions.includes('history')) return false
+      if ((protocol === 6 && batch?.offset === 0) !== Boolean(groups)) return false
+      if (groups) {
+        const listed = groups.flatMap((group) => group.ids)
+        const ids = new Set(listed)
+        if (ids.size !== listed.length || ids.size !== batch?.total || bots.some((bot) => !ids.has(bot.id)))
+          return false
+      }
       if (batch && (batch.offset + bots.length > batch.total || (!bots.length && batch.total !== 0))) return false
       if (batch && !permissions.includes('read')) return false
       if (!permissions.includes('history') && threads.some((thread) => thread.profile)) return false

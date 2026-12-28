@@ -1,5 +1,50 @@
 [
   {
+    "valid": true,
+    "frame": {
+      "kind": "session",
+      "protocol": 6,
+      "seq": 0,
+      "batch": { "offset": 0, "total": 1 },
+      "groups": [{ "kind": "section", "name": "Team", "ids": ["work"] }],
+      "recipient": null,
+      "grant": "5a263cba-9702-436e-9841-f1f501c67916",
+      "permissions": ["read", "history"],
+      "bots": [{ "id": "work", "name": "Example" }],
+      "threads": [{ "id": "work", "messages": [], "tasks": [], "questions": [], "reply": null }]
+    }
+  },
+  {
+    "valid": false,
+    "frame": {
+      "kind": "session",
+      "protocol": 6,
+      "seq": 0,
+      "batch": { "offset": 0, "total": 1 },
+      "groups": [{ "kind": "section", "name": "Team", "ids": ["work"] }],
+      "recipient": null,
+      "grant": "5a263cba-9702-436e-9841-f1f501c67916",
+      "permissions": ["read"],
+      "bots": [{ "id": "work", "name": "Example" }],
+      "threads": [{ "id": "work", "messages": [], "tasks": [], "questions": [], "reply": null }]
+    }
+  },
+  {
+    "valid": false,
+    "frame": {
+      "kind": "session",
+      "protocol": 6,
+      "seq": 0,
+      "batch": { "offset": 0, "total": 1 },
+      "groups": [{ "kind": "section", "name": "Team", "ids": ["other"] }],
+      "recipient": null,
+      "grant": "5a263cba-9702-436e-9841-f1f501c67916",
+      "permissions": ["read", "history"],
+      "bots": [{ "id": "work", "name": "Example" }],
+      "threads": [{ "id": "work", "messages": [], "tasks": [], "questions": [], "reply": null }]
+    }
+  },
+  {
     "valid": false,
     "frame": {
       "kind": "session",

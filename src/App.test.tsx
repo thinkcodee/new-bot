@@ -279,10 +279,6 @@ function fakeBridge(hasModel = true): AppBridge {
     usage: vi.fn(async () => EMPTY_USAGE),
     setModelPrice: vi.fn(async () => EMPTY_USAGE),
     onboard: vi.fn(async () => []),
-    getDevices: vi.fn(async () => ({ isLanOn: false, address: null, error: null, devices: [] })),
-    setLanAccess: vi.fn(async () => ({ isLanOn: true, address: 'http://192.168.1.23:4317', error: null, devices: [] })),
-    removeDevice: vi.fn(async () => ({ isLanOn: true, address: 'http://192.168.1.23:4317', error: null, devices: [] })),
-    answerPairing: vi.fn(async () => {}),
     checkForUpdate: vi.fn(async () => ({ version: '1.0.0-beta.1', date: '2026-11-23T00:00:00.000Z', isNewer: false })),
     installUpdate: vi.fn(async () => {}),
     onEvent: (cb) => {
@@ -599,6 +595,36 @@ describe('App on a scripted bridge', () => {
     )
     expect(await screen.findByText('已换成 deepseek-flash')).toBeInTheDocument()
     expect(screen.queryByLabelText('API Key')).not.toBeInTheDocument()
+  })
+
+  it('hides device settings without the mobile bridge', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await user.click(screen.getByRole('button', { name: '设置' }))
+    await screen.findByRole('button', { name: '连接器' })
+    expect(screen.queryByRole('button', { name: '设备' })).not.toBeInTheDocument()
+  })
+
+  it('offers only mobile app access from device settings', async () => {
+    const user = userEvent.setup()
+    const setEnabled = vi.fn(async () => {})
+    bridge.mobileAccess = {
+      read: async () => ({ isOn: false, invitation: null, pending: null, bots: [], phones: [] }),
+      subscribe: () => () => {},
+      setEnabled,
+      invite: vi.fn(),
+      cancel: vi.fn(),
+      answer: vi.fn(),
+      restrict: vi.fn(),
+      revoke: vi.fn(),
+    }
+    renderApp()
+    await user.click(screen.getByRole('button', { name: '设置' }))
+    await user.click(await screen.findByRole('button', { name: '设备' }))
+    const toggle = await screen.findByRole('switch', { name: '独立手机 App' })
+    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    await user.click(toggle)
+    expect(setEnabled).toHaveBeenCalledWith(true)
   })
 
   it('shows the main model and the saved accounts when the settings open with a model set', async () => {

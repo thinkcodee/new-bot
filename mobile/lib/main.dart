@@ -2,7 +2,6 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/app.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/phone_home.dart';
-import 'package:new_bot_mobile/pairing/phone_transport.dart';
 import 'package:new_bot_mobile/runtime/phone_platform.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
@@ -37,10 +36,24 @@ class _PhoneState extends State<_Phone> {
     }
   }
 
+  Future<PhoneRuntime> _restart(PhoneRuntime previous) async {
+    // Dispose the old routes, event subscriptions and computer links first.
+    await WidgetsBinding.instance.endOfFrame;
+    previous.dispose();
+    previous.store.close();
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    return _open();
+  }
+
   @override
   void initState() {
     super.initState();
-    lifecycle = AppLifecycleListener(onPause: () => runtime?.stop());
+    lifecycle = AppLifecycleListener(
+      onPause: () => runtime?.stop(),
+      onResume: () => runtime?.purgeExpired(),
+    );
   }
 
   @override
@@ -53,18 +66,23 @@ class _PhoneState extends State<_Phone> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
+    key: ObjectKey(opening),
     future: opening,
     builder: (context, snapshot) {
       if (snapshot.data case final local?) {
         return PhoneScope(
           runtime: local,
+          erase: () {
+            if (runtime != local) return;
+            local.store.requestErase();
+            runtime = null;
+            setState(() {
+              opening = _restart(local);
+            });
+          },
           child: ListenableBuilder(
             listenable: local,
-            child: PhoneHome(
-              transports: [
-                for (final slot in ['', '1', '2', '3']) NativeTransport(slot),
-              ],
-            ),
+            child: PhoneHome(transports: PhonePlatform.transports),
             builder: (context, child) => NewBot(
               language: local.store.language,
               home: child ?? const SizedBox.shrink(),
@@ -86,13 +104,15 @@ class _PhoneState extends State<_Phone> {
                     shrinkWrap: true,
                     padding: const EdgeInsets.all(24),
                     children: [
-                      Text(
-                        snapshot.error is NewerDatabase
-                            ? strings.updatePhone
-                            : strings.openFailed,
-                      ),
+                      Text(switch (snapshot.error) {
+                        NewerDatabase() => strings.updatePhone,
+                        EraseFailed() => strings.eraseFailed,
+                        _ => strings.openFailed,
+                      }),
                       CupertinoButton(
-                        onPressed: () => setState(() => opening = _open()),
+                        onPressed: () => setState(() {
+                          opening = _open();
+                        }),
                         child: Text(strings.tryAgain),
                       ),
                     ],

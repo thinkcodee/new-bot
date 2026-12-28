@@ -18,6 +18,28 @@ String get cacheSize {
       : '${(bytes / 1048576).toStringAsFixed(1)} MB';
 }
 
+class _DeleteButton extends StatelessWidget {
+  const _DeleteButton(this.title, this.message, this.action);
+  final String title, message;
+  final VoidCallback action;
+
+  @override
+  Widget build(BuildContext context) => CupertinoButton(
+    onPressed: () async {
+      if (await confirm(context, title, message, destructive: true) &&
+          context.mounted) {
+        savePreference(context, action);
+      }
+    },
+    child: Text(
+      title,
+      style: TextStyle(
+        color: CupertinoColors.destructiveRed.resolveFrom(context),
+      ),
+    ),
+  );
+}
+
 class DataSettings extends StatefulWidget {
   const DataSettings({super.key});
   @override
@@ -31,6 +53,7 @@ class _DataSettingsState extends State<DataSettings> {
     final s = Strings.of(context);
     final local = PhoneScope.of(context)!;
     final cache = PaintingBinding.instance.imageCache;
+    final erase = PhoneScope.eraseAction(context);
     return DetailPage(s.data, [
       Section(
         [
@@ -62,6 +85,19 @@ class _DataSettingsState extends State<DataSettings> {
           },
           child: Text(s.clearCache),
         ),
+      if (local.store.hasUpgradeCopies) ...[
+        const SizedBox(height: 16),
+        Caption(s.upgradeCopiesHelp),
+        _DeleteButton(s.clearUpgradeCopies, s.upgradeCopiesHelp, () {
+          local.store.removeUpgradeCopies();
+          setState(() {});
+        }),
+      ],
+      if (erase != null) ...[
+        const SizedBox(height: 16),
+        Caption(s.erasePhoneHelp),
+        _DeleteButton(s.erasePhone, s.erasePhoneHelp, erase),
+      ],
     ]);
   }
 }
@@ -78,8 +114,8 @@ class RecycleBin extends StatelessWidget {
       if (items.isEmpty)
         Section([Entry(s.emptyTrash, icon: CupertinoIcons.trash)])
       else
-        Section([
-          for (final item in items)
+        for (final item in items)
+          Section([
             Entry(
               item.bot.label(s),
               subtitle:
@@ -91,7 +127,14 @@ class RecycleBin extends StatelessWidget {
                 child: Text(s.restore),
               ),
             ),
-        ]),
+            _DeleteButton(
+              s.eraseBot,
+              '${item.bot.label(s)}\n${s.eraseBotHelp}',
+              () {
+                if (!local.deleteBot(item.bot.id)) notice(context, s.trashBusy);
+              },
+            ),
+          ]),
     ]);
   }
 }

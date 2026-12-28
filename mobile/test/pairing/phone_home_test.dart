@@ -11,6 +11,40 @@ import 'computer_link_test.dart' show TestTransport, invite;
 
 void main() {
   testWidgets(
+    'Losing focus without going to the background never drops a live subscription',
+    (tester) async {
+      final transport = TestTransport()
+        ..saved = Pairing(invite.host, invite.pin, invite.pin);
+      await tester.pumpWidget(NewBot(home: PhoneHome(transports: [transport])));
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      transport.feeds.last.add(Snapshot(0, {'chief': 'Shared'}));
+      await tester.pump();
+      for (var index = 0; index < 20; index++) {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+      }
+      expect(transport.feeds, hasLength(1));
+      expect(transport.feeds.single.hasListener, isTrue);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(transport.feeds.single.hasListener, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(transport.feeds, hasLength(2));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
     'Android offers local scanning and keeps manual entry available',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;

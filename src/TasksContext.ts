@@ -13,7 +13,7 @@ export interface Tasks {
   taskConclusion: AppBridge['taskConclusion']
   mainModel: string | null // what a task without a model of its own runs on
   runningLimit: number // how many run at once; the rest wait
-  amend?: AppBridge['amendTask']
+  amend: AppBridge['amendTask']
   stop: (botId: string, taskId: string) => void
 }
 

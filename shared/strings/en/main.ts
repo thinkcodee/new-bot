@@ -105,24 +105,8 @@ export const main: Strings['main'] = {
     importButton: 'Import and restart',
     importFailed: 'Could not import the data; the app will open again',
   },
-  lan: {
-    ownAddressOnly: "Only this computer's local network address is accepted",
-    sameOriginOnly: 'Requests from other web pages are not accepted',
-    badDeviceName: 'The device name is not valid',
-    notPaired: 'This device is not connected to the computer yet',
-    desktopOnly: 'This can only be done on the computer',
-    noSuchPath: 'No such address',
-    portInUse: (port) => `Port ${port} is in use by another program`,
-    cannotStart: (reason) => `Cannot turn on LAN access: ${reason}`,
-    tooLarge: 'Too much to send at once',
-  },
-  pairing: {
-    expired: 'This connection request has expired',
-    wrongCode: 'Wrong pairing code; enter it again as the phone shows it',
-  },
   library: {
     cannotOpen: (name, reason) => `Cannot open ${name}: ${reason}`,
-    desktopOnly: 'This file opens only on the computer',
     missing: 'The library has no such file',
   },
   chatImage: {

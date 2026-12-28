@@ -20,7 +20,6 @@ import { miniApp } from './zh/miniApp'
 import { models } from './zh/models'
 import { onboarding } from './zh/onboarding'
 import { releases } from './zh/releases'
-import { remote } from './zh/remote'
 import { settings } from './zh/settings'
 import { sidebar } from './zh/sidebar'
 import { skills } from './zh/skills'
@@ -52,7 +51,6 @@ export const zh = {
   models,
   onboarding,
   releases,
-  remote,
   settings,
   sidebar,
   skills,

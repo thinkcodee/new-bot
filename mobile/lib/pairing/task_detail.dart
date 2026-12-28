@@ -414,7 +414,7 @@ class TaskProgress extends StatelessWidget {
                 CupertinoButton(onPressed: onStop, child: Text(strings.stop)),
             ],
           ),
-          if (task.result case final text?) Text(text, style: Font.body),
+          if (task.result case final text?) Reading(text),
         ],
       ),
     );

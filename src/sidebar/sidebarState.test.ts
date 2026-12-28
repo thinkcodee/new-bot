@@ -26,7 +26,7 @@ import {
   toggleSection,
   withoutExpired,
 } from './sidebarState'
-import { sidebarView } from '../sidebarView'
+import { sidebarView } from '../../shared/sidebarView'
 
 const ids = (bots: { id: string }[]) => bots.map((bot) => bot.id)
 

@@ -5,7 +5,6 @@ import type { BotModels, Entry } from '../../shared/bridge'
 import type { ModelServicesView } from '../../shared/modelServices'
 import { strings } from '../../shared/strings'
 import { CustomModels } from './CustomTab'
-import { PanelModels } from './PanelModels'
 
 afterEach(cleanup)
 
@@ -19,22 +18,21 @@ const rowOf = (label: string) => {
 
 it('shows the model its tasks were switched to, apart from its chat', () => {
   const tasks = { accountId: 'qwen', model: 'qwen/qwen3.8-27b', isGone: false }
-  render(<PanelModels models={{ main: 'deepseek-flash', chat: null, tasks }} entries={[]} />)
+  renderDesktop({ main, chat: null, tasks })
   expect(rowOf('聊天').getByText('deepseek-flash')).toBeInTheDocument()
   expect(rowOf('后台任务').getByText('qwen/qwen3.8-27b')).toBeInTheDocument()
-  expect(rowOf('后台任务').getByText(/你在聊天里让它换的/)).toBeInTheDocument()
-  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  expect(rowOf('后台任务').getByText('在聊天中指定')).toBeInTheDocument()
 })
 
 it('says its tasks run on the main model once the account of their model is gone', () => {
   const tasks = { accountId: 'qwen', model: 'qwen/qwen3.8-27b', isGone: true }
-  render(<PanelModels models={{ main: 'deepseek-flash', chat: null, tasks }} entries={[]} />)
+  renderDesktop({ main, chat: null, tasks })
   expect(rowOf('后台任务').getByText('账号已断开，用主模型 deepseek-flash')).toBeInTheDocument()
 })
 
 it('does not promise a fallback when no main model is configured', () => {
   const chat = { accountId: 'gone', model: 'qwen', isGone: true }
-  render(<PanelModels models={{ main: null, chat, tasks: null }} entries={[]} />)
+  renderDesktop({ main: null, chat, tasks: null })
   expect(rowOf('聊天').getByText('账号已断开，尚未设置主模型')).toBeInTheDocument()
 })
 
@@ -49,7 +47,11 @@ const account = {
 const second = { ...account, id: 'two', baseURL: 'https://two.test', keyHint: '••••2222' }
 const selected = { accountId: 'two', model: 'kimi', isGone: false }
 
-function renderDesktop(models: BotModels = { main, chat: null, tasks: null }, entries: Entry[] = []) {
+function renderDesktop(
+  models: BotModels = { main, chat: null, tasks: null },
+  entries: Entry[] = [],
+  lastFallback?: { model: string; fallbackFrom: string },
+) {
   const bridge = {
     getModelServices: vi.fn(
       async (): Promise<ModelServicesView> => ({
@@ -63,8 +65,18 @@ function renderDesktop(models: BotModels = { main, chat: null, tasks: null }, en
     setBotModel: vi.fn(async () => {}),
   }
   const onSuggest = vi.fn()
-  render(<CustomModels models={models} entries={entries} botId="alice" bridge={bridge} onSuggest={onSuggest} />)
-  return { user: userEvent.setup(), bridge, onSuggest }
+  const view = (entries: Entry[]) => (
+    <CustomModels
+      models={models}
+      entries={entries}
+      lastFallback={lastFallback}
+      botId="alice"
+      bridge={bridge}
+      onSuggest={onSuggest}
+    />
+  )
+  const { rerender } = render(view(entries))
+  return { user: userEvent.setup(), bridge, onSuggest, update: (next: Entry[]) => rerender(view(next)) }
 }
 
 it('prefills a change request without switching the model or reading the accounts', async () => {
@@ -240,14 +252,8 @@ it('returns focus to the row when the menu is dismissed by keyboard', async () =
 it('keeps a fallback warning across a page without any replies until the model answers again', () => {
   const models = { main, chat: selected, tasks: null }
   const lastFallback = { model: 'last-main', fallbackFrom: 'kimi' }
-  const { rerender } = render(<PanelModels models={models} entries={[]} lastFallback={lastFallback} />)
+  const { update } = renderDesktop(models, [], lastFallback)
   expect(screen.getByText('上次连不上，用了主模型 last-main')).toBeInTheDocument()
-  rerender(
-    <PanelModels
-      models={models}
-      entries={[{ kind: 'bot', seq: 100, at: 100, text: 'ok' }]}
-      lastFallback={lastFallback}
-    />,
-  )
+  update([{ kind: 'bot', seq: 100, at: 100, text: 'ok' }])
   expect(screen.queryByText(/上次连不上/)).not.toBeInTheDocument()
 })

@@ -137,7 +137,7 @@ class _SearchState extends State<ConversationSearch> {
                     for (final row in results)
                       if (bots[row.bot] case final bot?)
                         Entry(
-                          row.text,
+                          markdownPreview(row.text),
                           leading: BotAvatar(bot, size: 34),
                           subtitle:
                               '${bot.label(s)} · #${row.seq} · ${s.contextTitle}',

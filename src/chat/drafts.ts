@@ -21,7 +21,7 @@ export type Drafts = ReturnType<typeof createDrafts>
 const EMPTY_DRAFT: Draft = { text: '', files: [], quote: null, fills: 0, saved: [] }
 
 /**
- * Every bot's draft, kept above the chat so that closing the chat, as a phone does on its list, keeps it; outside React
+ * Every bot's draft, kept above the chat so that closing the chat keeps it; outside React
  * state, and typed text tells no one: the box shows it already, and the chat reads it only when it puts a box up, so a
  * keystroke renders nothing around the box.
  */

@@ -12,6 +12,7 @@ class ChatHeader extends StatelessWidget {
     this.devices, {
     super.key,
     this.panel,
+    this.isConnecting = false,
     this.pending = 0,
     this.questions,
     this.action,
@@ -20,6 +21,7 @@ class ChatHeader extends StatelessWidget {
   final Device device;
   final List<Device> devices;
   final VoidCallback? panel, questions;
+  final bool isConnecting;
   final int pending;
   final Widget? action;
   @override
@@ -79,7 +81,7 @@ class ChatHeader extends StatelessWidget {
                       children: [
                         Flexible(
                           child: Text(
-                            device.isLocal || device.isOnline
+                            device.isLocal || device.isOnline || isConnecting
                                 ? device.label(strings)
                                 : '${device.label(strings)} · ${strings.offline}',
                             maxLines: 1,

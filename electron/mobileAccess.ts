@@ -1,7 +1,6 @@
 import { isExtra, Permissions } from '../shared/mobileSession'
-import type { MobileSession, MobileAction, SharedThread } from '../shared/mobileSession'
+import type { MobileSession, MobileAction, MobileGroup, SharedThread } from '../shared/mobileSession'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import type { ServerResponse } from 'node:http'
 import { setImmediate } from 'node:timers/promises'
 import { z } from 'zod'
@@ -244,7 +243,16 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     const { id, botIds, recipient: approved } = phone
     const modern = versions.includes(2)
     const canRead = modern && phone.permissions?.includes('read')
-    const protocol = canRead && versions.includes(5) ? 5 : versions.includes(4) ? 4 : versions.includes(3) ? 3 : 2
+    const protocol =
+      canRead && versions.includes(5)
+        ? versions.includes(6) && phone.permissions?.includes('history')
+          ? 6
+          : 5
+        : versions.includes(4)
+          ? 4
+          : versions.includes(3)
+            ? 3
+            : 2
     if (canRead && botIds.length > MAX_MOBILE_THREADS && protocol < 5) return rejectMobile(response, 'upgrade')
     const permissions = (phone.permissions ?? []).filter(
       (item) => protocol >= 4 || (!isExtra(item) && (protocol === 3 || item !== 'handoff')),
@@ -255,7 +263,11 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'close' })
     let seq = 0
     let lastDigest = ''
-    const controller = new AbortController()
+    function write(line: string) {
+      return new Promise<void>((resolve, reject) => {
+        response.write(line, (error) => (error ? reject(error) : resolve()))
+      })
+    }
     const isCurrent = () => streams.get(id) === response && !response.destroyed && !response.writableEnded
     const roster = () => bots().filter((bot) => allowed.has(bot.id))
     async function refresh() {
@@ -263,8 +275,14 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       const threads: SharedThread[] = []
       const names = JSON.stringify(visible)
       const contents = createHash('sha256').update(names)
+      let groups: MobileGroup[] | undefined
       if (canRead) {
-        const snapshot = session.snapshot(permissions.includes('history') ? id : undefined)
+        const snapshot = session.snapshot(
+          permissions.includes('history') ? id : undefined,
+          protocol === 6 ? allowed : undefined,
+        )
+        groups = snapshot.groups
+        if (groups) contents.update(JSON.stringify(groups))
         for (const bot of visible) {
           if (threads.length && threads.length % MAX_MOBILE_THREADS === 0) {
             await setImmediate()
@@ -280,7 +298,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       const target = current && current.id === approved ? current.label : null
       const nextDigest = contents.update(JSON.stringify(target)).digest('hex')
       if (nextDigest === lastDigest) {
-        if (!response.write(': alive\n\n')) await once(response, 'drain', { signal: controller.signal })
+        await write(': alive\n\n')
         return
       }
       const lines = mobileSnapshot(
@@ -292,6 +310,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
               grant: id,
               permissions,
               bots: visible,
+              ...(groups && { groups }),
               threads,
               ...(protocol >= 3 && { recipient: target }),
             }
@@ -299,7 +318,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       )
       for (const line of lines) {
         if (!isCurrent()) return
-        if (!response.write(line)) await once(response, 'drain', { signal: controller.signal })
+        await write(line)
       }
       lastDigest = nextDigest
       seq++
@@ -318,7 +337,6 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     }
     const timer = setInterval(publish, modern && permissions.length ? 1500 : REFRESH_MS)
     response.once('close', () => {
-      controller.abort()
       clearInterval(timer)
       if (streams.get(id) === response) {
         streams.delete(id)

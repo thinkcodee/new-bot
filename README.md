@@ -181,7 +181,7 @@ A badge hangs at the top of each bot's panel. It shows days on the job, number o
 - **Usage**: every model call records its tokens. The usage page sums the last 30 days by day, bot, source and model, and estimates the cost in CNY or USD.
 - **MCP**: connect local (stdio) and remote (HTTP) MCP servers under Settings · Tools, in the same `mcpServers` format as Claude Desktop. MCP tools are available to background tasks.
 - **Library**: files the bots write and attachments you send live in `library/` in the data directory; the panel's Library tab lists the files each bot wrote.
-- **Phones and tablets**: turn on LAN access under Settings · Devices, scan the code with a phone on the same Wi-Fi and pair it. You can then chat with the bots on your computer, see their panels, switch routines on and off and open mini apps.
+- **Standalone mobile app**. Connect your phone and Mac to the same Wi-Fi network. In Settings → Devices on the Mac, enable the standalone app and click Invite phone. Scan the QR code in the app or enter the invitation manually.
 - **Moving data**: the data directory can be moved, and Settings · Data exports a full backup and imports it back.
 
 <div align="right"><a href="#readme-top">Back to top ↑</a></div>
@@ -189,18 +189,19 @@ A badge hangs at the top of each bot's panel. It shows days on the job, number o
 ## Security and privacy
 
 - The local data directory defaults to `~/.new-bot/data`. It holds the SQLite database `app.db` for chats, bots and flows, plus `library/` for files and `skills/` for installed skills.
-- API keys go only into the system keychain; the interface shows the last 4 characters.
-- The app has no server of its own and collects no usage data. Its only network requests go to the model services you connect, your chosen web search provider, web pages the bots open, MCP servers you connect, and LiteLLM's GitHub repository, once, when the bundled model catalog does not know a model.
+- Desktop uses system secure storage for model keys and MCP configurations containing `headers` or `env`. Chat databases have no separate database encryption.
+- Models, search, web pages, MCP, updates, backups, skills and pairing may contact external services or other devices. Review the recipient and selected materials before sending.
+- Read the [privacy notice](PRIVACY.md) for network activity, retention, erasing phone data and MCP compatibility. [Report privacy and security issues privately](SECURITY.md).
 
 > [!WARNING]
 > **Background tasks can run commands on your computer.** A task's `run_command` runs shell commands (in the library directory), and the file tools and MCP servers can read and write files outside the library, with the same permissions as you. Connect only model services you trust, and watch what web pages the bots read: a page can hide instructions aimed at the model.
 
-LAN access is off by default. When on, it uses unencrypted HTTP, so anyone on the same network can see the traffic; turn it on only on networks you trust. A new device connects only after you type the 4-digit code from its screen on your computer, and Settings · Devices removes a device at any time.
+Phone access starts off each time the Mac app launches. Once enabled, it uses HTTPS on port 4318. On the Mac, enter the six-digit code shown on your phone and select the bots and permissions to share. Only bot names are shared by default. Choose Manage next to a phone to review shared bots or withdraw permissions. You can also revoke access for the entire phone.
 
 ## Known limitations
 
 - The time zone is fixed to Beijing time (`Asia/Shanghai`) regardless of your computer's setting. The bots' sense of "now", the default time zone of routines and the times shown in the interface all use it.
-- On a phone, a page added to the home screen and Safari keep separate cookies, so each needs pairing. Unread marks on a phone last for that visit only and do not sync with the computer.
+- LAN browser access has been removed. If you previously connected in a browser, pair again using the standalone app. Existing app authorizations remain valid.
 
 <div align="right"><a href="#readme-top">Back to top ↑</a></div>
 
@@ -225,11 +226,11 @@ To release, set `version` in `package.json` and push it, then open Release in th
 
 Dependencies point one way: `shared/` depends on nothing, `harness/` and `src/` depend only on `shared/`, and `electron/` depends on `harness/` and `shared/`. Code conventions, the glossary and the definition of done are in [AGENTS.md](AGENTS.md) (in Chinese).
 
-The standalone mobile app is in planning. The [mobile implementation and handover guide](docs/mobile.md) (in Chinese) covers the existing browser client, data isolation across computers, and independent releases.
+The standalone mobile app lives in `mobile/`. The [mobile implementation and handover guide](docs/mobile.md) (in Chinese) covers Mac pairing, permissions, data isolation across computers and independent releases.
 
 ## Feedback
 
-- For problems and suggestions, open an [issue](https://github.com/zhukunpenglinyutong/new-bot/issues). For a bug, include the version (bottom left of Settings), your OS and the steps to reproduce it; hide keys and personal details before attaching screenshots.
+- [Report security or privacy issues privately](SECURITY.md). For other problems and suggestions, open an [issue](https://github.com/zhukunpenglinyutong/new-bot/issues). For a bug, include the version (bottom left of Settings), your OS and the steps to reproduce it; hide keys and personal details before attaching screenshots.
 - Only repository collaborators can open pull requests. Everyone is welcome to discuss proposed changes in an issue.
 
 <details>

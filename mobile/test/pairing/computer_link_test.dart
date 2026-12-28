@@ -70,6 +70,55 @@ void main() {
     link = ComputerLink(host);
   });
   tearDown(() => link.dispose());
+  testWidgets(
+    'An unstable stream backs off across first snapshots and recovers its fast retry after a healthy interval',
+    (tester) async {
+      await link.pair(invite);
+      for (final maximum in [600, 1200, 2400, 4800, 9600, 9600]) {
+        final current = host.feeds.last;
+        current.add(Snapshot(0, {'chief': 'Main'}));
+        await tester.pump();
+        final count = host.feeds.length;
+        current.addError(Problem.offline);
+        await tester.pump();
+        expect(link.names, isEmpty);
+        expect(current.hasListener, isFalse);
+        await tester.pump(Duration(milliseconds: maximum * 3 ~/ 4));
+        expect(host.feeds, hasLength(count));
+        await tester.pump(Duration(milliseconds: maximum ~/ 4));
+        expect(host.feeds, hasLength(count + 1));
+      }
+      host.feeds.last.add(Snapshot(0, {'chief': 'Main'}));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 20));
+      final count = host.feeds.length;
+      host.feeds.last.addError(Problem.offline);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(host.feeds, hasLength(count + 1));
+      link.pause();
+      await tester.pump(const Duration(minutes: 2));
+      expect(host.feeds, hasLength(count + 1));
+      expect(link.problem, isNull);
+    },
+  );
+
+  testWidgets(
+    'Revocation during recovery cancels the delayed notice and further connection attempts',
+    (tester) async {
+      await link.pair(invite);
+      host.feeds.single.addError(Problem.offline);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      host.feeds.last.addError(Problem.revoked);
+      await tester.pump();
+      expect(link.problem, Problem.revoked);
+      expect(host.saved, isNull);
+      await tester.pump(const Duration(minutes: 2));
+      expect(link.problem, Problem.revoked);
+      expect(host.feeds, hasLength(2));
+    },
+  );
   for (final error in [Problem.identity, Problem.upgrade]) {
     test('Resuming after ${error.name} keeps the connection blocked', () async {
       await link.pair(invite);

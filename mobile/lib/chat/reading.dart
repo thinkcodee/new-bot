@@ -270,16 +270,14 @@ class Bubble extends StatelessWidget {
                   borderRadius: cardRadius,
                   color: background,
                 ),
-                child: mine
-                    ? Text(
-                        text,
-                        style: Font.body.copyWith(
-                          color: background.computeLuminance() > .18
-                              ? CupertinoColors.black
-                              : CupertinoColors.white,
-                        ),
-                      )
-                    : Reading(text),
+                child: DefaultTextStyle.merge(
+                  style: Font.body.copyWith(
+                    color: background.computeLuminance() > .18
+                        ? CupertinoColors.black
+                        : CupertinoColors.white,
+                  ),
+                  child: Reading(text),
+                ),
               ),
               if (details.isNotEmpty)
                 Padding(
@@ -302,118 +300,296 @@ class Bubble extends StatelessWidget {
   }
 }
 
+class _ChineseStrong extends md.InlineSyntax {
+  _ChineseStrong()
+    : super(
+        r'\*\*(?=[\u2018-\u201f\u3001-\u303f\uff01-\uff65]|[^*\n]*[\u2018-\u201f\u3001-\u303f\uff01-\uff65]\*\*)([^\s*](?:[^*\n]*[^\s*])?)\*\*(?!\*)',
+      );
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    parser.addNode(
+      md.Element('strong', parser.document.parseInline(match[1]!)),
+    );
+    return true;
+  }
+}
+
+List<md.Node> _parseMarkdown(String source) {
+  final document = md.Document(
+    extensionSet: md.ExtensionSet.gitHubFlavored,
+    inlineSyntaxes: [_ChineseStrong()],
+    encodeHtml: false,
+  );
+  final nodes = document.parse(source);
+  if (nodes case [
+    md.Element(
+      tag: 'pre',
+      children: [
+        md.Element(
+          tag: 'code',
+          attributes: {'class': 'language-markdown' || 'language-md'},
+          textContent: final body,
+        ),
+      ],
+    ),
+  ]) {
+    return document.parse(body);
+  }
+  return nodes;
+}
+
+String markdownPreview(String source) {
+  final excerpt = source.length > 1000 ? source.substring(0, 1000) : source;
+  return _parseMarkdown(excerpt)
+      .map((node) => node.textContent)
+      .join(' ')
+      .trim();
+}
+
 class Reading extends StatelessWidget {
   const Reading(this.text, {super.key});
   final String text;
   @override
   Widget build(BuildContext context) {
-    if (!RegExp(r'[#*`>|_\[\]\n]').hasMatch(text) || text.length > 60000) {
+    if (!RegExp(r'[#*`>|_\[\]\n~]|^\s*(?:[-+]|\d+[.)])\s|^---')
+        .hasMatch(text)) {
       return Text(text, style: Font.body);
     }
-    final nodes = md.Document(
-      extensionSet: md.ExtensionSet.gitHubFlavored,
-      encodeHtml: false,
-    ).parseLines(text.split('\n'));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final node in nodes)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: _block(context, node),
-          ),
-      ],
-    );
+    return _blocks(context, _parseMarkdown(text));
   }
+}
 
-  Widget _block(BuildContext context, md.Node node) {
-    if (node is! md.Element) return Text(node.textContent);
-    if (node.tag == 'pre' || node.tag == 'table') {
-      final code = node.tag == 'pre';
-      final data = code
-          ? node.textContent
-          : node.children!
-                .expand(
-                  (item) => item is md.Element
-                      ? item.children ?? <md.Node>[]
-                      : <md.Node>[],
-                )
-                .whereType<md.Element>()
-                .map(
-                  (row) => row.children!
-                      .map((cell) => cell.textContent)
-                      .join('   │   '),
-                )
-                .join('\n');
+Widget _document(String source) {
+  final nodes = _parseMarkdown(source);
+  return ListView.separated(
+    padding: const EdgeInsets.all(18),
+    itemCount: nodes.length,
+    itemBuilder: (context, index) => _block(context, nodes[index]),
+    separatorBuilder: (_, _) => const SizedBox(height: 8),
+  );
+}
+
+Widget _blocks(BuildContext context, List<md.Node> nodes) => Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  mainAxisSize: MainAxisSize.min,
+  children: [
+    for (final (index, node) in nodes.indexed)
+      Padding(
+        padding: EdgeInsets.only(top: index == 0 ? 0 : 8),
+        child: _block(context, node),
+      ),
+  ],
+);
+
+Widget _block(BuildContext context, md.Node node) {
+  if (node is! md.Element) return Text(node.textContent, style: Font.body);
+  final children = node.children ?? const <md.Node>[];
+  switch (node.tag) {
+    case 'hr':
+      return Container(height: 1, color: Palette.line.resolveFrom(context));
+    case 'blockquote':
       return Container(
         decoration: BoxDecoration(
-          color: Palette.surface.resolveFrom(context),
-          borderRadius: BorderRadius.circular(9),
+          border: Border(
+            left: BorderSide(
+              width: 3,
+              color: Palette.accent.resolveFrom(context),
+            ),
+          ),
         ),
         padding: const EdgeInsets.only(left: 10),
-        child: Row(
+        child: _blocks(context, children),
+      );
+    case 'ul':
+    case 'ol':
+      final start = int.tryParse(node.attributes['start'] ?? '') ?? 1;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (index, item) in children.whereType<md.Element>().indexed)
+            Padding(
+              padding: EdgeInsets.only(top: index == 0 ? 0 : 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (item.attributes['class'] != 'task-list-item')
+                    Text(
+                      node.tag == 'ol' ? '${start + index}.  ' : '•  ',
+                      style: Font.body,
+                    ),
+                  Flexible(
+                    child: _listItem(context, item.children ?? const []),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    case 'pre':
+      final code = node.textContent;
+      return _scrollable(
+        context,
+        code,
+        Text(
+          code.endsWith('\n') ? code.substring(0, code.length - 1) : code,
+          style: const TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 14,
+            height: 1.45,
+          ),
+        ),
+      );
+    case 'table':
+      final rows = [
+        for (final group in children.whereType<md.Element>())
+          for (final row
+              in (group.children ?? const <md.Node>[]).whereType<md.Element>())
+            (row.children ?? const <md.Node>[])
+                .whereType<md.Element>()
+                .toList(),
+      ];
+      final data = rows
+          .map((row) => row.map((cell) => cell.textContent).join('\t'))
+          .join('\n');
+      return _scrollable(
+        context,
+        data,
+        Table(
+          defaultColumnWidth: const IntrinsicColumnWidth(),
+          border: TableBorder.all(color: Palette.line.resolveFrom(context)),
           children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Text(
-                  data,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
-                ),
+            for (final row in rows)
+              TableRow(
+                decoration: row.firstOrNull?.tag == 'th'
+                    ? BoxDecoration(color: Palette.bubble.resolveFrom(context))
+                    : null,
+                children: [
+                  for (final cell in row)
+                    Container(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * .58,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      child: Text.rich(
+                        _span(context, cell),
+                        style: Font.preview,
+                      ),
+                    ),
+                ],
               ),
-            ),
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: () => copyText(data),
-              child: Icon(
-                CupertinoIcons.doc_on_doc,
-                size: 17,
-                semanticLabel: Strings.of(context).copyText,
-              ),
-            ),
           ],
         ),
       );
-    }
-    return Text.rich(_span(node), style: Font.body);
+  }
+  return Text.rich(_span(context, node), style: Font.body);
+}
+
+Widget _listItem(BuildContext context, List<md.Node> nodes) {
+  final parts = <md.Node>[];
+  var inline = <md.Node>[];
+  void flush() {
+    if (inline.isEmpty) return;
+    parts.add(md.Element('p', inline));
+    inline = [];
   }
 
-  TextSpan _span(md.Node node) {
-    if (node is! md.Element) return TextSpan(text: node.textContent);
-    final children = node.children ?? [];
-    return TextSpan(
-      style: switch (node.tag) {
-        'strong' || 'th' => const TextStyle(fontWeight: FontWeight.w700),
-        'h1' ||
-        'h2' ||
-        'h3' ||
-        'h4' => const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        'blockquote' || 'em' => const TextStyle(fontStyle: FontStyle.italic),
-        'code' => const TextStyle(fontFamily: 'monospace'),
-        _ => null,
-      },
-      children: [
-        if (node.tag == 'blockquote') const TextSpan(text: '│ '),
-        if (node.tag == 'img') TextSpan(text: node.attributes['alt'] ?? ''),
-        for (final (index, child) in children.indexed) ...[
-          if (node.tag == 'ul' || node.tag == 'ol')
-            TextSpan(
-              text:
-                  (index == 0 ? '' : '\n') +
-                  (node.tag == 'ol' ? '${index + 1}. ' : '• '),
-            ),
-          _span(child),
-        ],
-        if (node.tag == 'a' &&
-            [
-              'https',
-              'http',
-            ].contains(Uri.tryParse(node.attributes['href'] ?? '')?.scheme))
-          TextSpan(text: ' (${node.attributes['href']})'),
-      ],
-    );
+  for (final node in nodes) {
+    if (node is md.Element &&
+        const {
+          'ul',
+          'ol',
+          'p',
+          'blockquote',
+          'pre',
+          'table',
+          'hr',
+        }.contains(node.tag)) {
+      flush();
+      parts.add(node);
+    } else {
+      inline.add(node);
+    }
   }
+  flush();
+  return _blocks(context, parts);
+}
+
+Widget _scrollable(BuildContext context, String data, Widget child) =>
+    Container(
+      decoration: BoxDecoration(
+        color: Palette.surface.resolveFrom(context),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      padding: const EdgeInsets.only(left: 10, top: 6, bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DefaultTextStyle.merge(
+                style: Font.body.copyWith(
+                  color: Palette.ink.resolveFrom(context),
+                ),
+                child: child,
+              ),
+            ),
+          ),
+          CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: () => copyText(data),
+            child: Icon(
+              CupertinoIcons.doc_on_doc,
+              size: 17,
+              semanticLabel: Strings.of(context).copyText,
+            ),
+          ),
+        ],
+      ),
+    );
+
+TextSpan _span(BuildContext context, md.Node node) {
+  if (node is! md.Element) return TextSpan(text: node.textContent);
+  final children = node.children ?? [];
+  final url = node.attributes['href'];
+  final web =
+      node.tag == 'a' &&
+      url != null &&
+      ['https', 'http'].contains(Uri.tryParse(url)?.scheme);
+  return TextSpan(
+    style: switch (node.tag) {
+      'strong' || 'th' => const TextStyle(fontWeight: FontWeight.w700),
+      'h1' => const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+      'h2' => const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+      'h3' ||
+      'h4' ||
+      'h5' ||
+      'h6' => const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+      'em' => const TextStyle(fontStyle: FontStyle.italic),
+      'del' => const TextStyle(decoration: TextDecoration.lineThrough),
+      'code' => TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 14,
+        color: Palette.ink.resolveFrom(context),
+        backgroundColor: Palette.line.resolveFrom(context),
+      ),
+      'a' when web => const TextStyle(decoration: TextDecoration.underline),
+      _ => null,
+    },
+    children: [
+      if (node.tag == 'br') const TextSpan(text: '\n'),
+      if (node.tag == 'input')
+        TextSpan(text: node.attributes.containsKey('checked') ? '☑ ' : '☐ '),
+      if (node.tag == 'img') TextSpan(text: node.attributes['alt'] ?? ''),
+      for (final child in children) _span(context, child),
+      if (web && node.textContent != url) TextSpan(text: ' ($url)'),
+    ],
+  );
 }
 
 class Reader extends StatelessWidget {
@@ -455,12 +631,12 @@ class Reader extends StatelessWidget {
           child: Column(
             children: [
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(18),
-                  children: [
-                    plain ? Text(text, style: Font.body) : Reading(text),
-                  ],
-                ),
+                child: plain
+                    ? ListView(
+                        padding: const EdgeInsets.all(18),
+                        children: [Text(text, style: Font.body)],
+                      )
+                    : _document(text),
               ),
               ConstrainedBox(
                 constraints: BoxConstraints(

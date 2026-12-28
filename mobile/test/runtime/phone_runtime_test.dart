@@ -87,6 +87,8 @@ void main() {
     expect(runtime.phone.thread(Bot.chief).draft, 'New material');
     expect(store.bots.first.draft, 'New material');
     expect(store.notes('chief').single.body, 'A');
+    expect(runtime.savedInputAsNote, isTrue);
+    expect(runtime.sending, isEmpty);
   });
   test('Stopping with an empty composer restores the original draft without an extra note', () async {
     client = await connectService(runtime, stream: () => stream.stream);
@@ -97,6 +99,8 @@ void main() {
     await turn;
     expect(runtime.phone.thread(Bot.chief).draft, 'A');
     expect(store.bots.first.draft, 'A');
+    expect(runtime.savedInputAsNote, isFalse);
+    expect(runtime.sending, isEmpty);
     expect(store.notes('chief'), isEmpty);
   });
   test(

@@ -67,8 +67,46 @@ void main() {
     expect(snapshot.session?.threads.keys, snapshot.bots.keys);
     expect(snapshot.profiles.keys, snapshot.bots.keys);
     expect(await watch([first]).isEmpty, isTrue);
-    expect(request['versions'], [5, 4, 3, 2, 1]);
+    expect(request['versions'], [6, 5, 4, 3, 2, 1]);
   });
+
+  test(
+    'Group order spans batches and a foreign bot or mixed protocol is rejected',
+    () async {
+      final grouped = {
+        ...first,
+        'protocol': 6,
+        'groups': [
+          {
+            'kind': 'pinned',
+            'ids': ['bot8', 'bot0'],
+          },
+          {
+            'kind': 'section',
+            'name': 'Team',
+            'ids': List.generate(7, (i) => 'bot${i + 1}'),
+          },
+        ],
+      };
+      final end = {...last, 'protocol': 6};
+      final snapshot = await watch([grouped, end]).single;
+      if (snapshot is! Snapshot) fail('Expected snapshot');
+      expect(snapshot.groups.first.ids, ['bot8', 'bot0']);
+      expect(snapshot.groups.last.name, 'Team');
+      for (final frame in [
+        last,
+        {
+          ...batch(8, ['outsider']),
+          'protocol': 6,
+        },
+      ]) {
+        await expectLater(
+          watch([grouped, frame], close: false).first,
+          throwsA(Problem.invalid),
+        );
+      }
+    },
+  );
 
   test('The next snapshot drops bots no longer shared and leaves the previous one intact', () async {
     final frames = await watch([

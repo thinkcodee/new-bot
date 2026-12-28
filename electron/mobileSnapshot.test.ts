@@ -53,3 +53,13 @@ it('publishes an empty snapshot when the last authorized bot leaves', () => {
   expect(lines).toHaveLength(1)
   expect(JSON.parse(lines[0].slice(6))).toMatchObject({ bots: [], threads: [], batch: { offset: 0, total: 0 } })
 })
+
+it('includes the authorized desktop groups only in the first batch', () => {
+  const groups = [{ kind: 'other', ids: bots.map((bot) => bot.id) }] satisfies Extract<
+    MobileFrame,
+    { kind: 'session' }
+  >['groups']
+  const lines = [...mobileSnapshot({ ...snapshot, protocol: 6, groups, permissions: ['read', 'history'] })]
+  expect(JSON.parse(lines[0].slice(6)).groups).toEqual(groups)
+  for (const line of lines.slice(1)) expect(JSON.parse(line.slice(6))).not.toHaveProperty('groups')
+})

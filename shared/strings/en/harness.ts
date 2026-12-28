@@ -122,7 +122,7 @@ export const harness: Strings['harness'] = {
     tooLong: 'The MCP config is too long',
     topLevel: 'top level',
     invalid: (where, reason) => `The MCP config has an error (${where}): ${reason}`,
-    notJson: (reason) => `The MCP config is not valid JSON: ${reason}`,
+    notJson: 'Invalid MCP configuration JSON. Check the quotes, commas and brackets.',
     workingDirectory: 'Cannot open the MCP working directory. Check cwd and its permissions.',
     multiline:
       'MCP commands and arguments on Windows must be single lines. Save the script in a file and pass its path.',
@@ -132,6 +132,9 @@ export const harness: Strings['harness'] = {
     nameTaken: (name) =>
       `There is already an MCP server named "${name}": remove it in connectors first, or give the new one another name`,
     unknownServer: (name) => `There is no MCP server named "${name}"`,
+    protection:
+      'Cannot protect or read the MCP config. Unlock the system keychain and restart. The original file is unchanged.',
+    configChanged: 'The MCP config changed or is not a regular file. Check it and restart.',
     brokenFile: (problem) => `The MCP config file cannot be read. Fix it first: ${problem}`,
     noServers: 'The config has no mcpServers; maybe only part of it was pasted',
     notRemote: 'Only remote MCP servers need a login',

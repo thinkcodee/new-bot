@@ -202,95 +202,6 @@ class _HomeBotsState extends State<HomeBots> {
     );
   }
 
-  Widget _pins(List<Bot> items) {
-    final s = Strings.of(context);
-    return LayoutBuilder(
-      builder: (context, box) {
-        final extent = (box.maxWidth * .30).clamp(88.0, 119.0);
-        final canSwipe = items.length * extent <= box.maxWidth - 12;
-        return Container(
-          alignment: Alignment.center,
-          padding: const EdgeInsets.only(top: 8, bottom: 17),
-          margin: const EdgeInsets.fromLTRB(6, 0, 6, 5),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: Palette.ink.resolveFrom(context).withValues(alpha: .10),
-                width: 1 / MediaQuery.devicePixelRatioOf(context),
-              ),
-            ),
-          ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final bot in items)
-                  SizedBox(
-                    width: extent,
-                    child: GestureDetector(
-                      onLongPress: () => _menu(bot),
-                      onHorizontalDragEnd: canSwipe
-                          ? (event) => _menu(bot)
-                          : null,
-                      child: CupertinoButton(
-                        onPressed: () => widget.open(bot),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 6,
-                        ),
-                        child: ListenableBuilder(
-                          listenable: local.phone.thread(bot),
-                          builder: (context, child) {
-                            final thread = local.phone.thread(bot);
-                            return Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    BotAvatar(bot, size: 72),
-                                    if (thread.unread > 0)
-                                      Positioned(
-                                        right: 0,
-                                        bottom: 2,
-                                        child: Unread(thread.unread),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 9),
-                                Text(
-                                  bot.label(s),
-                                  style: Font.body.copyWith(
-                                    fontSize: 15,
-                                    color: Palette.ink.resolveFrom(context),
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                if (thread.draft.isNotEmpty)
-                                  Text(
-                                    s.draftPreview(thread.draft),
-                                    style: Font.detail.copyWith(
-                                      color: Palette.soft.resolveFrom(context),
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget _heading(String key, String name, {required bool empty}) {
     final strings = Strings.of(context);
     final folded = widget.collapsed.contains(key);
@@ -392,7 +303,13 @@ class _HomeBotsState extends State<HomeBots> {
             key: const PageStorageKey('phone'),
             padding: EdgeInsets.only(bottom: undo == null ? 16 : 74),
             children: [
-              if (pins.isNotEmpty) _pins(pins),
+              if (pins.isNotEmpty)
+                PinnedBots(
+                  items: pins,
+                  device: local.phone,
+                  open: widget.open,
+                  manage: _menu,
+                ),
               ?widget.resume,
               if (isPhoneGuideVisible) GuideReminder(local),
               for (final entry in groups.entries)

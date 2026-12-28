@@ -120,6 +120,7 @@ function islandOf(props: Partial<ComponentProps<typeof BotIsland>> = {}) {
       notice={undefined}
       onDismissNotice={vi.fn()}
       onDebugChange={vi.fn()}
+      onAnswerDuty={vi.fn()}
       decisions={NOTHING_WAITS}
       {...props}
     />
@@ -162,6 +163,7 @@ it('shows how much context the chat sends, in debug mode only', () => {
       notice={undefined}
       onDismissNotice={vi.fn()}
       onDebugChange={vi.fn()}
+      onAnswerDuty={vi.fn()}
       decisions={NOTHING_WAITS}
     />,
   )
@@ -228,6 +230,7 @@ it('opens on the context again once the turn it was opened on is over', async ()
       notice={undefined}
       onDismissNotice={vi.fn()}
       onDebugChange={vi.fn()}
+      onAnswerDuty={vi.fn()}
       decisions={NOTHING_WAITS}
     />,
   )
@@ -390,6 +393,7 @@ it('opens on a new ask of its own chat, and lets one of another chat go unseen',
       notice={{ kind: 'ask', id: 8, botId: 'writer', seq: 4 }}
       onDismissNotice={onDismissNotice}
       onDebugChange={vi.fn()}
+      onAnswerDuty={vi.fn()}
       decisions={decisions}
     />,
   )

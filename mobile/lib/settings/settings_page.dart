@@ -230,7 +230,38 @@ class _SettingsPageState extends State<SettingsPage> {
             hint: cacheSize,
             open: () => open(const DataSettings()),
           ),
-          [s.imageCache, s.clearCache, s.localData],
+          [
+            s.imageCache,
+            s.clearCache,
+            s.localData,
+            s.clearUpgradeCopies,
+            s.erasePhone,
+          ],
+        ),
+        (
+          Entry(
+            s.privacyPolicy,
+            icon: CupertinoIcons.lock,
+            open: () => open(
+              DetailPage(s.privacyPolicy, [
+                for (final text in [
+                  s.privacyLocal,
+                  s.privacyCloud,
+                  s.privacyComputer,
+                  s.privacyPermissions,
+                  s.privacyRetention,
+                  s.privacyContact,
+                ])
+                  Section([
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(text, style: Font.body),
+                    ),
+                  ]),
+              ]),
+            ),
+          ),
+          [s.localData, s.cloudModel],
         ),
         (
           Entry(

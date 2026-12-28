@@ -274,12 +274,6 @@ const PATHS = {
       <path d="M11 18h2" />
     </>
   ),
-  tablet: (
-    <>
-      <rect x="4.5" y="3" width="15" height="18" rx="2.5" />
-      <path d="M11 18h2" />
-    </>
-  ),
   laptop: (
     <>
       <rect x="5" y="5" width="14" height="10" rx="1.5" />

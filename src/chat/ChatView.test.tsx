@@ -54,6 +54,7 @@ function renderChat(
           taskOf: vi.fn(),
           processOf: vi.fn(),
           stop: vi.fn(),
+          amend: vi.fn(),
         }}
       >
         <ChatView
@@ -75,6 +76,7 @@ function renderChat(
           island={() => null}
           isPanelOpen={false}
           onTogglePanel={() => {}}
+          onUploadSkill={vi.fn()}
           onIgnoreAsk={async () => true}
         />
       </TasksContext>

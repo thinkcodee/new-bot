@@ -49,15 +49,6 @@ app.*.map.json
 
 /lib/generated/
 /lib/demo/generated/
-*.ipa
-*.xcarchive
-*.dSYM
-*.mobileprovision
-*.p12
-*.p8
-*.pem
-*.jks
-*.keystore
 .gradle/
 local.properties
 /flutter/

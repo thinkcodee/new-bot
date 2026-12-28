@@ -159,6 +159,7 @@ class _Batches {
         session == null ||
         frame.offset != _bots.length ||
         frame.total != first.total ||
+        frame.protocol != first.protocol ||
         part.sequence != first.snapshot.sequence ||
         initial.grant != session.grant ||
         initial.recipient != session.recipient ||
@@ -170,12 +171,22 @@ class _Batches {
     _profiles.addAll(part.profiles);
     _threads.addAll(session.threads);
     if (_bots.length < frame.total) return [];
-    final snapshot = Snapshot(part.sequence, Map.unmodifiable(_bots), (
-      grant: session.grant,
-      recipient: session.recipient,
-      permissions: session.permissions,
-      threads: Map.unmodifiable(_threads),
-    ), Map.unmodifiable(_profiles));
+    final groups = first.snapshot.groups;
+    if (groups.any((group) => group.ids.any((id) => !_bots.containsKey(id)))) {
+      throw Problem.invalid;
+    }
+    final snapshot = Snapshot(
+      part.sequence,
+      Map.unmodifiable(_bots),
+      (
+        grant: session.grant,
+        recipient: session.recipient,
+        permissions: session.permissions,
+        threads: Map.unmodifiable(_threads),
+      ),
+      Map.unmodifiable(_profiles),
+      groups,
+    );
     _first = null;
     _bots.clear();
     _profiles.clear();

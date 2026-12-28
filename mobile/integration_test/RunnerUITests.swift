@@ -44,6 +44,25 @@ final class RunnerUITests: XCTestCase {
     XCTAssertFalse(button("继续新手指引").exists)
   }
 
+  func testPrivacy() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["FLUTTER_TARGET"]?.hasSuffix("main.dart") == true)
+    continueAfterFailure = false
+    app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launch()
+    enterPhone()
+    tap("设置")
+    if !button("隐私政策").isHittable { app.swipeUp() }
+    tap("隐私政策")
+    let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "本机存储"))
+    XCTAssertTrue(notice.firstMatch.waitForExistence(timeout: 5))
+    capture("Privacy")
+    tap("返回")
+    tap("数据")
+    tap("清空本机数据")
+    tap("取消")
+    XCTAssertTrue(button("清空本机数据").waitForExistence(timeout: 5))
+  }
+
   func testNavigation() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["FLUTTER_TARGET"]?.hasSuffix("main.dart") == true)
     continueAfterFailure = false

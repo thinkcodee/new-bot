@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:new_bot_mobile/runtime/clean_image.dart';
 import 'package:new_bot_mobile/runtime/organization.dart';
 import 'package:new_bot_mobile/runtime/online.dart';
 import 'package:new_bot_mobile/runtime/accounts.dart';
@@ -9,10 +10,11 @@ import 'package:flutter/foundation.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
-enum LocalFailure { cloud, noModel, storage, tooLong, interrupted }
+enum LocalFailure { image, cloud, noModel, storage, tooLong, interrupted }
 
 final class PhoneRuntime extends ChangeNotifier {
   PhoneRuntime(this.store) {
+    purgeExpired();
     for (final profile in store.bots) {
       phone
           .thread(Bot(profile.id, profile.name))
@@ -53,6 +55,39 @@ final class PhoneRuntime extends ChangeNotifier {
     return true;
   }
 
+  bool deleteBot(String id) {
+    if (id == 'chief' ||
+        active == id ||
+        _restoreBy(id) == null ||
+        hasIndividualService(id) ||
+        store.handoffs.hasPending(id)) {
+      return false;
+    }
+    models.select(
+      id,
+      null,
+      save: (config) {
+        store.eraseDismissed(id, config);
+        phone.forgetThread(id);
+        if (failureBot == id) {
+          failureBot = null;
+          failure = null;
+        }
+      },
+    );
+    return true;
+  }
+
+  void purgeExpired() {
+    for (final id in store.expiredBots(DateTime.now())) {
+      try {
+        deleteBot(id);
+      } on Exception {
+        // A failed transaction leaves the timestamp in place for the next open.
+      }
+    }
+  }
+
   void restore(String id) {
     if (recoverable.any((item) => item.bot.id == id)) {
       change('restoreBy/$id', '');
@@ -79,6 +114,7 @@ final class PhoneRuntime extends ChangeNotifier {
   LocalFailure? failure;
   String partial = '';
   String sending = '';
+  bool savedInputAsNote = false;
   StreamIterator<String>? _generation;
   Online? _online;
   (String, String)? _destination;
@@ -231,6 +267,7 @@ final class PhoneRuntime extends ChangeNotifier {
       prompt = encode();
     }
     if (prompt.length > 12000) return _failed(id, LocalFailure.tooLong);
+    savedInputAsNote = false;
     sending = input;
     thread.draft = '';
     shortTask = task;
@@ -243,6 +280,15 @@ final class PhoneRuntime extends ChangeNotifier {
     late final StreamIterator<String> generation;
     late final String model;
     Stream<String> online() async* {
+      String? picture;
+      if (image != null && image.isNotEmpty) {
+        try {
+          picture = await cleanImage(image);
+        } on Object {
+          throw LocalFailure.image;
+        }
+        if (_generation != generation) return;
+      }
       final provider = await models.provider(id);
       if (active != id ||
           _route(id) != destination ||
@@ -253,7 +299,7 @@ final class PhoneRuntime extends ChangeNotifier {
       _online = provider;
       yield* provider.reply(
         prompt,
-        image: image == '' ? null : image,
+        image: picture,
         usage: (count) => store.setOption(
           'tokens/$id',
           '${count + (int.tryParse(store.option("tokens/$id") ?? "") ?? 0)}',
@@ -300,6 +346,7 @@ final class PhoneRuntime extends ChangeNotifier {
         _generation = null;
         _online = null;
         active = null;
+        sending = '';
         partial = '';
         notifyListeners();
       }
@@ -314,6 +361,7 @@ final class PhoneRuntime extends ChangeNotifier {
         store.draft(id, sending);
       } else if (thread.draft != sending) {
         store.keep(id, sending);
+        savedInputAsNote = true;
       }
       if (partial.trim().isNotEmpty) {
         store.keep(id, partial, kind: 'unfinished');
@@ -334,6 +382,7 @@ final class PhoneRuntime extends ChangeNotifier {
     _generation = null;
     active = null;
     _recover(id, LocalFailure.interrupted);
+    sending = '';
   }
 
   @override

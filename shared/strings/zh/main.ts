@@ -93,24 +93,8 @@ export const main = {
     importButton: '导入并重启',
     importFailed: '没能导入数据，应用会重新打开',
   },
-  lan: {
-    ownAddressOnly: '只接受这台电脑的局域网地址',
-    sameOriginOnly: '不接受别的网页发来的请求',
-    badDeviceName: '设备名称不对',
-    notPaired: '这台设备还没连上电脑',
-    desktopOnly: '这件事只能在电脑上做',
-    noSuchPath: '没有这个地址',
-    portInUse: (port: number) => `端口 ${port} 被别的程序占用了`,
-    cannotStart: (reason: string) => `开不了局域网访问：${reason}`,
-    tooLarge: '一次发的东西太大了',
-  },
-  pairing: {
-    expired: '这个连接请求已经过期了',
-    wrongCode: '配对码不对，照手机上显示的再输一遍',
-  },
   library: {
     cannotOpen: (name: string, reason: string) => `打不开 ${name}：${reason}`,
-    desktopOnly: '这个文件只能在电脑上打开',
     missing: '资料库里没有这个文件',
   },
   chatImage: {

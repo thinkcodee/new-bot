@@ -3,17 +3,19 @@ import { MAX_MOBILE_THREADS, MobileFrame } from '../shared/mobile'
 const MAX_LINE_BYTES = 1048576
 
 export function* mobileSnapshot(snapshot: Extract<MobileFrame, { kind: 'session' | 'bots' }>) {
-  if (snapshot.kind === 'bots' || snapshot.protocol !== 5) {
+  if (snapshot.kind === 'bots' || snapshot.protocol < 5) {
     yield 'data: ' + JSON.stringify(MobileFrame.parse(snapshot)) + '\n\n'
     return
   }
+  const { groups, ...session } = snapshot
   const total = snapshot.bots.length
   let offset = 0
   do {
     let count = Math.min(MAX_MOBILE_THREADS, total - offset)
     while (true) {
       const frame = MobileFrame.parse({
-        ...snapshot,
+        ...session,
+        ...(offset === 0 && groups && { groups }),
         bots: snapshot.bots.slice(offset, offset + count),
         threads: snapshot.threads.slice(offset, offset + count),
         batch: { offset, total },

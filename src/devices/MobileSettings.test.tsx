@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { MobileView } from '../../shared/mobile'
@@ -141,4 +141,80 @@ it('selects every bot and supported permission in one click but still requires t
       'team',
     ],
   })
+})
+
+function pairedPhone() {
+  const user = userEvent.setup()
+  const restrict = vi.fn(async () => {})
+  const revoke = vi.fn(async () => {})
+  const shared = Array.from({ length: 201 }, (_, index) => ({ id: 'id' + index, name: 'Shared assistant ' + index }))
+  const view: MobileView = {
+    isOn: true,
+    pending: null,
+    invitation: null,
+    bots: shared,
+    phones: [
+      {
+        id: 'first',
+        phone: 'Android',
+        isOnline: true,
+        botIds: shared.map((bot) => bot.id),
+        permissions: ['read', 'send'],
+      },
+      { id: 'second', phone: 'iPhone', isOnline: false, botIds: [shared[0].id] },
+    ],
+  }
+  render(
+    <MobileSettings
+      bridge={{
+        read: async () => view,
+        subscribe: () => () => {},
+        setEnabled: vi.fn(),
+        invite: vi.fn(),
+        cancel: vi.fn(),
+        answer: vi.fn(),
+        restrict,
+        revoke,
+      }}
+    />,
+  )
+  return { user, restrict, revoke }
+}
+
+it('summarizes large grants and reveals all shared names and permissions only for the chosen phone', async () => {
+  const { user, restrict } = pairedPhone()
+  const phone = within(await screen.findByRole('article', { name: 'Android' }))
+  expect(phone.getByText('201 个 Bot · 2 项权限')).toBeInTheDocument()
+  expect(phone.queryByText(/Shared assistant/)).not.toBeInTheDocument()
+  const manage = phone.getByRole('button', { name: '管理', expanded: false })
+  await user.click(manage)
+  expect(phone.getAllByRole('listitem')).toHaveLength(201)
+  await waitFor(() => expect(phone.getByText('Shared assistant 200')).toBeVisible())
+  await user.click(phone.getByRole('checkbox', { name: '发送文字给电脑主模型' }))
+  expect(restrict).toHaveBeenCalledWith('first', ['read'])
+  await user.click(manage)
+  await waitFor(() => expect(phone.queryByRole('checkbox')).not.toBeInTheDocument())
+})
+
+it('clears the dependent permissions together when read access is removed', async () => {
+  const { user, restrict } = pairedPhone()
+  const phone = within(await screen.findByRole('article', { name: 'Android' }))
+  await user.click(phone.getByRole('button', { name: '管理' }))
+  await user.click(phone.getByRole('checkbox', { name: '查看近期对话、任务与问题' }))
+  expect(restrict).toHaveBeenCalledWith('first', [])
+})
+
+it('shows names-only access offline and revokes just that phone after confirmation', async () => {
+  const { user, revoke } = pairedPhone()
+  const phone = within(await screen.findByRole('article', { name: 'iPhone' }))
+  expect(phone.getByText('离线')).toBeVisible()
+  await user.click(phone.getByRole('button', { name: '管理' }))
+  await waitFor(() => expect(phone.getByText('Shared assistant 0')).toBeVisible())
+  expect(phone.queryByRole('checkbox')).not.toBeInTheDocument()
+  await user.click(phone.getByRole('button', { name: '撤销授权' }))
+  expect(revoke).not.toHaveBeenCalled()
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).toHaveTextContent('iPhone')
+  await user.click(within(dialog).getByRole('button', { name: '撤销授权' }))
+  expect(revoke).toHaveBeenCalledWith('second')
 })

@@ -311,6 +311,7 @@ class _BotListState extends State<BotList> {
                 ? ConversationSearch(local, widget.handoffs, _open)
                 : selected != null && term.isEmpty
                 ? SharedBots(
+                    key: ObjectKey(selected.computer),
                     link: selected,
                     devices: devices,
                     onChanged: _select,

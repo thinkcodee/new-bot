@@ -4,7 +4,7 @@ import 'package:new_bot_mobile/devices/device.dart';
 import 'dart:convert';
 
 const request = {
-  'versions': [5, 4, 3, 2, 1],
+  'versions': [6, 5, 4, 3, 2, 1],
   'capability': 'botNames',
 };
 const _invalid = FormatException('Invalid mobile protocol');
@@ -106,8 +106,55 @@ class Accepted extends Frame {
   final String ref;
 }
 
+typedef BotGroup = ({String kind, String? name, List<String> ids});
+
+List<BotGroup> _groups(Object? input, int total, Iterable<String> bots) {
+  if (input is! List<Object?> || input.length > total) throw _invalid;
+  final seen = <String>{};
+  final groups = <BotGroup>[];
+  for (final item in input) {
+    if (item is! Map<String, dynamic>) throw _invalid;
+    final kind = item['kind'];
+    final name = item['name'];
+    final ids = item['ids'];
+    if (kind is! String ||
+        ids is! List<Object?> ||
+        ids.isEmpty ||
+        ids.length > total) {
+      throw _invalid;
+    }
+    if (kind == 'section') {
+      if (item.length != 3 || name is! String || name.length > 80) {
+        throw _invalid;
+      }
+    } else if (item.length != 2 ||
+        !const {'pinned', 'other', 'archived', 'hidden'}.contains(kind)) {
+      throw _invalid;
+    }
+    for (final id in ids) {
+      if (id is! String || !_identifier.hasMatch(id) || !seen.add(id)) {
+        throw _invalid;
+      }
+    }
+    groups.add((
+      kind: kind,
+      name: name is String ? name : null,
+      ids: List<String>.unmodifiable(ids),
+    ));
+  }
+  if (seen.length != total || !seen.containsAll(bots)) throw _invalid;
+  return List.unmodifiable(groups);
+}
+
 class Snapshot extends Frame {
-  Snapshot(this.sequence, this.bots, [this.session, this.profiles = const {}]);
+  Snapshot(
+    this.sequence,
+    this.bots, [
+    this.session,
+    this.profiles = const {},
+    this.groups = const [],
+  ]);
+  final List<BotGroup> groups;
   final Map<String, Bot> profiles;
   final Session? session;
   final int sequence;
@@ -115,7 +162,8 @@ class Snapshot extends Frame {
 }
 
 class SessionBatch extends Frame {
-  SessionBatch(this.offset, this.total, this.snapshot);
+  SessionBatch(this.offset, this.total, this.snapshot, this.protocol);
+  final int protocol;
   final int offset;
   final int total;
   final Snapshot snapshot;
@@ -192,7 +240,7 @@ Frame parseFrame(Object? input) {
       return Accepted(ref);
     case {
           'kind': 'session',
-          'protocol': 2 || 3 || 4 || 5,
+          'protocol': 2 || 3 || 4 || 5 || 6,
           'seq': int sequence,
           'bots': List<Object?> rows,
           'grant': String _,
@@ -203,6 +251,7 @@ Frame parseFrame(Object? input) {
             switch (input['protocol']) {
               2 => 7,
               5 => 9,
+              6 => input.containsKey('groups') ? 10 : 9,
               _ => 8,
             }:
       final snapshot = parseFrame({
@@ -213,36 +262,42 @@ Frame parseFrame(Object? input) {
         'bots': rows,
       });
       if (snapshot is! Snapshot) throw _invalid;
-      final part = Snapshot(
-        sequence,
-        snapshot.bots,
-        decodeSession(input, snapshot.bots.keys),
-        {
-          for (final item in threads)
-            if (item case {
-              'id': String id,
-              'profile': {
-                'level': int level,
-                'color': String color,
-                'shape': String shape,
-              },
-            })
-              id: Bot(
-                id,
-                snapshot.bots[id]!,
-                switch (shape) {
-                  'clover' => 0,
-                  'blob' => 2,
-                  _ => 1,
-                },
-                null,
-                level,
-                0xff000000 | int.parse(color.substring(1), radix: 16),
-              ),
-        },
-      );
-      if (input['protocol'] != 5) return part;
+      final protocol = input['protocol'];
       final batch = input['batch'];
+      final session = decodeSession(input, snapshot.bots.keys);
+      List<BotGroup> groups = const [];
+      if (protocol == 6) {
+        if (!session.permissions.contains('history')) throw _invalid;
+        if (batch case {'offset': 0, 'total': int total}) {
+          groups = _groups(input['groups'], total, snapshot.bots.keys);
+        } else if (input.containsKey('groups')) {
+          throw _invalid;
+        }
+      }
+      final part = Snapshot(sequence, snapshot.bots, session, {
+        for (final item in threads)
+          if (item case {
+            'id': String id,
+            'profile': {
+              'level': int level,
+              'color': String color,
+              'shape': String shape,
+            },
+          })
+            id: Bot(
+              id,
+              snapshot.bots[id]!,
+              switch (shape) {
+                'clover' => 0,
+                'blob' => 2,
+                _ => 1,
+              },
+              null,
+              level,
+              0xff000000 | int.parse(color.substring(1), radix: 16),
+            ),
+      }, groups);
+      if (protocol is! int || protocol < 5) return part;
       if (batch case {'offset': int offset, 'total': int total}
           when batch is Map<String, dynamic> &&
               batch.length == 2 &&
@@ -251,7 +306,7 @@ Frame parseFrame(Object? input) {
               offset + rows.length <= total &&
               (rows.isNotEmpty || total == 0) &&
               part.session?.permissions.contains('read') == true) {
-        return SessionBatch(offset, total, part);
+        return SessionBatch(offset, total, part, protocol);
       }
       throw _invalid;
     case {'kind': 'removed'} when input.length == 1:

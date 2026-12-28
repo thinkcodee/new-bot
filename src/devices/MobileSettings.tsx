@@ -4,8 +4,10 @@ import { extraPermissions, type Permissions } from '../../shared/mobileSession'
 import { MAX_MOBILE_THREADS, type MobileBridge, type MobileView } from '../../shared/mobile'
 import { strings } from '../../shared/strings'
 import { ipcErrorMessage } from '../ipcErrorMessage'
-import { SettingsRow, SettingsSection } from '../settings/SettingsSection'
+import { SettingsPage, SettingsRow, SettingsSection } from '../settings/SettingsSection'
 import { Button, PrimaryButton } from '../ui/Button'
+import { Collapsible } from '../ui/Collapsible'
+import { Icon } from '../ui/Icon'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { QrCode } from '../ui/QrCode'
 import { Switch } from '../ui/Switch'
@@ -22,12 +24,13 @@ export function MobileSettings({ bridge }: { bridge: MobileBridge }) {
   useSubscription(bridge.subscribe, setView)
   useReadOnMount(bridge.read, (initial) => setView((current) => current ?? initial), fail)
   const pending = view?.pending
+  const target = view?.phones.find((phone) => phone.id === removing)
   const run = (task: Promise<void>) => {
     setFailure(null)
     task.catch(fail)
   }
   return (
-    <>
+    <SettingsPage title={strings().settings.dialog.pages.devices} intro={words.intro}>
       {view && (
         <SettingsSection>
           <SettingsRow id="mobile-access" label={words.title} hint={words.hint}>
@@ -45,62 +48,144 @@ export function MobileSettings({ bridge }: { bridge: MobileBridge }) {
               ) : view.invitation ? (
                 <Invitation text={view.invitation} cancel={() => run(bridge.cancel())} />
               ) : (
-                <Button onClick={() => run(bridge.invite())}>{words.invite}</Button>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="min-w-0 flex-1 basis-48 text-sm text-soft">{words.inviteHint}</span>
+                  <Button onClick={() => run(bridge.invite())} className="flex items-center gap-1.5">
+                    <Icon name="plus" size={15} />
+                    {words.invite}
+                  </Button>
+                </div>
               )}
             </div>
           )}
+        </SettingsSection>
+      )}
+      {view && view.phones.length > 0 && (
+        <SettingsSection title={words.paired(view.phones.length)}>
           {view.phones.map((phone) => (
-            <SettingsRow
+            <PairedPhone
               key={phone.id}
-              label={phone.phone}
-              hint={[
-                phone.isOnline ? strings().devices.settings.online : strings().devices.settings.offline,
-                ...view.bots.filter((bot) => phone.botIds.includes(bot.id)).map((bot) => bot.name),
-              ].join(' · ')}
-            >
-              {phone.permissions?.length ? (
-                <details className="text-sm">
-                  <summary>{words.access}</summary>
-                  {phone.permissions.map((permission) => (
-                    <label key={permission} className="mt-2 flex gap-2">
-                      <input
-                        type="checkbox"
-                        checked
-                        onChange={() =>
-                          run(
-                            bridge.restrict(
-                              phone.id,
-                              permission === 'read'
-                                ? []
-                                : (phone.permissions?.filter((entry) => entry !== permission) ?? []),
-                            ),
-                          )
-                        }
-                      />
-                      {words[permission]}
-                    </label>
-                  ))}
-                  <p className="text-soft">{words.restrictHint}</p>
-                </details>
-              ) : null}
-              <Button onClick={() => setRemoving(phone.id)}>{words.revoke}</Button>
-            </SettingsRow>
+              phone={phone}
+              bots={view.bots}
+              onRestrict={(permissions) => run(bridge.restrict(phone.id, permissions))}
+              onRevoke={() => setRemoving(phone.id)}
+            />
           ))}
         </SettingsSection>
       )}
-      {failure && <p className="mt-2 text-sm text-danger">{failure}</p>}
+      {failure && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          {failure}
+        </p>
+      )}
       <AnimatePresence>
-        {removing && (
+        {target && (
           <ConfirmDialog
             title={words.revoking}
-            body={words.notice}
+            body={words.notice(target.phone)}
             confirmLabel={words.revoke}
-            onConfirm={() => run(bridge.revoke(removing))}
+            onConfirm={() => run(bridge.revoke(target.id))}
             onClose={() => setRemoving(null)}
           />
         )}
       </AnimatePresence>
-    </>
+    </SettingsPage>
+  )
+}
+
+interface PhoneProps {
+  phone: MobileView['phones'][number]
+  bots: MobileView['bots']
+  onRestrict: (permissions: Permissions) => void
+  onRevoke: () => void
+}
+
+function PairedPhone({ phone, bots, onRestrict, onRevoke }: PhoneProps) {
+  const words = strings().devices.mobile
+  const [isOpen, setIsOpen] = useState(false)
+  const permissions = phone.permissions ?? []
+  const ids = new Set(phone.botIds)
+  const shared = bots.filter((bot) => ids.has(bot.id))
+  return (
+    <article aria-label={phone.phone} className="px-5 py-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-1 basis-48 items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-md bg-bubble text-soft">
+            <Icon name="phone" size={20} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2">
+              <bdi className="text-md font-medium wrap-anywhere">{phone.phone}</bdi>
+              <span className="flex items-center gap-1.5 text-xs text-soft">
+                <span
+                  data-online={phone.isOnline || undefined}
+                  className="size-1.5 rounded-full bg-hover data-online:bg-online"
+                />
+                {phone.isOnline ? words.online : words.offline}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-soft">{words.grant(shared.length, permissions.length)}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button aria-expanded={isOpen} className="flex items-center gap-1" onClick={() => setIsOpen(!isOpen)}>
+            {words.manage}
+            <span data-open={isOpen || undefined} className="text-soft transition-transform data-open:rotate-180">
+              <Icon name="down" size={14} />
+            </span>
+          </Button>
+          <Button onClick={onRevoke}>{words.revoke}</Button>
+        </div>
+      </div>
+      <Collapsible isOpen={isOpen}>
+        <PhoneAccess bots={shared} permissions={permissions} onRestrict={onRestrict} />
+      </Collapsible>
+    </article>
+  )
+}
+
+function PhoneAccess({
+  bots,
+  permissions,
+  onRestrict,
+}: Pick<PhoneProps, 'bots' | 'onRestrict'> & { permissions: Permissions }) {
+  const words = strings().devices.mobile
+  return (
+    <div className="mt-4 space-y-4 border-t border-line pt-4 text-sm">
+      {permissions.length > 0 && (
+        <fieldset className="min-w-0">
+          <legend className="font-medium">{words.access}</legend>
+          <p className="mt-1 mb-2 text-xs text-soft">{words.restrictHint}</p>
+          {permissions.map((permission) => (
+            <label key={permission} className="flex items-start gap-2.5 py-1">
+              <input
+                type="checkbox"
+                className="mt-1 shrink-0 accent-accent focus-visible:ring-2 focus-visible:ring-accent"
+                checked
+                onChange={() =>
+                  onRestrict(permission === 'read' ? [] : permissions.filter((item) => item !== permission))
+                }
+              />
+              {words[permission]}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <div>
+        <h4 className="mb-2 font-medium">{words.sharedBots}</h4>
+        {bots.length ? (
+          <ul className="grid max-h-40 grid-cols-2 gap-x-4 gap-y-1 overflow-y-auto text-soft">
+            {bots.map((bot) => (
+              <li key={bot.id} className="wrap-anywhere">
+                <bdi>{bot.name}</bdi>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-soft">{words.noBots}</p>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -108,9 +193,9 @@ function Invitation({ text, cancel }: { text: string; cancel: () => void }) {
   const words = strings().devices.mobile
   const [copied, copy] = useCopy()
   return (
-    <div className="flex items-center gap-5">
+    <div className="flex flex-wrap items-center gap-5">
       <QrCode text={text} size={156} label={words.qr} />
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1 basis-60">
         <p className="text-sm text-soft">{words.instructions}</p>
         <p className="my-3 font-mono text-xs break-all select-text">{text}</p>
         <div className="flex flex-wrap gap-2">
@@ -171,7 +256,7 @@ function Approval({ request, bots, answer }: Props) {
       </div>
       <p className="mt-1 text-sm text-soft">{request.canChoose ? words.scope : words.choose}</p>
       {request.canChoose && !canSelectAll && <p className="mt-1 text-sm">{words.legacyLimit(MAX_MOBILE_THREADS)}</p>}
-      <div className="mt-3 flex items-center justify-between gap-2 text-sm">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
         <span>{words.selectedBots(botIds.length, bots.length)}</span>
         <Button disabled={!bots.length} onClick={() => setSelected(new Set(hasAllBots ? [] : allIds))}>
           {hasAllBots ? words.clearBots : words.selectBots}
@@ -179,30 +264,32 @@ function Approval({ request, bots, answer }: Props) {
       </div>
       <div className="mt-2 mb-3 grid max-h-40 grid-cols-2 gap-2 overflow-y-auto">
         {bots.map(({ id, name }) => (
-          <label key={id} className="flex min-w-0 items-center gap-2 text-md">
+          <label key={id} className="flex min-w-0 items-start gap-2 text-sm">
             <input
               type="checkbox"
+              className="mt-1 shrink-0 accent-accent"
               checked={selected.has(id)}
               onChange={(event) =>
                 setSelected(new Set(event.target.checked ? [...botIds, id] : botIds.filter((other) => other !== id)))
               }
             />
-            <span className="truncate">{name}</span>
+            <span className="wrap-anywhere">{name}</span>
           </label>
         ))}
       </div>
       {request.canChoose && (
         <div className="mb-3 grid gap-1 text-sm">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <bdi className="break-all text-soft">{request.recipient ?? words.noModel}</bdi>
             <Button onClick={() => setPermissions(hasAllPermissions ? [] : available)}>
               {hasAllPermissions ? words.clearPermissions : words.selectPermissions}
             </Button>
           </div>
           {choices.map((choice) => (
-            <label key={choice} className="flex items-center gap-2">
+            <label key={choice} className="flex items-start gap-2 py-0.5">
               <input
                 type="checkbox"
+                className="mt-1 shrink-0 accent-accent"
                 checked={permissions.includes(choice)}
                 disabled={(choice !== 'read' && !permissions.includes('read')) || !available.includes(choice)}
                 onChange={(event) =>
@@ -230,7 +317,7 @@ function Approval({ request, bots, answer }: Props) {
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
-          className="h-8 min-w-0 flex-1 rounded-md border border-line px-3 text-sm"
+          className="h-8 min-w-0 flex-1 basis-48 rounded-md border border-line px-3 text-sm"
           aria-label={words.code}
           placeholder={words.code}
           inputMode="numeric"
