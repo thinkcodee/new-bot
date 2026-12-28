@@ -83,6 +83,7 @@ export function PhoneApp({ bridge, connection, initialSidebar }: Props) {
   const harness = useHarness(bridge, {
     activeId: shownId,
     isPanelOpen,
+    viewedTask: bot ? panelNav.task : null,
     drafts,
     sidebar,
     canSave: false, // the computer keeps the sidebar: a phone reads it and never writes it back
@@ -94,7 +95,7 @@ export function PhoneApp({ bridge, connection, initialSidebar }: Props) {
     onEntry: (id, entry, before) => {
       if (entry.kind !== 'bot' || id === bot?.id) return
       setUnread((counts) => ({ ...counts, [id]: (counts[id] ?? 0) + 1 }))
-      notices.onEntry(id, bot?.id ?? '', entry, before, false, null) // only another bot's reply: no island says it woke
+      notices.onEntry(id, bot?.id ?? '', entry, before, false, null, harness.thread(id)) // only another bot's reply: no island says it woke
     },
     onTrace: () => {},
     onRoutines: () => {},
@@ -123,7 +124,6 @@ export function PhoneApp({ bridge, connection, initialSidebar }: Props) {
     openTask(ref: TaskRef | null) {
       if (ref && ref.botId !== bot?.id) openBot(ref.botId)
       panelNav.openTask(ref)
-      if (ref) harness.loadProcess(ref.botId, ref.taskId)
     },
   }
   const notice = notices.current
@@ -161,7 +161,7 @@ export function PhoneApp({ bridge, connection, initialSidebar }: Props) {
                       viewing={viewing}
                       drafts={drafts}
                       island={(decisions) => (
-                        <PhoneTitle bot={bot} bots={sidebar.bots} entries={thread.entries} decisions={decisions} />
+                        <PhoneTitle bot={bot} bots={sidebar.bots} thread={thread} decisions={decisions} />
                       )}
                       isPanelOpen={false}
                       onTogglePanel={() => setIsPanelOpen(true)}

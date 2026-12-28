@@ -141,3 +141,43 @@ it('scrolls to loaded history even when it replaces an equally tall chat within 
   rerender(<Scroller chat="b" />)
   expect(element.scrollTop).toBe(900)
 })
+
+it('keeps the same distance from the end when the reader has already scrolled up in a preview', () => {
+  const { rerender } = render(<Scroller chat="a" ready={false} />)
+  const element = screen.getByTestId('scroller')
+  const height = { value: 900 }
+  layOut(element, height)
+  element.scrollTop = 600
+  fireEvent.scroll(element)
+  height.value = 88_100
+  rerender(<Scroller chat="a" />)
+  expect(element.scrollTop).toBe(87_800)
+  height.value += 200
+  act(() => resized())
+  expect(element.scrollTop).toBe(87_800)
+  rerender(<Scroller chat="b" />)
+  expect(element.scrollTop).toBe(height.value)
+})
+
+it('restores a return position after an evicted conversation has reloaded, only for that chat', () => {
+  let startNextAt = (_top: number) => {}
+  function Returner({ chat, ready }: { chat: string; ready: boolean }) {
+    const ref = useRef<HTMLDivElement>(null)
+    startNextAt = useStickToBottom(ref, chat, ready).startNextAt
+    return <div ref={ref} data-testid="scroller" />
+  }
+  const { rerender } = render(<Returner chat="a" ready />)
+  const element = screen.getByTestId('scroller')
+  const height = { value: 100 }
+  layOut(element, height)
+  startNextAt(600)
+  rerender(<Returner chat="b" ready={false} />)
+  element.scrollTop = 0
+  height.value = 1200
+  rerender(<Returner chat="b" ready />)
+  expect(element.scrollTop).toBe(600)
+  startNextAt(450)
+  rerender(<Returner chat="c" ready={false} />)
+  rerender(<Returner chat="d" ready />)
+  expect(element.scrollTop).toBe(1200)
+})

@@ -116,6 +116,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
   const harness = useHarness(bridge, {
     activeId: bot.id,
     isPanelOpen: panelOpen,
+    viewedTask: panelNav.task,
     drafts,
     sidebar,
     canSave: onboarding !== 'deciding',
@@ -129,7 +130,8 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     },
     onEntry: (id, entry, before) => {
       if (entry.kind === 'bot' && (id !== bot.id || !document.hasFocus())) setSidebar((state) => addUnread(state, id))
-      notices.onEntry(id, bot.id, entry, before, preferences.isDebug, asleepOf(id, harness.thread(id), entry.at))
+      const chat = harness.thread(id)
+      notices.onEntry(id, bot.id, entry, before, preferences.isDebug, asleepOf(id, chat, entry.at), chat)
     },
     onTrace: (id, trace, before) => {
       if (preferences.isDebug) notices.onTrace(id, bot.id, trace, before)
@@ -216,7 +218,6 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     openTask(ref: TaskRef | null) {
       if (ref && ref.botId !== bot.id) openBot(ref.botId)
       panelNav.openTask(ref)
-      if (ref) harness.loadProcess(ref.botId, ref.taskId)
     },
   }
 
@@ -292,12 +293,13 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                         bot={bot}
                         bots={bots}
                         entries={thread.entries}
+                        historyStats={thread.historyStats}
                         tasks={thread.panel.tasks}
                         processes={thread.processes}
                         flows={thread.panel.flows}
                         isBusy={Boolean(thread.progress)}
                         isDebug={preferences.isDebug}
-                        context={thread.context}
+                        debugContext={harness.debugContext}
                         traces={thread.traces}
                         notice={notices.current}
                         onDismissNotice={notices.dismiss}

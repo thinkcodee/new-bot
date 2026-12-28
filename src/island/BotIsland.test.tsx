@@ -9,6 +9,7 @@ import { type Navigation, NavigationContext } from '../NavigationContext'
 import type { Decision } from '../../shared/decisions'
 import type { Decisions } from '../useDecisions'
 import { BotIsland } from './BotIsland'
+import { createDebugContext } from './debugContext'
 
 afterEach(cleanup)
 
@@ -50,6 +51,13 @@ const context: ContextView = {
   compactAbove: 80,
   tokensPerChar: 0.5,
   measured: null,
+}
+
+function debugFor(botId = MAIN_BOT.id) {
+  const debugContext = createDebugContext()
+  debugContext.watch(botId, Promise.resolve(null), vi.fn())
+  debugContext.update(botId, context)
+  return debugContext
 }
 
 const turn: Trace = {
@@ -107,7 +115,7 @@ function islandOf(props: Partial<ComponentProps<typeof BotIsland>> = {}) {
       flows={[]}
       isBusy={false}
       isDebug
-      context={context}
+      debugContext={debugFor(props.bot?.id)}
       traces={[]}
       notice={undefined}
       onDismissNotice={vi.fn()}
@@ -149,7 +157,7 @@ it('shows how much context the chat sends, in debug mode only', () => {
       flows={[]}
       isBusy={false}
       isDebug={false}
-      context={context}
+      debugContext={debugFor()}
       traces={[]}
       notice={undefined}
       onDismissNotice={vi.fn()}
@@ -215,7 +223,7 @@ it('opens on the context again once the turn it was opened on is over', async ()
       flows={[]}
       isBusy={false}
       isDebug
-      context={context}
+      debugContext={debugFor()}
       traces={[{ ...turn, endedAt: 9000 }]}
       notice={undefined}
       onDismissNotice={vi.fn()}
@@ -366,7 +374,7 @@ it('opens on a new ask of its own chat, and lets one of another chat go unseen',
       flows={[]}
       isBusy={false}
       isDebug={false}
-      context={context}
+      debugContext={debugFor()}
       traces={[]}
       notice={{ kind: 'ask', id: 8, botId: 'writer', seq: 4 }}
       onDismissNotice={onDismissNotice}

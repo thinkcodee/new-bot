@@ -2,24 +2,19 @@ import { useEffect, useEffectEvent, useReducer, useRef, useState } from 'react'
 import type { Bot, SectionByName } from '../shared/bot'
 import type { Collaboration } from '../shared/collaboration'
 import type { Trace } from '../shared/debug'
-import {
-  type Entry,
-  type HarnessEvent,
-  type LibraryItem,
-  type AppBridge,
-  type TaskView,
-  isUnfinished,
-} from '../shared/bridge'
+import { type Entry, type HarnessEvent, type LibraryItem, type AppBridge, isUnfinished } from '../shared/bridge'
 import { pendingDecisions } from '../shared/decisions'
 import { isDutyRequest } from '../shared/duty'
 import { BYTES_PER_MB, DEFAULT_LIMITS, type Limits, MESSAGE_MAX_CHARS } from '../shared/limits'
 import type { SidebarState } from '../shared/sidebar'
+import { createChatHistories } from './chatHistories'
 import { EMPTY_THREAD, harnessState } from './harnessState'
 import type { Tasks } from './TasksContext'
 import { ipcErrorMessage } from './ipcErrorMessage'
 import { type Drafts, dropQuotes } from './chat/drafts'
 import { createStreamedReplies } from './chat/streamedReplies'
-import { earlierInSession } from './task/earlierInSession'
+import { createDebugContext } from './island/debugContext'
+import type { TaskRef } from './NavigationContext'
 import { strings } from '../shared/strings'
 
 interface PanelRead {
@@ -30,6 +25,7 @@ interface PanelRead {
 interface Options {
   activeId: string
   isPanelOpen: boolean
+  viewedTask: TaskRef | null
   drafts: Drafts
   sidebar: SidebarState
   canSave: boolean // false until the onboarding has hired: quitting before that brings it back
@@ -51,6 +47,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
   const [limits, setLimits] = useState(DEFAULT_LIMITS)
   const [isOkrOn, setIsOkrOn] = useState(false)
   const [streamedReplies] = useState(createStreamedReplies)
+  const [debugContext] = useState(createDebugContext)
   const [collaborations, setCollaborations] = useState<{ botId: string; items: Collaboration[] }>()
   const currentRead = useRef<Promise<Collaboration[]>>(null)
   const readCollaborations = useEffectEvent((botId: string) => {
@@ -68,9 +65,9 @@ export function useHarness(bridge: AppBridge, options: Options) {
   })
   const preparing = useRef(new Map<string, Promise<void>>())
   const pendingQuotes = useRef(new Set<{ botId: string; seq: number }>())
-  const historyReads = useRef(new Map<string, Set<number> | null>()) // deletions during the read; null once loaded
+  const [histories] = useState(() => createChatHistories(dispatch))
   const panelReads = useRef(new Map<string, PanelRead>())
-  const processReads = useRef(new Set<string>()) // the tasks whose process was read: the open ones and those they continue
+  const processReads = useRef(new Map<string, { hasUpdate: boolean; isCheckingEnd: boolean }>())
   // by botId#seq, the last ignoreAsk call: the next one waits for it, so an undo never reaches the harness before the ignore
   const ignoreCalls = useRef(new Map<string, Promise<boolean>>())
 
@@ -96,17 +93,21 @@ export function useHarness(bridge: AppBridge, options: Options) {
         const pending = entriesSinceRender.get(botId) ?? []
         options.onEntry(botId, entry, pending.length ? entries.concat(pending) : entries)
         entriesSinceRender.set(botId, [...pending, entry])
-        return dispatch(event)
+        dispatch(event)
+        return histories.changed(event)
       }
       case 'deleted': {
-        const deleted = historyReads.current.get(event.botId)
-        if (deleted) for (const seq of event.seqs) deleted.add(seq)
+        histories.changed(event)
         options.drafts.edit(event.botId, dropQuotes(event.seqs))
         for (const pending of pendingQuotes.current) {
           if (pending.botId === event.botId && event.seqs.includes(pending.seq)) pendingQuotes.current.delete(pending)
         }
         return dispatch(event)
       }
+      case 'routine-reviews':
+      case 'unignored':
+        histories.changed(event)
+        return dispatch(event)
       case 'trace':
         options.onTrace(
           event.botId,
@@ -129,10 +130,11 @@ export function useHarness(bridge: AppBridge, options: Options) {
       case 'streaming':
         if (streamedReplies.set(event.botId, event.text)) dispatch(event)
         return
-      case 'tasks':
-        // an open task names the one it continues only once its coding agent has said the session, seconds in
-        readProcesses(event.botId, unreadEarlier(event.tasks))
+      case 'task-process': {
+        const request = processReads.current.get(event.process.taskId)
+        if (request && event.botId === options.viewedTask?.botId) request.hasUpdate = true
         return dispatch(event)
+      }
       case 'routines':
         options.onRoutines(
           event.botId,
@@ -149,13 +151,12 @@ export function useHarness(bridge: AppBridge, options: Options) {
       case 'mini-apps':
       case 'mini-app-data':
       case 'library':
-      case 'task-process':
-      case 'routine-reviews':
+      case 'tasks':
       case 'decisions':
-      case 'unignored':
       case 'models':
-      case 'context':
         return dispatch(event)
+      case 'context':
+        return debugContext.update(event.botId, event.context)
       case 'open-settings':
       case 'devices':
       case 'pairing':
@@ -173,24 +174,16 @@ export function useHarness(bridge: AppBridge, options: Options) {
     saveSidebar(options.sidebar).catch((error) => report(strings().app.failures.saveSidebar, error))
   }, [options.sidebar, options.canSave])
 
-  useEffect(() => {
-    const botId = options.activeId
+  const visitChat = useEffectEvent((botId: string) => {
+    const thread = threads[botId]
+    // Let a returning chat paint its saved tail before IPC and rendering the full transcript compete for the frame.
+    const hasPreview = thread?.historyStats && thread.entries.length
+    histories.visit(botId, hasPreview ? (id) => afterPaint().then(() => bridge.history(id)) : bridge.history)
     readCollaborations(botId)
-    if (historyReads.current.has(botId)) return
-    const deleted = new Set<number>()
-    historyReads.current.set(botId, deleted)
-    bridge.history(botId).then(
-      (entries) => {
-        historyReads.current.set(botId, null)
-        const visible = deleted.size ? entries.filter((entry) => !deleted.has(entry.seq)) : entries
-        dispatch({ kind: 'loaded', botId, entries: visible })
-      },
-      (error) => {
-        historyReads.current.delete(botId)
-        dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.readChat, error) })
-      },
-    )
-  }, [bridge, options.activeId])
+  })
+  useEffect(() => {
+    visitChat(options.activeId)
+  }, [options.activeId])
 
   function readPanel(botId: string, scope: 'chat' | 'full') {
     const current = panelReads.current.get(botId)
@@ -223,15 +216,13 @@ export function useHarness(bridge: AppBridge, options: Options) {
     bridge.setDebug(options.isDebug).catch((error) => report(strings().app.failures.switchDebug, error))
   }, [bridge, options.isDebug])
 
-  // read again on every visit: while debug mode was off, the harness sent no updates
   useEffect(() => {
-    if (!options.isDebug) return
+    if (!options.isDebug) return debugContext.clear()
     const botId = options.activeId
-    bridge.context(botId).then(
-      (context) => context && dispatch({ kind: 'context', botId, context }),
-      (error) => report(strings().app.failures.readContext, error),
+    return debugContext.watch(botId, bridge.context(botId), (error) =>
+      report(strings().app.failures.readContext, error),
     )
-  }, [bridge, options.activeId, options.isDebug])
+  }, [bridge, debugContext, options.activeId, options.isDebug])
 
   useEffect(() => {
     bridge.previews().then(
@@ -251,27 +242,47 @@ export function useHarness(bridge: AppBridge, options: Options) {
     return bridge.onEvent((event) => onEvent(event))
   }, [bridge])
 
-  function readProcesses(botId: string, taskIds: string[]) {
-    for (const taskId of new Set(taskIds)) {
-      processReads.current.add(taskId)
+  const viewed = options.isPanelOpen && options.viewedTask?.botId === options.activeId ? options.viewedTask : null
+  const session = viewed && threads[viewed.botId]?.taskSession
+  const recent = viewed && threads[viewed.botId]?.panel.tasks
+  useEffect(() => {
+    if (!viewed) return
+    const reads = processReads.current
+    dispatch({ kind: 'view-task', ...viewed })
+    return () => {
+      reads.clear()
+      dispatch({ kind: 'view-task', botId: viewed.botId, taskId: null })
+    }
+  }, [viewed])
+
+  useEffect(() => {
+    if (!viewed || session?.taskId !== viewed.taskId) return
+    const { botId } = viewed
+    const reads = processReads.current
+    const ids = new Set([viewed.taskId, ...session.tasks.map((task) => task.id)])
+    for (const id of reads.keys()) if (!ids.has(id)) reads.delete(id)
+    for (const taskId of ids) {
+      const known = session.tasks.find((task) => task.id === taskId)
+      const isCheckingEnd = Boolean(known && isUnfinished(known) && !recent?.some((task) => task.id === taskId))
+      const previous = reads.get(taskId)
+      if (previous && (!isCheckingEnd || previous.isCheckingEnd)) {
+        previous.isCheckingEnd = isCheckingEnd
+        continue
+      }
+      const request = { hasUpdate: false, isCheckingEnd }
+      reads.set(taskId, request)
       bridge.taskProcess(botId, taskId).then(
         (view) => {
-          if (!view) return
-          if (view.process) dispatch({ kind: 'task-process', botId, process: view.process })
-          if (!isUnfinished(view.task)) dispatch({ kind: 'past-task', botId, task: view.task })
+          if (!view || reads.get(taskId) !== request) return
+          dispatch({ kind: 'task-read', botId, task: view.task, process: request.hasUpdate ? null : view.process })
         },
-        (error) =>
-          dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.readTaskProcess, error) }),
+        (error) => {
+          if (reads.get(taskId) !== request) return
+          dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.readTaskProcess, error) })
+        },
       )
     }
-  }
-
-  const unreadEarlier = (tasks: TaskView[]) =>
-    tasks
-      .filter(({ id }) => processReads.current.has(id))
-      .flatMap((task) => earlierInSession(tasks, task))
-      .map(({ id }) => id)
-      .filter((id) => !processReads.current.has(id))
+  }, [bridge, viewed, session, recent])
 
   const stopTask = (botId: string, taskId: string) => {
     bridge.stopTask(botId, taskId).catch((error) => reportFailure(strings().app.failures.stopTask, error))
@@ -283,7 +294,10 @@ export function useHarness(bridge: AppBridge, options: Options) {
     tasks: {
       taskOf: (botId, taskId) => {
         const thread = threads[botId] ?? EMPTY_THREAD
-        return thread.panel.tasks.find((task) => task.id === taskId) ?? thread.pastTasks[taskId]
+        const task = thread.panel.tasks.find((task) => task.id === taskId)
+        if (task) return task
+        const past = thread.taskSession?.tasks.find((task) => task.id === taskId)
+        return past && !thread.taskSession?.taskId && isUnfinished(past) ? undefined : past
       },
       processOf: (botId, taskId) => threads[botId]?.processes[taskId],
       collaborations: collaborations?.botId === options.activeId ? collaborations.items : undefined,
@@ -296,6 +310,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
       amend: bridge.amendTask,
     } satisfies Tasks,
     streamedReplies,
+    debugContext,
     reportFailure,
     limits,
     saveLimits: async (next: Limits) => setLimits(await bridge.setLimits(next)),
@@ -335,15 +350,6 @@ export function useHarness(bridge: AppBridge, options: Options) {
           dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.stopReply, error) }),
         )
     },
-    /**
-     * Reads what a task and the ones before it in its coding agent session did so far, for its live view; events keep
-     * a running one up to date after that.
-     */
-    loadProcess(botId: string, taskId: string) {
-      const tasks = (threads[botId] ?? EMPTY_THREAD).panel.tasks
-      const task = tasks.find(({ id }) => id === taskId)
-      readProcesses(botId, [...(task ? earlierInSession(tasks, task).map(({ id }) => id) : []), taskId])
-    },
     deleteMessages(botId: string, seqs: number[]) {
       bridge
         .deleteMessages(botId, seqs)
@@ -356,7 +362,10 @@ export function useHarness(bridge: AppBridge, options: Options) {
         .then(() => bridge.ignoreAsk(botId, seq, isIgnored))
         .then(
           () => {
-            if (!isIgnored) dispatch({ kind: 'unignored', botId, seq })
+            if (!isIgnored) {
+              histories.changed({ kind: 'unignored', botId, seq })
+              dispatch({ kind: 'unignored', botId, seq })
+            }
             return true
           },
           (error) => {
@@ -365,6 +374,9 @@ export function useHarness(bridge: AppBridge, options: Options) {
           },
         )
       ignoreCalls.current.set(ref, call)
+      call.then(() => {
+        if (ignoreCalls.current.get(ref) === call) ignoreCalls.current.delete(ref)
+      })
       return call
     },
     /** False when the message is refused before anything is sent; the thread shows why. */
@@ -410,6 +422,21 @@ export function useHarness(bridge: AppBridge, options: Options) {
       return true
     },
   }
+}
+
+// A hidden window can stop receiving frames. Still let the request finish in the background.
+function afterPaint() {
+  return new Promise<void>((resolve) => {
+    function finish() {
+      clearTimeout(fallback)
+      cancelAnimationFrame(frame)
+      resolve()
+    }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(finish)
+    })
+    const fallback = setTimeout(finish, 50)
+  })
 }
 
 // checked before the bytes are read: a huge file would be loaded into memory only to be refused by the harness

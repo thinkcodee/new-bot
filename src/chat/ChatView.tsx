@@ -152,7 +152,7 @@ export function ChatView({
   const send = (text: string) => {
     const { quote, files } = draft
     const restore =
-      quote && thread.entries.findLast((entry) => entry.seq === quote.seq)?.kind === 'tool'
+      quote && (!thread.hasHistory || thread.entries.findLast((entry) => entry.seq === quote.seq)?.kind === 'tool')
         ? () => editDraft(recoverReply({ text, files, quote }))
         : undefined
     if (!onSend(text, files, quote?.seq ?? null, restore)) return false
@@ -187,11 +187,12 @@ export function ChatView({
     inputRef.current?.focus()
   }
 
+  const selectAll = thread.hasHistory ? () => dispatchSelection({ kind: 'all' }) : undefined
   useKeyDown(selection !== null && deleting === null && !isSharing, (event) => {
     if (event.key === 'Escape' && !event.isComposing) return dispatchSelection({ kind: 'end' })
     if ((event.metaKey || event.ctrlKey) && event.key === 'a') {
       event.preventDefault()
-      return dispatchSelection({ kind: 'all' })
+      return selectAll?.()
     }
     if ((event.key === 'Delete' || event.key === 'Backspace') && picked.length > 0) setDeleting(pickedSeqs())
   })
@@ -266,7 +267,7 @@ export function ChatView({
               messages={messages}
               receipts={receipts}
               botId={bot.id}
-              focus={focus}
+              focus={thread.hasHistory ? focus : undefined}
               onRead={scroll.release}
               streamedReplies={streamedReplies}
               bubbleColor={bubbleColor}
@@ -344,7 +345,7 @@ export function ChatView({
       {selection ? (
         <SelectBar
           count={picked.length}
-          isAll={picked.length === selectable.length}
+          isAll={thread.hasHistory && picked.length === selectable.length}
           copyText={() =>
             picked
               .map((message) =>
@@ -352,7 +353,7 @@ export function ChatView({
               )
               .join('\n\n')
           }
-          onSelectAll={() => dispatchSelection({ kind: 'all' })}
+          onSelectAll={selectAll}
           onShare={() => setIsSharing(true)}
           onDelete={() => setDeleting(pickedSeqs())}
           onExit={() => dispatchSelection({ kind: 'end' })}
@@ -361,7 +362,7 @@ export function ChatView({
         <Composer
           key={`${bot.id}:${draft.fills}`}
           initialDraft={draft.text}
-          history={history}
+          history={thread.hasHistory ? history : []}
           placeholder={placeholderOf(draft.quote !== null, isAsleep, bot.name)}
           quote={draft.quote ? plainText(draft.quote.text) : undefined}
           viewing={viewing && <ViewingMiniApp app={viewing} />}

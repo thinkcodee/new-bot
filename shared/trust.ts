@@ -65,14 +65,23 @@ export const TIERS = [
   },
 ] as const
 
-export function trustOf(entries: Entry[]): Trust {
-  const { total, messages, flowsSaved, flowRuns } = tallyOf(entries)
+/** Counts for the part of a conversation that is no longer in the renderer's preview. */
+export interface TrustTally {
+  total: number
+  messages: number
+  flowsSaved: number
+  flowRuns: number
+  completed: ReadonlySet<string>
+}
+
+export function trustOf(entries: Entry[], prior?: TrustTally): Trust {
+  const { total, messages, flowsSaved, flowRuns } = trustTally(entries, entries.length, prior)
   return { ...levelOf(total), messages, flowsSaved, flowRuns }
 }
 
-export function trustGain(entry: Entry, before: Entry[]) {
+export function trustGain(entry: Entry, before: Entry[], prior?: TrustTally) {
   if (entry.kind !== 'user' && !isFlowSaved(entry) && flowIdOfRun(entry) === undefined) return null
-  const { total, points } = tallyOf(before, entry)
+  const { total, points } = tallyOf(before, before.length, prior, entry)
   return points ? { points, from: levelOf(total).level, level: levelOf(total + points).level } : null
 }
 
@@ -97,11 +106,15 @@ const isFlowSaved = (entry: Entry) =>
 const flowIdOfRun = (entry: Entry) =>
   entry.kind === 'task-result' && entry.status === 'done' ? entry.flowId : undefined
 
-function tallyOf(entries: Entry[], next?: Entry) {
-  let messages = 0
-  let flowsSaved = 0
-  let flowRuns = 0
-  const completed = new Set<string>()
+export function trustTally(entries: Entry[], end: number, prior?: TrustTally): TrustTally {
+  return tallyOf(entries, end, prior)
+}
+
+function tallyOf(entries: Entry[], end: number, prior?: TrustTally, next?: Entry) {
+  let messages = prior?.messages ?? 0
+  let flowsSaved = prior?.flowsSaved ?? 0
+  let flowRuns = prior?.flowRuns ?? 0
+  const completed = new Set(prior?.completed)
   function count(entry: Entry) {
     if (entry.kind === 'user') {
       messages++
@@ -118,9 +131,9 @@ function tallyOf(entries: Entry[], next?: Entry) {
     completed.add(id)
     return POINTS_PER_FIRST_FLOW_RUN
   }
-  let total = 0
-  for (const entry of entries) total += count(entry)
-  return { total, messages, flowsSaved, flowRuns, points: next ? count(next) : 0 }
+  let total = prior?.total ?? 0
+  for (let index = 0; index < end; index++) total += count(entries[index])
+  return { total, messages, flowsSaved, flowRuns, completed, points: next ? count(next) : 0 }
 }
 
 function levelOf(total: number): Pick<Trust, 'level' | 'points' | 'needed'> {

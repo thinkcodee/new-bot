@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { ContextView, Trace, TraceStep } from '../../shared/debug'
-import { contextTokens, fullnessOf, liveTokens, tokensLabel } from './contextTokens'
+import { contextTokens, fullnessOf, liveFill, tokensLabel } from './contextTokens'
 
 const context = (patch: Partial<ContextView> = {}): ContextView => ({
   model: 'deepseek-chat',
@@ -60,9 +60,10 @@ it('follows a running turn by the input of its latest counted step', () => {
     error: null,
     usage: null,
   }
-  expect(liveTokens(trace, context())).toBe(900)
-  expect(liveTokens(undefined, context())).toBe(300)
-  expect(liveTokens(undefined, null)).toBeUndefined()
+  const fill = { tokens: 300, windowTokens: 1_000_000 }
+  expect(liveFill(trace, fill)).toEqual({ tokens: 900, windowTokens: fill.windowTokens })
+  expect(liveFill(undefined, fill)).toBe(fill)
+  expect(liveFill(trace, undefined)).toBeUndefined()
 })
 
 it('turns orange past 60% of the window and red past 85%', () => {

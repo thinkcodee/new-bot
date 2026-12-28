@@ -388,6 +388,90 @@ function taskOf(title: string) {
   }
 }
 
+it('releases completed task processes and keeps a running task across repeated list refreshes', () => {
+  const active = { ...taskOf('active'), status: 'running', endedAt: null } as const
+  const process = { taskId: 'active', steps: [], dropped: 0 }
+  let state = run([
+    { kind: 'task-process', botId: 'chief', process },
+    { kind: 'tasks', botId: 'chief', tasks: [active] },
+  ])
+  for (let index = 0; index < 200; index++) {
+    const done = taskOf(String(index))
+    state = run(
+      [
+        { kind: 'task-process', botId: 'chief', process: { ...process, taskId: done.id } },
+        { kind: 'tasks', botId: 'chief', tasks: [active, done] },
+        { kind: 'task-process', botId: 'chief', process: { ...process, taskId: done.id, dropped: 1 } },
+      ],
+      state,
+    )
+  }
+  expect(state.chief.processes).toEqual({ active: process })
+  expect(run([{ kind: 'tasks', botId: 'chief', tasks: [] }], state).chief.processes).toEqual({})
+})
+
+it('keeps at most the latest process awaiting its task list and drops it if the list confirms it ended', () => {
+  let state: Threads = {}
+  for (let index = 0; index < 100; index++) {
+    const process = { taskId: String(index), steps: [], dropped: 0 }
+    state = run([{ kind: 'task-process', botId: 'chief', process }], state)
+  }
+  expect(Object.keys(state.chief.processes)).toEqual(['99'])
+  const snapshot = { tasks: [taskOf('99')], routines: [] }
+  const loaded = run([{ kind: 'tasks-and-routines', byBot: { chief: snapshot } }], state)
+  expect(loaded.chief.processes).toEqual({})
+})
+
+it('releases old task details when leaving its live view even if a read resolves afterwards', () => {
+  const task = { ...taskOf('old'), continues: 'earlier' }
+  const earlier = taskOf('earlier')
+  const process = { taskId: task.id, steps: [], dropped: 0 }
+  const read = { kind: 'task-read', botId: 'chief', task, process } as const
+  const viewed = run([
+    { kind: 'view-task', botId: 'chief', taskId: task.id },
+    read,
+    { kind: 'panel', botId: 'chief', panel: { tasks: [earlier] } },
+    { kind: 'task-read', botId: 'chief', task: earlier, process: { ...process, taskId: earlier.id } },
+  ])
+  expect(viewed.chief.taskSession?.tasks).toEqual([task, earlier])
+  expect(Object.keys(viewed.chief.processes).sort()).toEqual(['earlier', 'old'])
+  const closed = run([{ kind: 'view-task', botId: 'chief', taskId: null }, read], viewed)
+  expect(closed.chief.taskSession).toEqual({ taskId: null, tasks: [task, earlier] })
+  expect(closed.chief.processes).toEqual({})
+})
+
+it('keeps metadata for only the last viewed session when reopening many old tasks', () => {
+  let state: Threads = {}
+  for (let index = 0; index < 100; index++) {
+    const task = { ...taskOf(String(index)), continues: String(index - 1) }
+    const process = { taskId: task.id, steps: [], dropped: 0 }
+    state = run(
+      [
+        { kind: 'view-task', botId: 'chief', taskId: task.id },
+        { kind: 'task-read', botId: 'chief', task, process },
+        { kind: 'view-task', botId: 'chief', taskId: null },
+      ],
+      state,
+    )
+  }
+  expect(state.chief.taskSession?.tasks.map((item) => item.id)).toEqual(['99'])
+  expect(state.chief.processes).toEqual({})
+})
+
+it('remembers an earlier task across a panel collapse while its continuation is still running', () => {
+  const first = taskOf('first')
+  const active = { ...taskOf('active'), status: 'running', endedAt: null, continues: first.id } as const
+  const show = { kind: 'view-task', botId: 'chief', taskId: active.id } as const
+  const state = run([
+    { kind: 'tasks', botId: 'chief', tasks: [active, first] },
+    show,
+    { kind: 'tasks', botId: 'chief', tasks: [active] },
+    { kind: 'view-task', botId: 'chief', taskId: null },
+    show,
+  ])
+  expect(state.chief.taskSession?.tasks).toEqual([active, first])
+})
+
 function routine(isEnabled: boolean) {
   return { id: 'r1', name: '简报', timezone: 'Asia/Shanghai', isEnabled, nextRunAt: isEnabled ? 1 : null }
 }

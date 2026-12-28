@@ -1,9 +1,15 @@
 import type { Activity, Entry, HarnessEvent, PanelData, Preview, TasksAndRoutines, TaskView } from '../shared/bridge'
-import type { ContextView, Trace } from '../shared/debug'
+import { isUnfinished } from '../shared/bridge'
+import type { Trace } from '../shared/debug'
 import { dutyOf } from '../shared/duty'
 import { MAIN_BOT_ID } from '../shared/bot'
 import { checkDutyVersion } from '../shared/decisions'
 import type { TaskProcess } from '../shared/taskProcess'
+import { earlierInSession } from './task/earlierInSession'
+
+import { historyPreview } from './chatHistories'
+import { type TrustTally, trustTally } from '../shared/trust'
+import { type TaskReply, taskReplyAfter } from './taskReply'
 
 const MAX_TASK_TRACES = 5 // the chat's own run is always kept
 
@@ -13,6 +19,8 @@ export type Threads = Record<string, Thread>
 export interface Thread {
   entries: Entry[]
   hasHistory: boolean
+  historyStats?: { tally: TrustTally; joinedAt: number }
+  beforePreview?: TaskReply
   deletionCount?: number
   isStreaming: boolean // a reply is being streamed right now; its text is in StreamedReplies, so a token renders only its bubble
   queued: string[] // sent while a turn runs; the next turn reads them
@@ -25,11 +33,15 @@ export interface Thread {
   lastAt?: number | null // when its chat last had an entry; null: never; undefined: not read yet
   decisions?: number // asks in its chat waiting on the user, as the harness counts them; undefined until it said
   panel: PanelData
-  context: ContextView | null // what its chat sends the model, for debug mode
   traces: Trace[] // its last chat turn and its latest tasks, newest first, for debug mode
   miniAppData: Record<string, MiniAppData> // by mini app id: the latest data a task put in, for its open window
-  processes: Record<string, TaskProcess> // by task id: what its tasks did step by step, once read or reported
-  pastTasks: Record<string, TaskView>
+  processes: Record<string, TaskProcess>
+  taskSession?: TaskSession
+}
+
+interface TaskSession {
+  taskId: string | null
+  tasks: TaskView[]
 }
 
 /** New data a task put in a mini app, stamped with when: a window posts each one to its page once. */
@@ -52,6 +64,7 @@ export type ThreadEvent =
       {
         kind:
           | 'collaborations'
+          | 'context'
           | 'busy'
           | 'bot-created'
           | 'bot-renamed'
@@ -69,11 +82,13 @@ export type ThreadEvent =
     >
   // stamped by the listener, so the reducer needs neither the clock nor a random number
   | { kind: 'busy'; botId: string; busy: boolean; runId: string; since: number; draw: number }
+  | { kind: 'trim-history'; botId: string; keepPreview: boolean }
   | { kind: 'loaded'; botId: string; entries: Entry[] }
   | { kind: 'panel'; botId: string; panel: Partial<PanelData> }
   | { kind: 'previews'; previews: Record<string, Preview> }
   | { kind: 'tasks-and-routines'; byBot: Record<string, TasksAndRoutines> }
-  | { kind: 'past-task'; botId: string; task: TaskView }
+  | { kind: 'view-task'; botId: string; taskId: string | null }
+  | { kind: 'task-read'; botId: string; task: TaskView; process: TaskProcess | null }
   | { kind: 'decision-counts'; counts: Record<string, number> }
   | { kind: 'sent'; botId: string; quoteSeq: number | null; isDutyRequest?: boolean }
   | { kind: 'duty-request-finished'; botId: string }
@@ -95,11 +110,9 @@ export const EMPTY_THREAD: Thread = {
     tasks: [],
     models: { main: null, chat: null, tasks: null },
   },
-  context: null,
   traces: [],
   miniAppData: {},
   processes: {},
-  pastTasks: {},
 }
 
 export function harnessState(state: Threads, event: ThreadEvent): Threads {
@@ -183,18 +196,41 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
       )
       return patch(state, event.botId, { entries })
     }
+    case 'trim-history': {
+      const thread = threadOf(state, event.botId)
+      const entries = event.keepPreview ? historyPreview(thread.entries) : []
+      if (!thread.hasHistory && entries === thread.entries) return state
+      const removed = thread.entries.length - entries.length
+      const historyStats =
+        event.keepPreview && removed > 0 && (thread.hasHistory || thread.historyStats)
+          ? {
+              tally: trustTally(thread.entries, removed, thread.historyStats?.tally),
+              joinedAt: thread.historyStats?.joinedAt ?? thread.entries[0].at,
+            }
+          : thread.historyStats
+      return patch(state, event.botId, {
+        entries,
+        hasHistory: false,
+        historyStats: event.keepPreview ? historyStats : undefined,
+        beforePreview: taskReplyAfter(thread.entries, thread.beforePreview, removed),
+      })
+    }
     case 'loaded': {
       // events may have arrived while the history was loading: keep both
       const { entries } = threadOf(state, event.botId)
       return patch(state, event.botId, {
         hasHistory: true,
+        historyStats: undefined,
+        beforePreview: undefined,
         entries: (entries.length ? merge(event.entries, entries) : event.entries).map((entry) =>
           checkDutyVersion(entry, (id) => state[id]?.panel.duty.version),
         ),
       })
     }
-    case 'panel':
-      return patch(state, event.botId, { panel: underEvents(threadOf(state, event.botId).panel, event.panel) })
+    case 'panel': {
+      const thread = threadOf(state, event.botId)
+      return patch(state, event.botId, withPanel(thread, underEvents(thread.panel, event.panel)))
+    }
     case 'routines':
       return patch(state, event.botId, { panel: { ...threadOf(state, event.botId).panel, routines: event.routines } })
     case 'flows':
@@ -223,22 +259,44 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
     }
     case 'library':
       return patch(state, event.botId, { panel: { ...threadOf(state, event.botId).panel, library: event.library } })
-    case 'tasks':
-      return patch(state, event.botId, { panel: { ...threadOf(state, event.botId).panel, tasks: event.tasks } })
-    case 'past-task': {
-      const { pastTasks } = threadOf(state, event.botId)
-      return patch(state, event.botId, { pastTasks: { ...pastTasks, [event.task.id]: event.task } })
+    case 'tasks': {
+      const thread = threadOf(state, event.botId)
+      const panel = { ...thread.panel, tasks: event.tasks }
+      return patch(state, event.botId, withPanel(thread, panel))
+    }
+    case 'view-task': {
+      const thread = threadOf(state, event.botId)
+      return patch(state, event.botId, taskDetails(thread, thread.panel.tasks, event.taskId))
+    }
+    case 'task-read': {
+      const thread = threadOf(state, event.botId)
+      const session = thread.taskSession
+      if (!session?.taskId || !inSession(session, event.task.id)) return state
+      const { task, process } = event
+      const known = session.tasks.find((item) => item.id === task.id)
+      const taskSession =
+        !known || isUnfinished(known)
+          ? sessionOf(session.taskId, thread.panel.tasks, [task, ...session.tasks])
+          : session
+      const processes = process ? { ...thread.processes, [task.id]: process } : thread.processes
+      return patch(state, event.botId, { taskSession, processes })
     }
     case 'task-process': {
-      const { processes } = threadOf(state, event.botId)
-      return patch(state, event.botId, { processes: { ...processes, [event.process.taskId]: event.process } })
+      const thread = threadOf(state, event.botId)
+      const { taskId } = event.process
+      const task =
+        thread.panel.tasks.find(({ id }) => id === taskId) ?? thread.taskSession?.tasks.find(({ id }) => id === taskId)
+      const viewing = inSession(thread.taskSession, taskId)
+      if (task && !isUnfinished(task) && !viewing) return state
+      // A recorder flush sends the process just before the task list. Keep one such update across startup.
+      const processes =
+        task || viewing ? thread.processes : keptProcesses(thread.processes, thread.panel.tasks, thread.taskSession)
+      return patch(state, event.botId, { processes: { ...processes, [taskId]: event.process } })
     }
     case 'decisions':
       return patch(state, event.botId, { decisions: event.count })
     case 'models':
       return patch(state, event.botId, { panel: { ...threadOf(state, event.botId).panel, models: event.models } })
-    case 'context':
-      return patch(state, event.botId, { context: event.context })
     case 'trace':
       return patch(state, event.botId, {
         traces: withTrace(threadOf(state, event.botId).traces, event.trace, event.botId),
@@ -251,10 +309,46 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
     case 'decision-counts':
       return withSnapshots(state, event.counts, (thread, count) => ({ decisions: thread.decisions ?? count }))
     case 'tasks-and-routines':
-      return withSnapshots(state, event.byBot, (thread, snapshot) => ({ panel: underEvents(thread.panel, snapshot) }))
+      return withSnapshots(state, event.byBot, (thread, snapshot) =>
+        withPanel(thread, underEvents(thread.panel, snapshot)),
+      )
     default:
       return event satisfies never
   }
+}
+
+function withPanel(thread: Thread, panel: PanelData) {
+  if (!thread.taskSession?.taskId && thread.processes === EMPTY_THREAD.processes) return { panel }
+  return { panel, ...taskDetails(thread, panel.tasks, thread.taskSession?.taskId ?? null) }
+}
+
+function taskDetails(thread: Thread, tasks: TaskView[], taskId: string | null) {
+  let taskSession = thread.taskSession
+  if (taskId) {
+    const known = taskSession?.tasks
+    taskSession = sessionOf(taskId, tasks, known?.some((task) => task.id === taskId) ? known : [])
+  } else if (taskSession?.taskId) {
+    taskSession = { taskId: null, tasks: taskSession.tasks }
+  }
+  return { taskSession, processes: keptProcesses(thread.processes, tasks, taskSession) }
+}
+
+function sessionOf(taskId: string, tasks: TaskView[], known: TaskView[]): TaskSession {
+  const past = (id: string) => known.find((task) => task.id === id)
+  const task = tasks.find((item) => item.id === taskId) ?? past(taskId)
+  return { taskId, tasks: task ? [task, ...earlierInSession(tasks, task, past)] : [] }
+}
+
+const inSession = (session: TaskSession | undefined, taskId: string) =>
+  session?.taskId && (session.taskId === taskId || session.tasks.some(({ id }) => id === taskId))
+
+function keptProcesses(processes: Thread['processes'], tasks: TaskView[], session: TaskSession | undefined) {
+  const keep: Thread['processes'] = {}
+  for (const process of Object.values(processes)) {
+    if (inSession(session, process.taskId) || tasks.some((task) => task.id === process.taskId && isUnfinished(task)))
+      keep[process.taskId] = process
+  }
+  return Object.keys(keep).length ? keep : EMPTY_THREAD.processes
 }
 
 function withSnapshots<Snapshot>(

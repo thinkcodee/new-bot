@@ -135,6 +135,7 @@ export function BotPanel({
         <BotBadge
           bot={bot}
           entries={entries}
+          historyStats={thread.historyStats}
           panel={panel}
           onRename={onRename}
           onPickLook={onPickLook}

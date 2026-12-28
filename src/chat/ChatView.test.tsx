@@ -57,7 +57,7 @@ function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: numb
       />
     </NavigationContext>
   )
-  const initial = { ...EMPTY_THREAD, entries, queued }
+  const initial = { ...EMPTY_THREAD, entries, queued, hasHistory: true }
   const { rerender } = render(view(initial, MAIN_BOT))
   return {
     user: userEvent.setup(),
