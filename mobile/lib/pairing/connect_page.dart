@@ -1,8 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
-import 'package:new_bot_mobile/devices/bot_avatar.dart';
-import 'package:new_bot_mobile/devices/device.dart';
+import 'package:new_bot_mobile/pairing/pair_art.dart';
 import 'package:flutter/foundation.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -37,6 +36,13 @@ class ConnectionStatus extends StatelessWidget {
     final strings = Strings.of(context);
     final problem = link.problem;
     final message = switch (problem) {
+      Problem.identity when link.verifyingTailscale =>
+        strings.verifyingTailscale,
+      Problem.identity when link.needsTailscaleCheck =>
+        link.failedOnTailscale
+            ? strings.tailscaleIdentityFailed
+            : strings.localIdentityFailed,
+      Problem.offline when link.hasTailscale => strings.tailscaleDelayed,
       Problem.offline => strings.connectionDelayed,
       null when link.computer?.isOnline == true => strings.botUnavailable,
       null => strings.connecting,
@@ -46,7 +52,21 @@ class ConnectionStatus extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(message, textAlign: TextAlign.center, style: Font.body),
-        if (problem != null && link.canReconnect)
+        if (link.needsTailscaleCheck)
+          CupertinoButton(
+            onPressed: link.verifyingTailscale
+                ? link.cancelVerification
+                : link.busy || link.acting
+                ? null
+                : link.reverifyTailscale,
+            child: Text(
+              link.verifyingTailscale
+                  ? strings.cancel
+                  : strings.reverifyTailscale,
+              textAlign: TextAlign.center,
+            ),
+          )
+        else if (problem != null && link.canReconnect)
           CupertinoButton(
             onPressed: link.busy ? null : link.reconnect,
             child: Text(strings.retry),
@@ -56,9 +76,15 @@ class ConnectionStatus extends StatelessWidget {
   }
 }
 
+extension InvitationSlots on List<ComputerLink> {
+  ComputerLink? get vacant =>
+      where((link) => link.computer == null).firstOrNull;
+  bool get canScan => any((link) => !link.needsUnlock);
+}
+
 class ConnectPage extends StatefulWidget {
-  const ConnectPage({super.key, required this.link});
-  final ComputerLink link;
+  const ConnectPage(this.links, {super.key});
+  final List<ComputerLink> links;
   @override
   State<ConnectPage> createState() => _ConnectPageState();
 }
@@ -228,7 +254,7 @@ class _ConnectPageState extends State<ConnectPage> {
       problem = null;
     });
     try {
-      final text = await widget.link.scan((
+      final text = await widget.links.first.scan((
         prompt: strings.pairIntro,
         cancel: strings.cancel,
       ));
@@ -240,16 +266,15 @@ class _ConnectPageState extends State<ConnectPage> {
     }
   }
 
-  Future<void> _confirm(Invitation invite) async {
-    final link = widget.link;
-    await link.pair(invite);
+  Future<void> _confirm(ComputerLink link, Invitation invite) async {
+    final failure = await link.pair(invite);
     if (!mounted) return;
-    if (link.computer != null) {
+    if (failure == null && link.computer != null) {
       Navigator.pop(context, link.computer);
       return;
     }
     setState(() {
-      problem = link.problem;
+      problem = failure;
       invitation = null;
       input.clear();
     });
@@ -259,10 +284,15 @@ class _ConnectPageState extends State<ConnectPage> {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     return ListenableBuilder(
-      listenable: widget.link,
+      listenable: Listenable.merge(widget.links),
       builder: (context, child) {
-        final link = widget.link;
-        final code = link.code;
+        final remote = invitation?.isTailscale == true;
+        final link = remote
+            ? widget.links
+                  .where((item) => item.computer?.id == invitation?.pin)
+                  .firstOrNull
+            : widget.links.vacant;
+        final code = link?.code;
         return PopScope(
           canPop: code == null,
           child: CupertinoPageScaffold(
@@ -272,9 +302,9 @@ class _ConnectPageState extends State<ConnectPage> {
               middle: Text(strings.connectComputer),
               leading: CupertinoButton(
                 padding: EdgeInsets.zero,
-                onPressed: code == null || widget.link.canCancel
+                onPressed: code == null || link?.canCancel == true
                     ? () async {
-                        await widget.link.cancelPair();
+                        await link?.cancelPair();
                         if (context.mounted) Navigator.pop(context);
                       }
                     : null,
@@ -304,11 +334,13 @@ class _ConnectPageState extends State<ConnectPage> {
                       ),
                     ]),
                   ] else if (invitation case final invite?) ...[
-                    const _PairArt(),
-                    Caption(strings.checkMac),
+                    const PairArt(),
+                    Caption(remote ? strings.checkTailscale : strings.checkMac),
                     Section([
                       Entry(
-                        strings.computerAddress,
+                        remote
+                            ? strings.tailscaleAddress
+                            : strings.computerAddress,
                         icon: CupertinoIcons.desktopcomputer,
                         hint: invite.host,
                       ),
@@ -328,12 +360,23 @@ class _ConnectPageState extends State<ConnectPage> {
                         ),
                       ),
                     ]),
-                    CupertinoButton.filled(
-                      onPressed: link.busy ? null : () => _confirm(invite),
-                      child: Text(strings.confirmPair),
-                    ),
+                    if (link == null)
+                      Caption(
+                        remote ? strings.tailscaleNeedsPair : strings.pairLimit,
+                      )
+                    else
+                      CupertinoButton.filled(
+                        onPressed: link.busy
+                            ? null
+                            : () => _confirm(link, invite),
+                        child: Text(
+                          remote
+                              ? strings.confirmTailscale
+                              : strings.confirmPair,
+                        ),
+                      ),
                     CupertinoButton(
-                      onPressed: link.busy
+                      onPressed: link?.busy == true
                           ? null
                           : () => setState(() {
                               invitation = null;
@@ -342,7 +385,7 @@ class _ConnectPageState extends State<ConnectPage> {
                       child: Text(strings.back),
                     ),
                   ] else ...[
-                    const _PairArt(),
+                    const PairArt(),
                     Text(
                       strings.pairIntro,
                       textAlign: TextAlign.center,
@@ -410,101 +453,6 @@ class _ConnectPageState extends State<ConnectPage> {
           ),
         );
       },
-    );
-  }
-}
-
-class _PairArt extends StatelessWidget {
-  const _PairArt();
-  @override
-  Widget build(BuildContext context) {
-    final ink = Palette.ink.resolveFrom(context);
-    final surface = Palette.surface.resolveFrom(context);
-    final accent = Palette.accent.resolveFrom(context);
-    final compact = MediaQuery.sizeOf(context).height < 720;
-    return ExcludeSemantics(
-      child: Center(
-        child: Padding(
-          padding: EdgeInsets.only(
-            top: compact ? 0 : 16,
-            bottom: compact ? 12 : 26,
-          ),
-          child: SizedBox(
-            height: compact ? 94 : 140,
-            child: FittedBox(
-              child: SizedBox(
-                width: 225,
-                height: 140,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Container(
-                      width: 174,
-                      height: 111,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: .1),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(width: 6, color: ink),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const BotAvatar(Bot.chief, size: 55),
-                          const SizedBox(width: 12),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: surface,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Icon(
-                              CupertinoIcons.qrcode,
-                              size: 52,
-                              color: ink,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Positioned(
-                      bottom: 9,
-                      child: Container(
-                        height: 8,
-                        width: 210,
-                        decoration: BoxDecoration(
-                          color: Palette.soft.resolveFrom(context),
-                          borderRadius: pillRadius,
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      right: 10,
-                      bottom: 5,
-                      child: Transform.rotate(
-                        angle: .14,
-                        child: Container(
-                          width: 56,
-                          height: 102,
-                          decoration: BoxDecoration(
-                            color: surface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(width: 3, color: ink),
-                            boxShadow: menuShadow,
-                          ),
-                          child: Icon(
-                            CupertinoIcons.qrcode_viewfinder,
-                            size: 41,
-                            color: accent,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

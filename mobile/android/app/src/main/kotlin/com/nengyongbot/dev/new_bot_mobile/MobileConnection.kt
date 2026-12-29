@@ -79,10 +79,10 @@ internal class MobileConnection(
         val pin = fields["pin"] as? String
         val body = (fields["body"] as? String)?.encodeToByteArray()
         val token = fields["token"] as? String
-        if (host == null || !isLocal(host) || pin == null || !pin.matches(Regex("[A-Za-z0-9+/]{43}=")) ||
+        if (host == null || !accepts(host, operation) || pin == null || !pin.matches(Regex("[A-Za-z0-9+/]{43}=")) ||
             body == null || body.size !in 1..16384 ||
             (if (actionsOnly) operation != "action" else operation !in listOf("pair", "bots", "forget")) ||
-            (if (operation == "pair") token != null else token == null || !token.matches(Regex("[A-Za-z0-9_-]{43}")))
+            (if (token == null) operation != "pair" else !token.matches(Regex("[A-Za-z0-9_-]{43}")))
         ) return events.error("invalid", null, null)
 
         job = scope.launch {
@@ -152,9 +152,14 @@ internal class MobileConnection(
         }
     }
 
-    private fun isLocal(host: String): Boolean {
+    private fun accepts(host: String, operation: String?): Boolean {
         val parts = host.split('.').map { it.toIntOrNull() ?: return false }
         if (parts.size != 4 || parts.any { it !in 0..255 } || parts.joinToString(".") != host) return false
+        if (parts[0] == 100) {
+            return operation != "pair" && parts[1] in 64..127 &&
+                !(parts[1] == 100 && (parts[2] == 0 || parts[2] == 100)) &&
+                !(parts[1] == 115 && parts[2] in 92..93)
+        }
         return host == "127.0.0.1" || parts[0] == 10 ||
             parts[0] == 192 && parts[1] == 168 || parts[0] == 172 && parts[1] in 16..31
     }

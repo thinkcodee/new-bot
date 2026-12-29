@@ -1,68 +1,65 @@
-import CryptoKit
 import Flutter
 import Foundation
 import Network
-import Security
-
-private final class ComputerTrust: NSObject, URLSessionTaskDelegate {
-  private let host: String
-  private let pin: String
-
-  init(host: String, pin: String) {
-    self.host = host
-    self.pin = pin
-  }
-
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
-  }
-
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-  ) {
-    let protection = challenge.protectionSpace
-    guard protection.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-          protection.host == host,
-          let trust = protection.serverTrust,
-          let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-          let leaf = chain.first,
-          let key = SecCertificateCopyKey(leaf),
-          let bytes = SecKeyCopyExternalRepresentation(key, nil) as Data?,
-          bytes.count == 65,
-          Data(SHA256.hash(data: bytes)).base64EncodedString() == pin,
-          SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
-          SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
-          SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
-          SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-          SecTrustEvaluateWithError(trust, nil) else {
-      completionHandler(.cancelAuthenticationChallenge, nil)
-      return
-    }
-    completionHandler(.useCredential, URLCredential(trust: trust))
-  }
-}
 
 @MainActor
 final class MobileConnection: NSObject, FlutterStreamHandler {
+  private let port: UInt16 = 4318
+  private var remote: TailscaleConnection?
   private var reading: Task<Void, Never>?
 
+  private func accepts(_ host: String, operation: String) -> Bool {
+    guard let address = IPv4Address(host) else { return false }
+    let parts = Array(address.rawValue)
+    guard parts.map({ String($0) }).joined(separator: ".") == host else { return false }
+    if parts[0] == 100 {
+      return operation != "pair" && (64...127).contains(parts[1]) &&
+        !(parts[1] == 100 && (parts[2] == 0 || parts[2] == 100)) &&
+        !(parts[1] == 115 && (92...93).contains(parts[2]))
+    }
+    return host == "127.0.0.1" || parts[0] == 10 ||
+      (parts[0] == 192 && parts[1] == 168) || (parts[0] == 172 && (16...31).contains(parts[1]))
+  }
+
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    remote?.cancel()
+    remote = nil
     reading?.cancel()
     reading = nil
     return nil
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    _ = onCancel(withArguments: nil)
     guard let fields = arguments as? [String: String],
-          let host = fields["host"], IPv4Address(host) != nil,
           let operation = fields["operation"], ["pair", "bots", "forget", "action"].contains(operation),
+          let host = fields["host"], accepts(host, operation: operation),
           let pin = fields["pin"], let body = fields["body"],
-          let url = URL(string: "https://\(host):4318/\(operation)") else {
-      return FlutterError(code: "invalid", message: nil, details: nil)
+          let url = URL(string: "https://\(host):\(port)/\(operation)") else {
+      events(FlutterError(code: "invalid", message: nil, details: nil))
+      events(FlutterEndOfEventStream)
+      return nil
+    }
+    if host.hasPrefix("100.") {
+      let deliver: (TailscaleConnection.Event) -> Void = { [weak self] event in
+        switch event {
+        case .frame(let data): events(FlutterStandardTypedData(bytes: data))
+        case .failure(let code): events(FlutterError(code: code, message: nil, details: nil))
+        case .end:
+          self?.remote = nil
+          events(FlutterEndOfEventStream)
+        }
+      }
+      guard let token = fields["token"],
+            let connection = TailscaleConnection(host: host, port: port, pin: pin, operation: operation,
+                                                 token: token, body: body, emit: deliver) else {
+        deliver(.failure("invalid"))
+        deliver(.end)
+        return nil
+      }
+      remote = connection
+      connection.start()
+      return nil
     }
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
@@ -72,10 +69,10 @@ final class MobileConnection: NSObject, FlutterStreamHandler {
     if let token = fields["token"] {
       request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     }
-    reading?.cancel()
     let delegate = ComputerTrust(host: host, pin: pin)
     reading = Task {
       let config = URLSessionConfiguration.ephemeral
+      config.allowsCellularAccess = false
       config.urlCache = nil
       config.httpCookieStorage = nil
       config.urlCredentialStorage = nil
@@ -109,18 +106,7 @@ final class MobileConnection: NSObject, FlutterStreamHandler {
         events(FlutterEndOfEventStream)
       } catch {
         if Task.isCancelled { return }
-        let code: String
-        switch (error as? URLError)?.code {
-        case .cancelled, .userCancelledAuthentication, .serverCertificateUntrusted,
-             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .serverCertificateHasBadDate,
-             .secureConnectionFailed:
-          code = "identity"
-        case .badServerResponse, .dataLengthExceedsMaximum:
-          code = "invalid"
-        default:
-          code = "offline"
-        }
-        events(FlutterError(code: code, message: nil, details: nil))
+        events(FlutterError(code: delegate.failure(error), message: nil, details: nil))
         events(FlutterEndOfEventStream)
       }
     }

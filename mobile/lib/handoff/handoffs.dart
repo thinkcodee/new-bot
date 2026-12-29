@@ -90,7 +90,7 @@ final class Handoffs extends ChangeNotifier {
     if (link == null) {
       return !links.any((entry) => entry.busy || entry.needsUnlock);
     }
-    if (link.busy) return false;
+    if (link.busy || link.onOtherRoute(item.target.grant)) return false;
     final session = link.session;
     return link.problem == Problem.revoked ||
         (session != null &&

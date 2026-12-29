@@ -38,14 +38,14 @@ class TestTransport implements PhoneTransport {
   @override
   Future<String?> scan(ScanLabels labels) async => null;
   @override
-  Stream<Frame> watch(Pairing pairing) {
+  Stream<Frame> watch(Pairing pairing, {void Function()? onBatch}) {
     final feed = StreamController<Frame>();
     feeds.add(feed);
     return feed.stream;
   }
 
   @override
-  Stream<String> pair(Invitation invite, String code) {
+  Stream<String> pair(Invitation invite, String code, {Pairing? local}) {
     if (error case final issue?) return Stream.error(issue);
     if (pending case final request?) return request.stream;
     final grant = StreamController<String>(onCancel: () async {});

@@ -24,6 +24,66 @@ typedef Session = ({
   Map<String, SharedThread> threads,
 });
 
+extension SessionAccess on Session {
+  bool allows(Map<String, Object> action) {
+    final can = permissions.contains;
+    if (!can('read') || !threads.containsKey(action['botId'])) return false;
+    if (action.containsKey('text') && recipient == null) return false;
+    return switch (action['kind']) {
+      'send' =>
+        can('send') &&
+            (can('history') ||
+                (!action.containsKey('historical') &&
+                    !action.containsKey('taskQuote'))) &&
+            (!action.containsKey('useDuty') || can('core')),
+      'answer' =>
+        can('decide') &&
+            can('send') &&
+            (!action.containsKey('free') || can('history')),
+      'ignore' => can('decide'),
+      'restore' => can('decide') && can('history'),
+      'stopTask' => can('stopTask'),
+      'stopReply' => can('stopReply'),
+      'lookup' => can('handoff'),
+      'handoff' => _allowsHandoff(action),
+      'amend' => can('amend'),
+      'weekly' =>
+        recipient != null &&
+            ['routines', 'core', 'materials', 'reports', 'handoff'].every(can),
+      'toggle' => can('routines'),
+      'inspect' => switch (action['section']) {
+        'source' => can('history') && can('core') && can('materials'),
+        'task' ||
+        'tasks' ||
+        'message' ||
+        'questions' ||
+        'history' => can('history'),
+        'file' || 'app' || 'versions' || 'materials' => can('materials'),
+        'routines' || 'web' || 'core' => can(action['section']),
+        _ => false,
+      },
+      _ => false,
+    };
+  }
+
+  bool _allowsHandoff(Map<String, Object> action) {
+    final can = permissions.contains;
+    if (!can('handoff')) return false;
+    final origin = action['origin'];
+    if (origin != null && (!can('team') || !threads.containsKey(origin))) {
+      return false;
+    }
+    final work = action['work'];
+    if (work == null) return true;
+    if (work is! Map<String, Object?> || !can('core') || !can('reports')) {
+      return false;
+    }
+    if (work.containsKey('search') && !can('web')) return false;
+    final files = work['files'];
+    return files is List<Object?> && (files.isEmpty || can('materials'));
+  }
+}
+
 const _invalid = FormatException('Invalid session');
 const _extra = {
   'history',

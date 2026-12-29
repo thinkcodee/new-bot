@@ -37,6 +37,7 @@ class HandoffCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final link = service.linkFor(item);
+    final otherRoute = _routeHint(service.original(item), item, strings);
     final following = service.follows(item);
     final active = isPending(item) && following;
     final missing = service.missing(item);
@@ -86,7 +87,9 @@ class HandoffCard extends StatelessWidget {
               ),
             ),
           if (active) ...[
-            if (link == null)
+            if (otherRoute != null) ...[
+              if (!detail) Text(otherRoute, style: Font.preview),
+            ] else if (link == null)
               Text(strings.handoffOffline, style: Font.preview)
             else if (missing)
               Text(strings.handoffMissing, style: Font.preview)
@@ -174,6 +177,7 @@ class ReceiptPage extends StatelessWidget {
             final item = service.receipt(operation);
             if (item == null) return Center(child: Text(s.contextMissing));
             final source = service.original(item);
+            final otherRoute = _routeHint(source, item, s);
             final offline =
                 source != null && source.session == null && source.canReconnect;
             final connected = service.linkFor(item) != null;
@@ -185,7 +189,9 @@ class ReceiptPage extends StatelessWidget {
               padding: const EdgeInsets.all(16),
               children: [
                 if (isPending(item) && service.follows(item)) ...[
-                  if (!connected)
+                  if (otherRoute != null)
+                    Caption(otherRoute)
+                  else if (!connected)
                     Caption(offline ? s.receiptOffline : s.receiptLost)
                   else if (item.task != null)
                     Caption(s.receiptSaved),
@@ -263,4 +269,11 @@ class ReceiptPage extends StatelessWidget {
       ),
     );
   }
+}
+
+String? _routeHint(ComputerLink? link, Handoff item, Strings strings) {
+  if (link == null || !link.onOtherRoute(item.target.grant)) return null;
+  return link.viaTailscale
+      ? strings.receiptLocalOnly
+      : strings.receiptTailscale;
 }

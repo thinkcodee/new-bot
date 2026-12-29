@@ -1,20 +1,22 @@
 import { isExtra, Permissions } from '../shared/mobileSession'
-import type { MobileSession, MobileAction, MobileGroup, SharedThread } from '../shared/mobileSession'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import type { MobileSession } from '../shared/mobileSession'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
-import { setImmediate } from 'node:timers/promises'
 import { z } from 'zod'
 import {
+  canSendToModel,
   MAX_MOBILE_THREADS,
   MobileApproval,
-  type MobileFrame,
+  MobileBotIds,
+  type MobileGrant,
   type MobilePair,
   type MobileView,
 } from '../shared/mobile'
 import { strings } from '../shared/strings'
 import { mobileIdentity } from './mobileIdentity'
 import { createMobileServer, rejectMobile } from './mobileServer'
-import { mobileSnapshot } from './mobileSnapshot'
+import { createMobileConnections, digest, reply } from './mobileConnections'
+import { createMobileTunnel } from './mobileTunnel'
 
 interface Options {
   home: string
@@ -37,14 +39,24 @@ interface Pending {
   response: ServerResponse
 }
 const INVITE_MS = 120_000
-const REFRESH_MS = 5000
-const digest = (token: string) => createHash('sha256').update(token).digest('hex')
-const canSendToModel = (permissions: Permissions) => permissions.includes('send') || permissions.includes('handoff')
-
 export function createMobileAccess({ home, host, port, bots, changed, session, recipient }: Options) {
   let stored: ReturnType<typeof mobileIdentity> | undefined
   const identity = () => (stored ??= mobileIdentity(home))
-  const streams = new Map<string, ServerResponse>()
+  const phones = () => identity().phones()
+  const connections = createMobileConnections({ bots, recipient, session, phones, emit, revoke })
+  const tunnel = createMobileTunnel({
+    port,
+    identity,
+    connections,
+    offline: () => {
+      if (tailscale) cancel('offline')
+      for (const phone of phones()) if (phone.remote) connections.disconnect(phone.remote.id)
+      emit()
+    },
+  })
+  let tailscale: MobileView['tailscale']
+  let revision = 0
+  let inviting = false
   let server: ReturnType<typeof createMobileServer> | undefined
   let address = ''
   let pin = ''
@@ -57,7 +69,8 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
   function view(): MobileView {
     return {
       isOn: Boolean(server?.listening),
-      invitation: invite ? 'NB1 ' + address + ' ' + pin + ' ' + invite : null,
+      ...(tailscale && { tailscale }),
+      invitation: invite ? (tailscale ? 'NBT1 ' + tailscale.host : 'NB1 ' + address) + ' ' + pin + ' ' + invite : null,
       pending: pending
         ? {
             id: pending.id,
@@ -71,28 +84,72 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
         : null,
       phones: identity()
         .phones()
-        .map(({ id, phone, botIds, permissions }) => ({
+        .map(({ id, phone, botIds, permissions, remote }) => ({
           id,
           phone,
           botIds,
           ...(permissions && { permissions }),
-          isOnline: streams.has(id),
+          isOnline: connections.online(id),
+          ...(remote && {
+            remote: {
+              id: remote.id,
+              isEnabled: remote.isEnabled,
+              isAvailable: tunnel.host() === remote.host,
+              isOnline: connections.online(remote.id),
+              botIds: remote.botIds,
+              permissions: remote.permissions,
+            },
+          }),
         })),
       bots: bots(),
     }
   }
-  const emit = () => changed(view())
+  function emit() {
+    if (
+      !inviting &&
+      !tailscale &&
+      tunnel.host() &&
+      !phones().some(({ remote }) => remote?.isEnabled && remote.host === tunnel.host())
+    )
+      tunnel.close()
+    changed(view())
+  }
+  function unavailable() {
+    return new Error(strings().devices.mobile.tailscaleUnavailable)
+  }
+  function mismatch() {
+    return new Error(strings().devices.mobile.mismatch)
+  }
+  async function inviteRemote(value: unknown) {
+    const id = z.uuid().parse(value)
+    if (!server?.listening || !phones().some((phone) => phone.id === id)) throw mismatch()
+    cancel()
+    const expected = revision
+    inviting = true
+    const host = await tunnel.open().finally(() => {
+      if (revision === expected) inviting = false
+    })
+    if (expected !== revision || !server?.listening || !phones().some((phone) => phone.id === id)) {
+      emit()
+      throw mismatch()
+    }
+    issue({ phoneId: id, host, pin })
+  }
 
   function cancel(reason: 'denied' | 'expired' | 'offline' = 'denied') {
+    revision++
+    inviting = false
+    tailscale = undefined
     clearTimeout(expiry)
     invite = null
     if (pending) rejectMobile(pending.response, reason)
     pending = null
     deadline = 0
   }
-  function issue() {
+  function issue(remote?: MobileView['tailscale']) {
     if (!server?.listening) throw new Error(strings().devices.mobile.unavailable)
     cancel()
+    tailscale = remote
     invite = randomBytes(16).toString('base64url')
     attempts = 0
     deadline = Date.now() + INVITE_MS
@@ -102,9 +159,19 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     }, INVITE_MS)
     emit()
   }
-  function pair(request: z.infer<typeof MobilePair>, response: ServerResponse) {
+  function pair(request: z.infer<typeof MobilePair>, response: ServerResponse, token?: string) {
     if (!invite || Date.now() >= deadline) return rejectMobile(response, 'expired')
-    if (request.invite !== invite) {
+    const phone = phones().find((item) => item.id === tailscale?.phoneId)
+    if (
+      request.invite !== invite ||
+      (tailscale
+        ? !token ||
+          !phone ||
+          phone.digest !== digest(token) ||
+          request.tailscaleHost !== tailscale.host ||
+          tunnel.host() !== tailscale.host
+        : request.tailscaleHost !== undefined || token !== undefined)
+    ) {
       if (++attempts >= 5) {
         cancel('expired')
         emit()
@@ -113,11 +180,12 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     }
     invite = null
     const id = randomUUID()
+    const target = recipient()
     pending = {
       id,
-      phone: request.phone,
+      phone: phone?.phone ?? request.phone,
       code: request.code,
-      recipient: recipient(),
+      recipient: phone && phone.recipient !== target?.id ? null : target,
       canChoose: request.versions.includes(2),
       canHandoff: request.versions.includes(3),
       canWork: request.versions.includes(4),
@@ -146,8 +214,15 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     const sends = canSendToModel(approval?.permissions ?? [])
     const destination = sends ? pending.recipient : null
     const current = new Set(bots().map((bot) => bot.id))
+    const parent = phones().find((item) => item.id === tailscale?.phoneId)
     if (
       !approval ||
+      (tailscale &&
+        (!parent ||
+          tunnel.host() !== tailscale.host ||
+          approval.botIds.some((id) => !parent.botIds.includes(id)) ||
+          approval.permissions?.some((item) => !parent.permissions?.includes(item)) ||
+          (sends && destination?.id !== parent.recipient))) ||
       (approval.permissions?.length &&
         (!pending.canChoose || (!pending.canBatch && approval.botIds.length > MAX_MOBILE_THREADS))) ||
       (approval.permissions?.some(isExtra) && !pending.canWork) ||
@@ -161,197 +236,111 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       if (approval) throw new Error(strings().devices.mobile.mismatch)
       return
     }
+
     const token = randomBytes(32).toString('base64url')
-    identity().update([
-      ...identity().phones(),
-      {
-        id: randomUUID(),
-        phone,
-        botIds: approval.botIds,
-        ...(approval.permissions?.length ? { permissions: approval.permissions } : {}),
-        ...(destination && { recipient: destination.id }),
-        digest: digest(token),
-      },
-    ])
+    const grant = {
+      id: randomUUID(),
+      botIds: approval.botIds,
+      ...(approval.permissions?.length ? { permissions: approval.permissions } : {}),
+      ...(destination && { recipient: destination.id }),
+      digest: digest(token),
+    }
+    if (tailscale && parent) {
+      const remote = { ...grant, host: tailscale.host, isEnabled: true }
+      replace(parent, { ...parent, remote })
+      if (parent.remote) connections.disconnect(parent.remote.id, true)
+    } else {
+      identity().update([...phones(), { ...grant, phone }])
+    }
     pending = null
     cancel()
     reply(response, { kind: 'grant', token, protocol: 1, botNames: 1 })
     emit()
   }
-  function restrict(value: unknown, requested: unknown) {
+  function replace(previous: MobileGrant, next: MobileGrant) {
+    identity().update(phones().map((item) => (item === previous ? next : item)))
+  }
+  function grantRemotePermissions(value: unknown, confirmed: unknown) {
+    const id = z.uuid().parse(value)
+    const permissions = Permissions.parse(confirmed)
+    const phone = phones().find((item) => item.remote?.id === id)
+    const sends = canSendToModel(permissions)
+    if (
+      !phone?.remote ||
+      !permissions.length ||
+      permissions.length !== phone.permissions?.length ||
+      permissions.some((item) => !phone.permissions?.includes(item)) ||
+      (sends && (!phone.recipient || phone.recipient !== recipient()?.id))
+    )
+      throw mismatch()
+    const remote = { ...phone.remote, permissions, recipient: sends ? phone.recipient : undefined }
+    replace(phone, { ...phone, remote })
+    connections.disconnect(id)
+    emit()
+  }
+  function restrict(value: unknown, requested: unknown, selected?: unknown) {
     const id = z.uuid().parse(value)
     const permissions = Permissions.parse(requested)
-    const phones = identity().phones()
-    const previous = phones.find((phone) => phone.id === id)
-    if (!previous || permissions.some((item) => !previous.permissions?.includes(item)))
-      throw new Error(strings().devices.mobile.mismatch)
-    identity().update(phones.map((phone) => (phone.id === id ? { ...phone, permissions } : phone)))
-    const stream = streams.get(id)
-    streams.delete(id)
-    stream?.end()
+    const phone = phones().find((item) => item.id === id || item.remote?.id === id)
+    const previous = phone?.id === id ? phone : phone?.remote
+    if (!phone || !previous || permissions.some((item) => !previous.permissions?.includes(item))) throw mismatch()
+    const remote = phone.remote
+    if (remote?.id === id) {
+      const botIds = selected === undefined ? remote.botIds : MobileBotIds.parse(selected)
+      if (botIds.some((bot) => !remote.botIds.includes(bot))) throw mismatch()
+      replace(phone, { ...phone, remote: { ...remote, permissions, botIds } })
+    } else {
+      if (selected !== undefined) throw mismatch()
+      const narrowed = remote && {
+        ...remote,
+        permissions: remote.permissions?.filter((permission) => permissions.includes(permission)),
+      }
+      replace(phone, { ...phone, permissions, ...(narrowed && { remote: narrowed }) })
+      if (remote) connections.disconnect(remote.id)
+    }
+    connections.disconnect(id)
     emit()
   }
   function revoke(value: unknown) {
     const id = z.uuid().parse(value)
-    identity().update(
-      identity()
-        .phones()
-        .filter((phone) => phone.id !== id),
-    )
-    const stream = streams.get(id)
-    streams.delete(id)
-    stream?.end('data: ' + JSON.stringify({ kind: 'error', error: 'revoked' }) + '\n\n')
+    const phone = phones().find((item) => item.id === id || item.remote?.id === id)
+    if (!phone) return
+    if (phone.id === id) {
+      identity().update(phones().filter((item) => item !== phone))
+      if (phone.remote) connections.disconnect(phone.remote.id, true)
+    } else {
+      replace(phone, { ...phone, remote: undefined })
+    }
+    if (tailscale?.phoneId === phone.id) cancel()
+    connections.disconnect(id, true)
     emit()
   }
-  function action(token: string, request: MobileAction, response: ServerResponse) {
-    const hash = digest(token)
-    const phone = identity()
-      .phones()
-      .find((item) => item.digest === hash)
-    if (!phone) return rejectMobile(response, 'revoked')
-    const permissions = phone.permissions ?? []
+  async function setRemoteEnabled(value: unknown, requested: unknown) {
+    const id = z.uuid().parse(value)
+    const isEnabled = z.boolean().parse(requested)
+    const expected = server
+    const initial = phones().find((phone) => phone.remote?.id === id)
+    if (!expected?.listening || !initial) throw mismatch()
+    const host = isEnabled ? await tunnel.open() : undefined
+    const phone = phones().find((item) => item.remote?.id === id)
     if (
-      !permissions.includes('read') ||
-      !allows(permissions, request) ||
-      ('text' in request && (!phone.recipient || phone.recipient !== recipient()?.id)) ||
-      (request.kind === 'handoff' &&
-        request.origin !== undefined &&
-        (!permissions.includes('team') ||
-          !phone.botIds.includes(request.origin) ||
-          !bots().some((bot) => bot.id === request.origin))) ||
-      (request.kind === 'weekly' && (!phone.recipient || phone.recipient !== recipient()?.id)) ||
-      !phone.botIds.includes(request.botId) ||
-      !bots().some((bot) => bot.id === request.botId)
-    )
-      return rejectMobile(response, 'denied')
-    try {
-      reply(response, session.act(phone.id, request))
-    } catch {
-      rejectMobile(response, 'denied')
+      phone !== initial ||
+      !phone.remote ||
+      expected !== server ||
+      !server.listening ||
+      (isEnabled && host !== phone.remote.host)
+    ) {
+      emit()
+      throw unavailable()
     }
-  }
-  function authenticated(token: string, isRemoval: boolean, versions: number[], response: ServerResponse) {
-    const hash = digest(token)
-    const phone = identity()
-      .phones()
-      .find((item) => item.digest === hash)
-    if (!phone) return rejectMobile(response, 'revoked')
-    if (!versions.includes(1)) return rejectMobile(response, 'upgrade')
-    if (isRemoval) {
-      revoke(phone.id)
-      return reply(response, { kind: 'removed' })
-    }
-    const { id, botIds, recipient: approved } = phone
-    const modern = versions.includes(2)
-    const canRead = modern && phone.permissions?.includes('read')
-    const protocol =
-      canRead && versions.includes(5)
-        ? versions.includes(6) && phone.permissions?.includes('history')
-          ? 6
-          : 5
-        : versions.includes(4)
-          ? 4
-          : versions.includes(3)
-            ? 3
-            : 2
-    if (canRead && botIds.length > MAX_MOBILE_THREADS && protocol < 5) return rejectMobile(response, 'upgrade')
-    const permissions = (phone.permissions ?? []).filter(
-      (item) => protocol >= 4 || (!isExtra(item) && (protocol === 3 || item !== 'handoff')),
-    )
-    const allowed = new Set(botIds)
-    streams.get(id)?.end()
-    streams.set(id, response)
-    response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'close' })
-    let seq = 0
-    let lastDigest = ''
-    function write(line: string) {
-      return new Promise<void>((resolve, reject) => {
-        response.write(line, (error) => (error ? reject(error) : resolve()))
-      })
-    }
-    const isCurrent = () => streams.get(id) === response && !response.destroyed && !response.writableEnded
-    const roster = () => bots().filter((bot) => allowed.has(bot.id))
-    async function refresh() {
-      const visible = roster()
-      const threads: SharedThread[] = []
-      const names = JSON.stringify(visible)
-      const contents = createHash('sha256').update(names)
-      let groups: MobileGroup[] | undefined
-      if (canRead) {
-        const snapshot = session.snapshot(
-          permissions.includes('history') ? id : undefined,
-          protocol === 6 ? allowed : undefined,
-        )
-        groups = snapshot.groups
-        if (groups) contents.update(JSON.stringify(groups))
-        for (const bot of visible) {
-          if (threads.length && threads.length % MAX_MOBILE_THREADS === 0) {
-            await setImmediate()
-            if (!isCurrent()) return
-          }
-          const thread = snapshot.thread(bot.id)
-          threads.push(thread)
-          contents.update(JSON.stringify(thread))
-        }
-        if (visible.length > MAX_MOBILE_THREADS && JSON.stringify(roster()) !== names) return
-      }
-      const current = approved && canSendToModel(permissions) ? recipient() : null
-      const target = current && current.id === approved ? current.label : null
-      const nextDigest = contents.update(JSON.stringify(target)).digest('hex')
-      if (nextDigest === lastDigest) {
-        await write(': alive\n\n')
-        return
-      }
-      const lines = mobileSnapshot(
-        modern
-          ? {
-              kind: 'session',
-              protocol,
-              seq,
-              grant: id,
-              permissions,
-              bots: visible,
-              ...(groups && { groups }),
-              threads,
-              ...(protocol >= 3 && { recipient: target }),
-            }
-          : { kind: 'bots', seq, protocol: 1, botNames: 1, bots: visible },
-      )
-      for (const line of lines) {
-        if (!isCurrent()) return
-        await write(line)
-      }
-      lastDigest = nextDigest
-      seq++
-    }
-    let isPublishing = false
-    async function publish() {
-      if (isPublishing || !isCurrent()) return
-      isPublishing = true
-      try {
-        await refresh()
-      } catch {
-        if (isCurrent()) response.destroy()
-      } finally {
-        isPublishing = false
-      }
-    }
-    const timer = setInterval(publish, modern && permissions.length ? 1500 : REFRESH_MS)
-    response.once('close', () => {
-      clearInterval(timer)
-      if (streams.get(id) === response) {
-        streams.delete(id)
-        emit()
-      }
-    })
-    void publish()
+    replace(phone, { ...phone, remote: { ...phone.remote, isEnabled } })
+    if (!isEnabled) connections.disconnect(id)
     emit()
   }
-
   function close() {
     cancel('offline')
-    for (const stream of streams.values()) stream.end()
-    streams.clear()
+    tunnel.close(true)
+    connections.close()
     server?.close()
     server?.closeAllConnections()
     server = undefined
@@ -371,7 +360,14 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       const credentials = identity().issue(address)
       pin = credentials.pin
       certificate = credentials.cert
-      const current = createMobileServer({ host: address, port, ...credentials, pair, authenticated, action })
+      const current = createMobileServer({
+        host: address,
+        port,
+        ...credentials,
+        pair,
+        authenticated: connections.authenticated,
+        action: connections.action,
+      })
       listener = current
       server = current
       await new Promise<void>((resolve, reject) => {
@@ -382,6 +378,13 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
           resolve()
         })
       })
+      if (server === current && phones().some((phone) => phone.remote?.isEnabled)) {
+        try {
+          await tunnel.open()
+        } catch {
+          // An unavailable VPN must not prevent a paired phone from connecting on the LAN.
+        }
+      }
       if (server === current) emit()
     } catch {
       if (server === listener) close()
@@ -390,7 +393,10 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
   }
   return {
     view,
-    invite: issue,
+    invite: () => issue(),
+    inviteRemote,
+    grantRemotePermissions,
+    setRemoteEnabled,
     answer,
     revoke,
     restrict,
@@ -401,66 +407,5 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       cancel()
       emit()
     },
-  }
-}
-function reply(response: ServerResponse, frame: MobileFrame) {
-  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(frame))
-}
-
-function allows(permissions: Permissions, action: MobileAction) {
-  switch (action.kind) {
-    case 'inspect': {
-      const section = action.section
-      if (section === 'source')
-        return permissions.includes('history') && permissions.includes('materials') && permissions.includes('core')
-      if (section === 'task' || section === 'tasks' || section === 'message' || section === 'questions')
-        return permissions.includes('history')
-      if (section === 'file' || section === 'app' || section === 'versions') return permissions.includes('materials')
-      return permissions.includes(section)
-    }
-    case 'amend':
-      return permissions.includes('amend')
-    case 'weekly':
-      return (
-        permissions.includes('routines') &&
-        permissions.includes('core') &&
-        permissions.includes('materials') &&
-        permissions.includes('reports') &&
-        permissions.includes('handoff')
-      )
-    case 'toggle':
-      return permissions.includes('routines')
-    case 'handoff':
-      return (
-        permissions.includes('handoff') &&
-        (!action.work ||
-          (permissions.includes('reports') &&
-            (!action.work.search || permissions.includes('web')) &&
-            permissions.includes('core') &&
-            (!action.work.files.length || permissions.includes('materials'))))
-      )
-    case 'lookup':
-      return permissions.includes('handoff')
-    case 'restore':
-      return permissions.includes('decide') && permissions.includes('history')
-    case 'ignore':
-      return permissions.includes('decide')
-    case 'answer':
-      return (
-        permissions.includes('decide') &&
-        permissions.includes('send') &&
-        (!action.free || permissions.includes('history'))
-      )
-    case 'send':
-      return (
-        permissions.includes('send') &&
-        (!(action.historical || action.taskQuote) || permissions.includes('history')) &&
-        (!action.useDuty || permissions.includes('core'))
-      )
-    case 'stopReply':
-    case 'stopTask':
-      return permissions.includes(action.kind)
-    default:
-      return action satisfies never
   }
 }

@@ -48,4 +48,39 @@ void main() {
       }
     },
   );
+
+  test(
+    'Only explicit Tailscale invitations accept usable overlay addresses',
+    () {
+      final pin = base64Url.encode(List.filled(32, 1)).replaceAll('=', '');
+      final nonce = base64Url.encode(List.filled(16, 2)).replaceAll('=', '');
+      for (final host in ['100.64.0.1', '100.99.42.43', '100.127.255.254']) {
+        expect(Invitation.parse('NBT1 $host $pin $nonce').host, host);
+        expect(
+          () => Invitation.parse('NB1 $host $pin $nonce'),
+          throwsFormatException,
+        );
+      }
+      for (final host in [
+        '100.63.255.255',
+        '100.128.0.0',
+        '100.64.0.256',
+        '100.064.1.1',
+        '100.100.0.1',
+        '100.100.100.100',
+        '100.115.92.16',
+        '100.115.93.201',
+        '192.168.1.1',
+        '100.64.2.4:4318',
+        '100.64.2.4.example.org',
+        '127.0.0.1',
+      ]) {
+        expect(
+          () => Invitation.parse('NBT1 $host $pin $nonce'),
+          throwsFormatException,
+          reason: host,
+        );
+      }
+    },
+  );
 }

@@ -164,9 +164,10 @@ src/        渲染进程（React）。只 import shared。
   | community | 设置「社区与反馈」页（`CommunitySettings`）：标题右侧的「官网」在系统浏览器里打开 NewBot 官网。用微信扫公众号二维码，点二维码可以放大。GitHub 的「前往反馈」在系统浏览器里打开项目的 Issues 列表。 |
   | font size | 字体大小（`Preferences.fontSize`）。桌面端在「设置 → 通用 → 外观」选小、默认、大或特大，聊天和界面文字一起调整。选择保存在本机。 |
   | home | 应用目录，默认 `~/.new-bot`（`NEW_BOT_HOME` 可改，未设时兼容 `NENGYONGBOT_HOME`）：加密的账号与它们的用处（`model.bin`）、界面语言（`language.json`）、MCP 配置与加密的 MCP 登录（`mcp-logins.bin`）、添加了的编程 Agent（`coding-agents.json`）和 cli tool（`cli-tools.json`）、精细化配置、OKR mode 的开关（`okr.json`）、用户填的 price、Mac 的独立 App 身份和授权（`mobile.bin`，加密保存私钥、令牌摘要与 Bot 范围）、自动备份的设置（`backup.json`、`backup.bin`）和本机的备份（`backups/`）与数据目录 |
-  | device | 设备。Mac 的「设置 → 设备」列出已配对的手机和在线状态（`src/devices/MobileSettings.tsx`）。点「管理」查看已分享的 Bot 和收回权限，增加权限需重新配对。撤销整台手机授权前需确认 |
+  | device | 设备。Mac 的「设置 → 设备」列出已配对的手机和在线状态（`src/devices/MobileSettings.tsx`）。点「管理」查看已分享的 Bot 和收回权限，增加局域网权限需重新配对。撤销整台手机授权前需确认 |
   | mobile app | 独立手机 App（`mobile/`，Flutter + Dart）：默认使用「这台手机」，设备和 Bot 分别管理各自的会话、草稿和未读。模拟电脑只在演示入口。手机本机数据存入私有 SQLite，发送时仅将职责、记忆和近期对话交给用户确认的模型服务。正常入口可独立配对至多四台 Mac，按电脑身份和授权隔离会话 |
   | mobile access | 独立手机 App 访问：Mac 在「设置 → 设备」单独开启，默认关闭。HTTPS 4318 默认仅共享名单。另行授权后可读近期对话、处理问题、发起无工具文字对话和停止指定操作。手机核实电脑身份，Mac 输入手机上的 6 位核对码，逐个选择 Bot。协议见 `shared/mobile.ts`、`docs/mobile-protocol.json` |
+  | Tailscale | 已配对手机可选的远程访问方式。仅在局域网为指定手机签发独立的远程凭据，沿用 Mac 公钥。远程 Bot 和权限不超过这台手机的局域网授权，默认只分享名称。在 Mac 确认「使用全部局域网权限」仅将当前局域网权限一次性授予已选的远程 Bot。收回局域网权限时同步收回对应的远程权限，新增权限不自动同步。见[远程访问](docs/mobile.md#tailscale-远程访问) |
   | handoff | 「交给电脑做」（纯文字任务，需独立授权）：用户在手机确认交给指定电脑的内容，电脑执行 Task，手机把结果关联回原会话。切换设备本身不发送任何内容 |
   | pairing | 配对。Mac 生成两分钟有效的一次性邀请。独立手机 App 扫码或手输，核对电脑身份并确认后，用户在 Mac 上核对六位码并批准授权范围 |
   | dataDir | 数据目录，默认 `home/data`，可在设置里移到别处（新位置记在 `home/data-dir.txt`）：`app.db`、`library/` 和 `skills/` |
@@ -277,7 +278,7 @@ src/        渲染进程（React）。只 import shared。
   - 渲染进程、模型输出、网页内容都当不可信输入。
   - 渲染进程递进来的路径（附件协议、打开资料库文件）出不了资料库，用 `workspace.resolve`；`fetch_url` 进不了内网；Markdown 不渲染原始 HTML 和远程图片（资料库里的图片走附件协议显示）。Bot 的文件工具、命令工具（`run_command`，任务里用 shell 执行命令，工作目录是资料库）、coding agent 和 MCP 服务是用户给的本机能力，能读写资料库之外，不受这一条约束。
   - API Key 只进系统钥匙串，不回传渲染进程。
-  - 独立手机 App 访问默认关。Mac 只在用户开启后监听选定的本机私有地址（HTTPS 4318）。检查来源地址和 Host，拒绝携带 Origin 或 Cookie 的请求。只允许协议列出的方法和消息，配对后逐次验证凭据、Bot 范围和所需权限，新增操作默认不开放。
+  - 独立手机 App 访问默认关。Mac 只在用户开启后监听选定的局域网私有 IPv4（HTTPS 4318）。有远程邀请或启用的远程授权时才可另行监听已核实的本机 Tailscale IPv4（同端口），仅接受 Tailscale 节点列表内的来源，禁止远程配对。检查来源地址和 Host，拒绝携带 Origin 或 Cookie 的请求。只允许协议列出的方法和消息，逐次验证对应入口的凭据、Bot 范围和所需权限，新增操作默认不开放。
 
 ## 语言
 

@@ -6,8 +6,11 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createStore } from '../harness/store'
 import { DATABASE_FILE, exportData, importData, moveData, resolveDataDir } from './dataDir'
+import * as serverModule from './mobileServer'
+import * as networkModule from './tailscale'
 import { createMobileAccess } from './mobileAccess'
 import { MobileFrame } from '../shared/mobile'
+import { extraPermissions, type Permissions } from '../shared/mobileSession'
 vi.mock('electron', () => ({
   safeStorage: {
     isEncryptionAvailable: () => true,
@@ -34,15 +37,23 @@ function desktop(
   recipient = () => ({ label: 'example.org', id: 'a'.repeat(64) }),
   bots = [bot, { id: 'hidden', name: 'Private' }],
   messages: { seq: number; isUser: boolean; text: string }[] = [],
+  address = host,
 ) {
   const access = createMobileAccess({
     home: directory,
     recipient,
-    host: () => host,
+    host: () => address,
     port: listenPort,
     session: {
       snapshot: (grant, allowed) => ({
-        thread: (id) => ({ id, messages, tasks: [], questions: [], reply: null }),
+        thread: (id) => ({
+          id,
+          messages,
+          tasks: [],
+          questions: [],
+          reply: null,
+          ...(grant && { profile: { shape: 'clover', color: '#123456', level: 3 } }),
+        }),
         ...(grant && allowed && { groups: [{ kind: 'other', ids: [...allowed] }] }),
       }),
       act: () => ({ kind: 'accepted', ref: '1' }),
@@ -56,6 +67,7 @@ function desktop(
 const afterEachClose: (() => void)[] = []
 afterEach(() => {
   for (const close of afterEachClose.splice(0)) close()
+  vi.restoreAllMocks()
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 function post(
@@ -63,7 +75,7 @@ function post(
   body: unknown,
   token?: string,
   extra: Record<string, string> = {},
-  target = { port, ca: certificate },
+  target: { host?: string; port: number; ca: string } = { port, ca: certificate },
 ) {
   return new Promise<unknown>((resolve, reject) => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extra }
@@ -449,3 +461,248 @@ onMac(
   },
   6000,
 )
+
+const modernRead = { ...read, versions: [6, 5, 4, 3, 2, 1] }
+const allPermissions: Permissions = ['read', 'send', 'stopReply', 'stopTask', 'decide', 'handoff', ...extraPermissions]
+async function remoteFixture(
+  localPermissions: Permissions = ['read', 'send', 'history'],
+  recipient?: () => { label: string; id: string },
+) {
+  const directory = home()
+  const access = desktop(directory, port, recipient, undefined, undefined, '::1')
+  const peers = new Set([host])
+  const network = vi.spyOn(networkModule, 'tailscaleNetwork').mockResolvedValue({ host, peers })
+  const listeners = vi.spyOn(serverModule, 'createMobileServer')
+  const nonce = await start(access)
+  const local = { host: '::1', port, ca: access.certificate() }
+  const pending = post('/pair', { ...modernRead, phone: 'iPhone', invite: nonce, code }, undefined, {}, local)
+  await vi.waitFor(() => expect(access.view().pending).not.toBeNull())
+  access.answer(access.view().pending?.id, { code, botIds: ['chief'], permissions: localPermissions })
+  const frame = MobileFrame.parse(await pending)
+  if (frame.kind !== 'grant') throw new Error('No local grant')
+  const phone = access.view().phones[0]
+  const inviteRemote = async () => {
+    await access.inviteRemote(phone.id)
+    const invitation = access.view().invitation?.split(' ')
+    expect(invitation?.slice(0, 2)).toEqual(['NBT1', host])
+    return { ...modernRead, phone: 'iPhone', code, invite: invitation?.at(-1), tailscaleHost: host }
+  }
+  const grantRemote = async (permissions: Permissions = ['read', 'send']) => {
+    const body = await inviteRemote()
+    const result = post('/pair', body, frame.token, {}, local)
+    await vi.waitFor(() => expect(access.view().pending).not.toBeNull())
+    access.answer(access.view().pending?.id, { code, botIds: ['chief'], permissions })
+    const reply = MobileFrame.parse(await result)
+    if (reply.kind !== 'grant') throw new Error('No remote grant')
+    const remote = access.view().phones[0].remote
+    if (!remote) throw new Error('Remote permission missing')
+    return { token: reply.token, id: remote.id }
+  }
+  const address = () => ({
+    port,
+    ca: listeners.mock.calls.findLast(([options]) => options.host === host)?.[0].cert ?? '',
+  })
+  return {
+    access,
+    local,
+    network,
+    peers,
+    phone,
+    localToken: frame.token,
+    inviteRemote,
+    grantRemote,
+    address,
+    directory,
+  }
+}
+onMac('requires the intended LAN credential and the invited Tailscale host before approval', async () => {
+  const { access, local, localToken, inviteRemote } = await remoteFixture()
+  const body = await inviteRemote()
+  const invalid: [string, string | undefined][] = [
+    [host, undefined],
+    [host, randomBytes(32).toString('base64url')],
+    ['100.99.2.3', localToken],
+  ]
+  for (const [target, token] of invalid) {
+    expect(await post('/pair', { ...body, tailscaleHost: target }, token, {}, local)).toMatchObject({ kind: 'error' })
+    expect(access.view().pending).toBeNull()
+  }
+  const pending = post('/pair', body, localToken, {}, local)
+  await vi.waitFor(() => expect(access.view().pending).not.toBeNull())
+  expect(() => access.answer(access.view().pending?.id, { code, botIds: ['hidden'], permissions: ['read'] })).toThrow()
+  expect(await pending).toMatchObject({ error: 'denied' })
+  expect(access.view().phones[0].remote).toBeUndefined()
+})
+onMac(
+  'never accepts LAN credentials on Tailscale or Tailscale credentials on LAN, and restricts independently',
+  async () => {
+    const { access, local, phone, localToken, grantRemote, address } = await remoteFixture()
+    const { token, id } = await grantRemote()
+    const readRemote = (key = token) => post('/bots', modernRead, key, {}, address())
+    expect(await readRemote()).toMatchObject({ grant: id, permissions: ['read', 'send'], bots: [bot] })
+    expect(await readRemote(localToken)).toMatchObject({ error: 'revoked' })
+    expect(await post('/bots', modernRead, token, {}, local)).toMatchObject({ error: 'revoked' })
+    expect(
+      await post(
+        '/pair',
+        { ...modernRead, invite: randomBytes(16).toString('base64url'), phone: 'test', code },
+        localToken,
+        {},
+        address(),
+      ),
+    ).toMatchObject({ kind: 'error' })
+    expect(JSON.stringify(access.view())).not.toContain(token)
+    expect(() => access.restrict(id, ['read'], ['hidden'])).toThrow()
+    access.restrict(phone.id, ['read'])
+    expect(await readRemote()).toMatchObject({ permissions: ['read'] })
+    expect(() => access.restrict(id, ['read', 'send'])).toThrow()
+    access.restrict(id, [])
+    expect(await readRemote()).toMatchObject({ permissions: [], threads: [] })
+    access.revoke(id)
+    expect(access.view().phones[0].remote).toBeUndefined()
+    expect(await post('/bots', modernRead, localToken, {}, local)).toMatchObject({ permissions: ['read'] })
+  },
+)
+onMac('allows every locally approved scope in a new remote invitation and enforces subsequent reductions', async () => {
+  const { grantRemote, access, phone, address } = await remoteFixture(allPermissions)
+  const { id, token } = await grantRemote(allPermissions)
+  const remote = () => post('/bots', modernRead, token, {}, address())
+  expect(await remote()).toMatchObject({
+    protocol: 6,
+    permissions: allPermissions,
+    groups: [{ kind: 'other', ids: ['chief'] }],
+    threads: [{ id: 'chief', profile: { shape: 'clover', level: 3 } }],
+  })
+  const act = (request: object) => post('/action', request, token, {}, address())
+  const inspect = { kind: 'inspect', botId: 'chief', section: 'history' }
+  const handoff = { ...send, kind: 'handoff', origin: 'chief', work: { files: ['document'] } }
+  for (const request of [inspect, handoff, { kind: 'stopTask', botId: 'chief', taskId: 'task' }])
+    expect(await act(request)).toMatchObject({ kind: 'accepted' })
+  expect(await act({ ...handoff, origin: 'hidden' })).toMatchObject({ error: 'denied' })
+  access.restrict(phone.id, ['read', 'send'])
+  expect(await remote()).toMatchObject({ protocol: 5, permissions: ['read', 'send'] })
+  expect(await remote()).not.toHaveProperty('groups')
+  expect(await remote()).not.toHaveProperty('threads.0.profile')
+  expect(await act(inspect)).toMatchObject({ error: 'denied' })
+  expect(await act(handoff)).toMatchObject({ error: 'denied' })
+  expect(() => access.grantRemotePermissions(id, allPermissions)).toThrow()
+})
+
+onMac('applies the current local permissions to just the confirmed remote grant without replacing it', async () => {
+  const { grantRemote, access, phone, address, directory } = await remoteFixture(allPermissions)
+  const { id, token } = await grantRemote([])
+  const remote = () => post('/bots', modernRead, token, {}, address())
+  expect(await remote()).toMatchObject({ grant: id, permissions: [], recipient: null })
+  expect(() => access.grantRemotePermissions(phone.id, allPermissions)).toThrow()
+  expect(() => access.grantRemotePermissions(id, ['read'])).toThrow()
+  expect(() => access.restrict(id, allPermissions)).toThrow()
+  access.grantRemotePermissions(id, allPermissions)
+  expect(await remote()).toMatchObject({
+    grant: id,
+    permissions: allPermissions,
+    recipient: 'example.org',
+    bots: [bot],
+  })
+  access.close()
+  const next = desktop(directory, port, undefined, undefined, undefined, '::1')
+  await next.setEnabled(true)
+  expect(await remote()).toMatchObject({ grant: id, permissions: allPermissions })
+  next.revoke(id)
+  expect(() => next.grantRemotePermissions(id, allPermissions)).toThrow()
+})
+
+onMac('requires the original recipient before expanding remote handoff permissions', async () => {
+  let current = 'a'
+  const permissions: Permissions = ['read', 'handoff']
+  const { access, grantRemote } = await remoteFixture(permissions, () => ({ label: 'model', id: current.repeat(64) }))
+  const { id } = await grantRemote(['read'])
+  current = 'b'
+  expect(() => access.grantRemotePermissions(id, permissions)).toThrow()
+  expect(access.view().phones[0].remote?.permissions).toEqual(['read'])
+  current = 'a'
+  access.grantRemotePermissions(id, permissions)
+  expect(access.view().phones[0].remote?.permissions).toEqual(permissions)
+})
+
+onMac('keeps a remote grant paused across restart and invalidates it with its parent', async () => {
+  const { access, localToken, phone, grantRemote, directory, address } = await remoteFixture()
+  const { id, token } = await grantRemote()
+  await access.setRemoteEnabled(id, false)
+  access.close()
+  const next = desktop(directory, port, undefined, undefined, undefined, '::1')
+  await next.setEnabled(true)
+  expect(next.view().phones[0].remote?.isEnabled).toBe(false)
+  await next.setRemoteEnabled(id, true)
+  expect(await post('/bots', modernRead, token, {}, address())).toMatchObject({ grant: id })
+  next.revoke(phone.id)
+  expect(next.view().phones).toEqual([])
+  expect(await post('/bots', modernRead, localToken, {}, { host: '::1', port, ca: next.certificate() })).toMatchObject({
+    error: 'revoked',
+  })
+})
+onMac('refuses a remote invitation while Tailscale is stopped without affecting LAN', async () => {
+  const { network, access, phone, localToken, local } = await remoteFixture()
+  network.mockResolvedValue(undefined)
+  await expect(access.inviteRemote(phone.id)).rejects.toThrow()
+  expect(access.view().invitation).toBeNull()
+  expect(await post('/bots', modernRead, localToken, {}, local)).toMatchObject({ grant: phone.id })
+})
+
+const send = { kind: 'send', botId: 'chief', operation: '0123456789abcdef0123456789abcdef', text: 'Hello' }
+onMac(
+  'replaces the remote credential, limits actions and confirms remote removal before closing its listener',
+  async () => {
+    const { grantRemote, access, address } = await remoteFixture()
+    const prior = await grantRemote()
+    const { token } = await grantRemote()
+    expect(await post('/action', send, prior.token, {}, address())).toMatchObject({ error: 'revoked' })
+    expect(await post('/action', send, token, {}, address())).toMatchObject({ kind: 'accepted' })
+    expect(
+      await post('/action', { kind: 'stopTask', botId: 'chief', taskId: 'task' }, token, {}, address()),
+    ).toMatchObject({ error: 'denied' })
+    expect(await post('/forget', modernRead, token, {}, address())).toEqual({ kind: 'removed' })
+    expect(access.view().phones[0].remote).toBeUndefined()
+  },
+)
+onMac('checks the network map again after the last byte arrives', async () => {
+  const { peers, grantRemote, address } = await remoteFixture()
+  const { token } = await grantRemote()
+  const check = vi.spyOn(peers, 'has')
+  const data = JSON.stringify(send)
+  const call = request({
+    host,
+    ...address(),
+    path: '/action',
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(data),
+    },
+  })
+  const status = new Promise<number | undefined>((resolve, reject) => {
+    call.on('error', reject)
+    call.on('response', (response) => {
+      response.resume()
+      resolve(response.statusCode)
+    })
+  })
+  call.write(data.slice(0, -1))
+  await vi.waitFor(() => expect(check).toHaveBeenCalledWith(host))
+  peers.clear()
+  call.end(data.slice(-1))
+  expect(await status).toBe(503)
+  expect(await post('/bots', modernRead, token, {}, address())).toMatchObject({ error: 'invalid' })
+})
+onMac('distinguishes network loss from pause, and a late retry cannot undo a user pause', async () => {
+  const { access, network, grantRemote } = await remoteFixture()
+  const { id } = await grantRemote()
+  await access.setEnabled(false)
+  network.mockResolvedValueOnce(undefined)
+  await access.setEnabled(true)
+  expect(access.view().phones[0].remote).toMatchObject({ isEnabled: true, isAvailable: false })
+  const retry = access.setRemoteEnabled(id, true)
+  await access.setRemoteEnabled(id, false)
+  await expect(retry).rejects.toThrow()
+  expect(access.view().phones[0].remote).toMatchObject({ isEnabled: false, isAvailable: false })
+})

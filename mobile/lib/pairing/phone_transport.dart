@@ -14,8 +14,8 @@ abstract interface class PhoneTransport {
   Future<void> save(Pairing pairing);
   Future<void> remove();
   Future<String?> scan(ScanLabels labels);
-  Stream<String> pair(Invitation invitation, String code);
-  Stream<Frame> watch(Pairing pairing);
+  Stream<String> pair(Invitation invitation, String code, {Pairing? local});
+  Stream<Frame> watch(Pairing pairing, {void Function()? onBatch});
   Future<void> forget(Pairing pairing);
   Future<Frame> act(Pairing pairing, Map<String, Object> action);
 }
@@ -24,9 +24,11 @@ class NativeTransport implements PhoneTransport {
   NativeTransport([String slot = ''])
     : _channel = MethodChannel('newbot/pairing$slot'),
       _connection = EventChannel('newbot/connection$slot'),
+      _tailscale = EventChannel('newbot/tailscale$slot'),
       _actions = EventChannel('newbot/action$slot');
   final MethodChannel _channel;
   final EventChannel _connection;
+  final EventChannel _tailscale;
   final EventChannel _actions;
   @override
   Future<Frame> act(Pairing pairing, Map<String, Object> action) async {
@@ -74,12 +76,18 @@ class NativeTransport implements PhoneTransport {
   }
 
   @override
-  Stream<String> pair(Invitation invitation, String code) {
+  Stream<String> pair(Invitation invitation, String code, {Pairing? local}) {
+    if (invitation.isTailscale != (local != null) ||
+        (local != null && local.pin != invitation.pin)) {
+      return Stream.error(Problem.identity);
+    }
     return _frames(
       'pair',
-      invitation.host,
+      local?.host ?? invitation.host,
       invitation.pin,
+      token: local?.token,
       fields: {
+        if (local != null) 'tailscaleHost': invitation.host,
         'phone': defaultTargetPlatform == TargetPlatform.android
             ? 'Android'
             : 'iPhone',
@@ -93,12 +101,12 @@ class NativeTransport implements PhoneTransport {
   }
 
   @override
-  Stream<Frame> watch(Pairing pairing) => _frames(
+  Stream<Frame> watch(Pairing pairing, {void Function()? onBatch}) => _frames(
     'bots',
     pairing.host,
     pairing.pin,
     token: pairing.token,
-  ).expand(_Batches().accept);
+  ).expand(_Batches(onBatch).accept);
   @override
   Future<void> forget(Pairing pairing) async {
     final frame = await _frames(
@@ -126,7 +134,13 @@ class NativeTransport implements PhoneTransport {
       ),
       'token': ?token,
     };
-    return (operation == 'action' ? _actions : _connection)
+    // A late native end event must not close a new subscription on the other route.
+    final channel = switch (operation) {
+      'action' => _actions,
+      'bots' || 'forget' when host.startsWith('100.') => _tailscale,
+      _ => _connection,
+    };
+    return channel
         .receiveBroadcastStream(arguments)
         .map((data) {
           if (data is! Uint8List) throw Problem.invalid;
@@ -150,6 +164,8 @@ class NativeTransport implements PhoneTransport {
 }
 
 class _Batches {
+  _Batches(this.onBatch);
+  final void Function()? onBatch;
   SessionBatch? _first;
   final _bots = <String, String>{};
   final _profiles = <String, Bot>{};
@@ -176,6 +192,7 @@ class _Batches {
         part.bots.keys.any(_bots.containsKey)) {
       throw Problem.invalid;
     }
+    if (frame.offset == 0) onBatch?.call();
     _bots.addAll(part.bots);
     _profiles.addAll(part.profiles);
     _threads.addAll(session.threads);

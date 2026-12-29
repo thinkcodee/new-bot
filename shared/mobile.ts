@@ -37,6 +37,7 @@ export const MobileRequest = z.strictObject({
 })
 export const MobilePair = MobileRequest.extend({
   invite: Invitation,
+  tailscaleHost: z.ipv4().optional(),
   phone: PhoneName,
   code: Code,
 })
@@ -101,16 +102,15 @@ export const MobileFrame = z.discriminatedUnion('kind', [
 ])
 export type MobileFrame = z.infer<typeof MobileFrame>
 
-const BotIds = z
+export const MobileBotIds = z
   .array(BotId)
   .min(1)
   .max(MAX_MOBILE_BOTS)
   .refine((ids) => new Set(ids).size === ids.length)
-export const MobileApproval = z.strictObject({ code: Code, botIds: BotIds, permissions: Permissions.optional() })
-export const MobileGrant = z.strictObject({
+export const MobileApproval = z.strictObject({ code: Code, botIds: MobileBotIds, permissions: Permissions.optional() })
+const Access = z.strictObject({
   id: z.uuid(),
-  phone: PhoneName,
-  botIds: BotIds,
+  botIds: MobileBotIds,
   permissions: Permissions.optional(),
   recipient: z
     .string()
@@ -118,7 +118,20 @@ export const MobileGrant = z.strictObject({
     .optional(),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
 })
+const RemoteGrant = Access.extend({ host: z.ipv4(), isEnabled: z.boolean() })
+export const canSendToModel = (permissions: Permissions) =>
+  permissions.includes('send') || permissions.includes('handoff')
+
+export const MobileGrant = Access.extend({ phone: PhoneName, remote: RemoteGrant.optional() }).refine(
+  ({ remote, botIds, permissions, recipient }) =>
+    !remote ||
+    (remote.botIds.every((id) => botIds.includes(id)) &&
+      (remote.permissions ?? []).every((item) => permissions?.includes(item)) &&
+      (!canSendToModel(remote.permissions ?? []) || (recipient !== undefined && remote.recipient === recipient))),
+)
+export type MobileGrant = z.infer<typeof MobileGrant>
 export interface MobileView {
+  tailscale?: { phoneId: string; host: string; pin: string }
   isOn: boolean
   invitation: string | null
   pending: {
@@ -130,16 +143,33 @@ export interface MobileView {
     canBatch?: boolean
     recipient?: string | null
   } | null
-  phones: { id: string; phone: string; botIds: string[]; permissions?: Permissions; isOnline: boolean }[]
+  phones: {
+    id: string
+    phone: string
+    botIds: string[]
+    permissions?: Permissions
+    isOnline: boolean
+    remote?: {
+      id: string
+      isEnabled: boolean
+      isAvailable: boolean
+      isOnline: boolean
+      botIds: string[]
+      permissions?: Permissions
+    }
+  }[]
   bots: PublicBot[]
 }
 export interface MobileBridge {
   read: () => Promise<MobileView>
   setEnabled: (isOn: boolean) => Promise<void>
   invite: () => Promise<void>
+  inviteRemote: (phoneId: string) => Promise<void>
+  grantRemotePermissions: (id: string, permissions: Permissions) => Promise<void>
+  setRemoteEnabled: (id: string, isOn: boolean) => Promise<void>
   cancel: () => Promise<void>
   answer: (requestId: string, approval: z.infer<typeof MobileApproval> | null) => Promise<void>
-  restrict: (phoneId: string, permissions: Permissions) => Promise<void>
+  restrict: (phoneId: string, permissions: Permissions, botIds?: string[]) => Promise<void>
   revoke: (phoneId: string) => Promise<void>
   subscribe: (listener: (view: MobileView) => void) => () => void
 }

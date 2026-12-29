@@ -49,6 +49,7 @@ void main() {
       final feed = transport.feeds.single;
       Snapshot busy(int seq) {
         final snapshot = update('one', 'First', seq);
+        snapshot.session!.permissions.add('handoff');
         final threads = snapshot.session!.threads;
         threads['chief'] = (
           messages: [],

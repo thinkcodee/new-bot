@@ -6,29 +6,52 @@ import { strings } from '../../shared/strings'
 import { ipcErrorMessage } from '../ipcErrorMessage'
 import { SettingsPage, SettingsRow, SettingsSection } from '../settings/SettingsSection'
 import { Button, PrimaryButton } from '../ui/Button'
-import { Collapsible } from '../ui/Collapsible'
+import { Dialog } from '../ui/Dialog'
 import { Icon } from '../ui/Icon'
-import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { IconButton } from '../ui/IconButton'
 import { QrCode } from '../ui/QrCode'
 import { Switch } from '../ui/Switch'
 import { COPIED_LABEL, useCopy } from '../ui/useCopy'
 import { useReadOnMount } from '../ui/useReadOnMount'
 import { useSubscription } from '../ui/useSubscription'
+import { PairedPhone, sharedBots } from './PairedPhone'
 
 export function MobileSettings({ bridge }: { bridge: MobileBridge }) {
   const words = strings().devices.mobile
   const [view, setView] = useState<MobileView | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
-  const [removing, setRemoving] = useState<string | null>(null)
+  const [preparing, setPreparing] = useState<string | null>(null)
+  const [isChecking, setIsChecking] = useState(false)
   const fail = (error: unknown) => setFailure(ipcErrorMessage(error))
   useSubscription(bridge.subscribe, setView)
   useReadOnMount(bridge.read, (initial) => setView((current) => current ?? initial), fail)
   const pending = view?.pending
-  const target = view?.phones.find((phone) => phone.id === removing)
+  const tailscale = view?.tailscale
+  const target = view?.phones.find((phone) => phone.id === (tailscale?.phoneId ?? preparing))
   const run = (task: Promise<void>) => {
     setFailure(null)
     task.catch(fail)
   }
+  async function inviteRemote(phoneId: string) {
+    setIsChecking(true)
+    try {
+      await bridge.inviteRemote(phoneId)
+      setPreparing(null)
+    } finally {
+      setIsChecking(false)
+    }
+  }
+  function cancelRemote() {
+    if (isChecking) return
+    setPreparing(null)
+    setFailure(null)
+    if (tailscale) run(bridge.cancel())
+  }
+  const error = failure && (
+    <p role="alert" className="mt-2 text-sm text-danger">
+      {failure}
+    </p>
+  )
   return (
     <SettingsPage title={strings().settings.dialog.pages.devices} intro={words.intro}>
       {view && (
@@ -38,19 +61,23 @@ export function MobileSettings({ bridge }: { bridge: MobileBridge }) {
           </SettingsRow>
           {view.isOn && (
             <div className="px-5 py-4">
-              {pending ? (
+              {!tailscale && pending ? (
                 <Approval
                   key={pending.id}
                   request={pending}
                   bots={view.bots}
                   answer={(value) => run(bridge.answer(pending.id, value))}
                 />
-              ) : view.invitation ? (
+              ) : !tailscale && view.invitation ? (
                 <Invitation text={view.invitation} cancel={() => run(bridge.cancel())} />
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className="min-w-0 flex-1 basis-48 text-sm text-soft">{words.inviteHint}</span>
-                  <Button onClick={() => run(bridge.invite())} className="flex items-center gap-1.5">
+                  <Button
+                    disabled={Boolean(tailscale)}
+                    onClick={() => run(bridge.invite())}
+                    className="flex items-center gap-1.5"
+                  >
                     <Icon name="plus" size={15} />
                     {words.invite}
                   </Button>
@@ -60,6 +87,7 @@ export function MobileSettings({ bridge }: { bridge: MobileBridge }) {
           )}
         </SettingsSection>
       )}
+      {!target && error}
       {view && view.phones.length > 0 && (
         <SettingsSection title={words.paired(view.phones.length)}>
           {view.phones.map((phone) => (
@@ -67,125 +95,84 @@ export function MobileSettings({ bridge }: { bridge: MobileBridge }) {
               key={phone.id}
               phone={phone}
               bots={view.bots}
-              onRestrict={(permissions) => run(bridge.restrict(phone.id, permissions))}
-              onRevoke={() => setRemoving(phone.id)}
+              isOn={view.isOn}
+              bridge={bridge}
+              canInvite={!view.invitation && !pending}
+              onSetup={() => {
+                setFailure(null)
+                setPreparing(phone.id)
+              }}
             />
           ))}
         </SettingsSection>
       )}
-      {failure && (
-        <p role="alert" className="mt-2 text-sm text-danger">
-          {failure}
-        </p>
-      )}
       <AnimatePresence>
-        {target && (
-          <ConfirmDialog
-            title={words.revoking}
-            body={words.notice(target.phone)}
-            confirmLabel={words.revoke}
-            onConfirm={() => run(bridge.revoke(target.id))}
-            onClose={() => setRemoving(null)}
-          />
+        {view?.isOn && target && (
+          <Dialog
+            labelledBy="tailscale-title"
+            onClose={cancelRemote}
+            className="max-h-[85vh] w-[min(540px,92vw)] overflow-y-auto rounded-2xl bg-canvas p-6"
+          >
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 id="tailscale-title" className="min-w-0 text-lg font-semibold wrap-anywhere">
+                {words.tailscale} · <bdi>{target.phone}</bdi>
+              </h2>
+              <IconButton icon="close" label={strings().ui.cancel} onClick={cancelRemote} disabled={isChecking} />
+            </div>
+            {tailscale && pending ? (
+              <Approval
+                key={pending.id}
+                request={pending}
+                bots={sharedBots(view.bots, target.botIds)}
+                localPermissions={target.permissions ?? []}
+                answer={(value) => run(bridge.answer(pending.id, value))}
+              />
+            ) : tailscale && view.invitation ? (
+              <div className="space-y-4">
+                <p className="text-sm text-soft">{words.remoteScan}</p>
+                <Invitation text={view.invitation} cancel={cancelRemote} />
+                <dl className="rounded-lg border border-line bg-surface p-4 text-sm">
+                  <dt className="text-soft">{words.remoteAddress}</dt>
+                  <dd className="font-mono select-text">{tailscale.host}</dd>
+                  <dt className="mt-2 text-soft">{words.fingerprint}</dt>
+                  <dd className="font-mono break-all select-text">{tailscale.pin}</dd>
+                </dl>
+              </div>
+            ) : (
+              <div className="space-y-4 text-sm leading-relaxed">
+                <div>
+                  <p>{words.remoteSetup}</p>
+                  <a
+                    href="https://tailscale.com/download"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 inline-flex items-center gap-1 text-accent hover:underline"
+                  >
+                    {words.downloadTailscale}
+                    <Icon name="arrowUpRight" size={14} />
+                  </a>
+                </div>
+                <p>{words.remoteLimit}</p>
+                <div className="flex items-start gap-2 rounded-lg bg-accent/5 p-4 text-soft">
+                  <Icon name="lock" size={18} />
+                  <p>{words.remotePrivacy}</p>
+                </div>
+                {target.remote && <p>{words.remoteReplace}</p>}
+                <div className="flex justify-end gap-2">
+                  <Button onClick={cancelRemote} disabled={isChecking}>
+                    {strings().ui.cancel}
+                  </Button>
+                  <PrimaryButton onClick={() => run(inviteRemote(target.id))} disabled={isChecking}>
+                    {isChecking ? words.checking : words.generateRemote}
+                  </PrimaryButton>
+                </div>
+              </div>
+            )}
+            {error}
+          </Dialog>
         )}
       </AnimatePresence>
     </SettingsPage>
-  )
-}
-
-interface PhoneProps {
-  phone: MobileView['phones'][number]
-  bots: MobileView['bots']
-  onRestrict: (permissions: Permissions) => void
-  onRevoke: () => void
-}
-
-function PairedPhone({ phone, bots, onRestrict, onRevoke }: PhoneProps) {
-  const words = strings().devices.mobile
-  const [isOpen, setIsOpen] = useState(false)
-  const permissions = phone.permissions ?? []
-  const ids = new Set(phone.botIds)
-  const shared = bots.filter((bot) => ids.has(bot.id))
-  return (
-    <article aria-label={phone.phone} className="px-5 py-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex min-w-0 flex-1 basis-48 items-center gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-md bg-bubble text-soft">
-            <Icon name="phone" size={20} />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2">
-              <bdi className="text-md font-medium wrap-anywhere">{phone.phone}</bdi>
-              <span className="flex items-center gap-1.5 text-xs text-soft">
-                <span
-                  data-online={phone.isOnline || undefined}
-                  className="size-1.5 rounded-full bg-hover data-online:bg-online"
-                />
-                {phone.isOnline ? words.online : words.offline}
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs text-soft">{words.grant(shared.length, permissions.length)}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button aria-expanded={isOpen} className="flex items-center gap-1" onClick={() => setIsOpen(!isOpen)}>
-            {words.manage}
-            <span data-open={isOpen || undefined} className="text-soft transition-transform data-open:rotate-180">
-              <Icon name="down" size={14} />
-            </span>
-          </Button>
-          <Button onClick={onRevoke}>{words.revoke}</Button>
-        </div>
-      </div>
-      <Collapsible isOpen={isOpen}>
-        <PhoneAccess bots={shared} permissions={permissions} onRestrict={onRestrict} />
-      </Collapsible>
-    </article>
-  )
-}
-
-function PhoneAccess({
-  bots,
-  permissions,
-  onRestrict,
-}: Pick<PhoneProps, 'bots' | 'onRestrict'> & { permissions: Permissions }) {
-  const words = strings().devices.mobile
-  return (
-    <div className="mt-4 space-y-4 border-t border-line pt-4 text-sm">
-      {permissions.length > 0 && (
-        <fieldset className="min-w-0">
-          <legend className="font-medium">{words.access}</legend>
-          <p className="mt-1 mb-2 text-xs text-soft">{words.restrictHint}</p>
-          {permissions.map((permission) => (
-            <label key={permission} className="flex items-start gap-2.5 py-1">
-              <input
-                type="checkbox"
-                className="mt-1 shrink-0 accent-accent focus-visible:ring-2 focus-visible:ring-accent"
-                checked
-                onChange={() =>
-                  onRestrict(permission === 'read' ? [] : permissions.filter((item) => item !== permission))
-                }
-              />
-              {words[permission]}
-            </label>
-          ))}
-        </fieldset>
-      )}
-      <div>
-        <h4 className="mb-2 font-medium">{words.sharedBots}</h4>
-        {bots.length ? (
-          <ul className="grid max-h-40 grid-cols-2 gap-x-4 gap-y-1 overflow-y-auto text-soft">
-            {bots.map((bot) => (
-              <li key={bot.id} className="wrap-anywhere">
-                <bdi>{bot.name}</bdi>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-soft">{words.noBots}</p>
-        )}
-      </div>
-    </div>
   )
 }
 
@@ -210,16 +197,21 @@ function Invitation({ text, cancel }: { text: string; cancel: () => void }) {
 interface Props {
   request: NonNullable<MobileView['pending']>
   bots: MobileView['bots']
+  localPermissions?: Permissions
   answer: (value: Parameters<MobileBridge['answer']>[1]) => void
 }
 
-function Approval({ request, bots, answer }: Props) {
+function Approval({ request, bots, answer, localPermissions }: Props) {
   const words = strings().devices.mobile
-  const [permissions, setPermissions] = useState<Permissions>([])
-  const choices: Permissions = ['read', 'send', 'stopReply', 'stopTask', 'decide']
-  if (request.canHandoff) choices.push('handoff')
-  if (request.canWork) choices.push(...extraPermissions)
+  const [checked, setPermissions] = useState<Permissions>([])
+  const isRemote = localPermissions !== undefined
+  const supported: Permissions = ['read', 'send', 'stopReply', 'stopTask', 'decide']
+  if (request.canHandoff) supported.push('handoff')
+  if (request.canWork) supported.push(...extraPermissions)
+  const choices = localPermissions ? supported.filter((choice) => localPermissions.includes(choice)) : supported
+  const canChoose = request.canChoose && choices.length > 0
   const available = choices.filter((choice) => request.recipient || (choice !== 'send' && choice !== 'handoff'))
+  const permissions = checked.filter((choice) => available.includes(choice))
   const [code, setCode] = useState('')
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
   const allIds = bots.map((bot) => bot.id)
@@ -240,9 +232,9 @@ function Approval({ request, bots, answer }: Props) {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-md font-semibold break-all">
-          <bdi>{request.phone}</bdi> {request.canChoose ? words.requestAccess : words.request}
+          <bdi>{request.phone}</bdi> {canChoose ? words.requestAccess : words.request}
         </p>
-        {request.canChoose && canSelectAll && (
+        {canChoose && canSelectAll && (
           <Button
             disabled={!bots.length}
             onClick={() => {
@@ -254,8 +246,16 @@ function Approval({ request, bots, answer }: Props) {
           </Button>
         )}
       </div>
-      <p className="mt-1 text-sm text-soft">{request.canChoose ? words.scope : words.choose}</p>
-      {request.canChoose && !canSelectAll && <p className="mt-1 text-sm">{words.legacyLimit(MAX_MOBILE_THREADS)}</p>}
+      <p className="mt-1 text-sm text-soft">
+        {isRemote && request.canChoose
+          ? canChoose
+            ? words.remoteScope
+            : words.remoteNames
+          : request.canChoose
+            ? words.scope
+            : words.choose}
+      </p>
+      {canChoose && !canSelectAll && <p className="mt-1 text-sm">{words.legacyLimit(MAX_MOBILE_THREADS)}</p>}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
         <span>{words.selectedBots(botIds.length, bots.length)}</span>
         <Button disabled={!bots.length} onClick={() => setSelected(new Set(hasAllBots ? [] : allIds))}>
@@ -277,10 +277,14 @@ function Approval({ request, bots, answer }: Props) {
           </label>
         ))}
       </div>
-      {request.canChoose && (
+      {canChoose && (
         <div className="mb-3 grid gap-1 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <bdi className="break-all text-soft">{request.recipient ?? words.noModel}</bdi>
+            {(choices.includes('send') || choices.includes('handoff')) && (
+              <bdi className="break-all text-soft">
+                {request.recipient ?? (isRemote ? words.remoteNoModel : words.noModel)}
+              </bdi>
+            )}
             <Button onClick={() => setPermissions(hasAllPermissions ? [] : available)}>
               {hasAllPermissions ? words.clearPermissions : words.selectPermissions}
             </Button>
@@ -332,7 +336,7 @@ function Approval({ request, bots, answer }: Props) {
           disabled={reason !== null}
           onClick={() => answer({ code, botIds, ...(permissions.length ? { permissions } : {}) })}
         >
-          {permissions.length ? words.approve : words.allow}
+          {isRemote ? words.approveRemote : permissions.length ? words.approve : words.allow}
         </PrimaryButton>
       </div>
     </div>

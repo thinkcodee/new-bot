@@ -2,6 +2,7 @@ import { MobileAction } from '../shared/mobileSession'
 import { createServer } from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isLocalAddress } from './lanAddresses'
+import { isTailscaleAddress } from './tailscale'
 import { MobilePair, MobileRequest, type MobileFrame } from '../shared/mobile'
 import type { z } from 'zod'
 
@@ -10,7 +11,8 @@ interface Options {
   port: number
   key: string
   cert: string
-  pair: (request: z.infer<typeof MobilePair>, response: ServerResponse) => void
+  peers?: () => ReadonlySet<string>
+  pair?: (request: z.infer<typeof MobilePair>, response: ServerResponse, token?: string) => void
   action: (token: string, action: MobileAction, response: ServerResponse) => void
   authenticated: (token: string, isRemoval: boolean, versions: number[], response: ServerResponse) => void
 }
@@ -42,7 +44,7 @@ export function createMobileServer(options: Options) {
       const ip = request.socket.remoteAddress
       if (
         !ip ||
-        !isLocalAddress(ip) ||
+        !(options.peers ? options.peers().has(ip) : !isTailscaleAddress(ip) && isLocalAddress(ip)) ||
         request.headers.host !== authority ||
         request.headers.origin !== undefined ||
         request.headers.cookie !== undefined ||
@@ -66,20 +68,22 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
     return rejectMobile(response, 'invalid')
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(chunk)
+  if (response.destroyed || (options.peers && !options.peers().has(request.socket.remoteAddress ?? '')))
+    return rejectMobile(response, 'offline')
   const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  const auth = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? '')
   if (request.url === '/pair') {
+    if (!options.pair || options.peers) return rejectMobile(response, 'denied')
     const ask = MobilePair.parse(body)
     if (!ask.versions.includes(1)) return rejectMobile(response, 'upgrade')
-    return options.pair(ask, response)
+    return options.pair(ask, response, auth?.[1])
   }
   if (request.url === '/action') {
-    const auth = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? '')
     if (!auth) return rejectMobile(response, 'revoked')
     return options.action(auth[1], MobileAction.parse(body), response)
   }
   if (request.url !== '/bots' && request.url !== '/forget') return rejectMobile(response, 'invalid')
   const read = MobileRequest.parse(body)
-  const auth = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? '')
   if (!auth) return rejectMobile(response, 'revoked')
   options.authenticated(auth[1], request.url === '/forget', read.versions, response)
 }

@@ -68,7 +68,6 @@ class _SettingsPageState extends State<SettingsPage> {
         .length;
     final count = local.recoverable.length;
     final runs = local.store.usage().fold(0, (n, row) => n + row.count);
-    final vacant = links.where((item) => item.computer == null).firstOrNull;
     final main = local.models.main;
     final filter = query?.trim().toLowerCase() ?? '';
     bool matches(List<String> words) =>
@@ -201,14 +200,21 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             open: () => open(DeviceSettings(links, widget.current)),
           ),
-          [s.access, s.connectComputer, s.switchDevice, s.scan, 'Mac'],
+          [
+            s.access,
+            s.connectComputer,
+            s.switchDevice,
+            s.scan,
+            'Mac',
+            s.confirmTailscale,
+          ],
         ),
-        if (vacant != null && !vacant.needsUnlock)
+        if (links.canScan)
           (
             Entry(
               s.connectComputer,
               icon: CupertinoIcons.qrcode_viewfinder,
-              open: () => open(ConnectPage(link: vacant)),
+              open: () => open(ConnectPage(links)),
             ),
             [s.scan, s.pasteInvite, s.manualInput],
           ),

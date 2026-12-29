@@ -47,5 +47,9 @@ jobs:
       - name: Inspect the unsigned iOS app without publishing it
         if: runner.os == 'macOS'
         run: |
+          swiftc ios/Runner/ComputerTrust.swift tool/check_computer_trust.swift -o "$RUNNER_TEMP/check-computer-trust"
+          "$RUNNER_TEMP/check-computer-trust"
+          swiftc ios/Runner/TailscaleHTTP.swift tool/check_tailscale_http.swift -o "$RUNNER_TEMP/check-tailscale-http"
+          "$RUNNER_TEMP/check-tailscale-http"
           flutter build ios --release --no-codesign --no-pub -t lib/main.dart
           sh tool/check_release.sh

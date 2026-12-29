@@ -16,6 +16,9 @@
 		C412167DFA92AE79192BC1DB /* PhonePairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FEBED55E72ED95534FF8C0D /* PhonePairing.swift */; };
 		D512167DFA92AE79192BC1DB /* PhonePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CEBED55E72ED95534FF8C0D /* PhonePlatform.swift */; };
 		70E06BCEBA76245EC11CB366 /* MobileConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA36D28236490DBE689E8B3 /* MobileConnection.swift */; };
+		8F3C6180B111431A8F3A67E2 /* ComputerTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 241FEDE7987E4F6DB049A163 /* ComputerTrust.swift */; };
+		3BD93F318E774B31AD52AB9A /* TailscaleHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27B982A9F0694BD480675C23 /* TailscaleHTTP.swift */; };
+		B3E7E0516A074D8AB3B8ADD4 /* TailscaleConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAC35E032F5849BCB2EF3183 /* TailscaleConnection.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
@@ -83,6 +86,9 @@
 		2FEBED55E72ED95534FF8C0D /* PhonePairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePairing.swift; sourceTree = "<group>"; };
 		3CEBED55E72ED95534FF8C0D /* PhonePlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlatform.swift; sourceTree = "<group>"; };
 		FEA36D28236490DBE689E8B3 /* MobileConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileConnection.swift; sourceTree = "<group>"; };
+		241FEDE7987E4F6DB049A163 /* ComputerTrust.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerTrust.swift; sourceTree = "<group>"; };
+		27B982A9F0694BD480675C23 /* TailscaleHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscaleHTTP.swift; sourceTree = "<group>"; };
+		DAC35E032F5849BCB2EF3183 /* TailscaleConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscaleConnection.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
@@ -190,6 +196,9 @@
 				2FEBED55E72ED95534FF8C0D /* PhonePairing.swift */,
 				3CEBED55E72ED95534FF8C0D /* PhonePlatform.swift */,
 				FEA36D28236490DBE689E8B3 /* MobileConnection.swift */,
+				241FEDE7987E4F6DB049A163 /* ComputerTrust.swift */,
+				27B982A9F0694BD480675C23 /* TailscaleHTTP.swift */,
+				DAC35E032F5849BCB2EF3183 /* TailscaleConnection.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				439B088A8B71B8958A68A541 /* DecisionIsland.swift */,
 			);
@@ -386,6 +395,9 @@
 				C412167DFA92AE79192BC1DB /* PhonePairing.swift in Sources */,
 				D512167DFA92AE79192BC1DB /* PhonePlatform.swift in Sources */,
 				70E06BCEBA76245EC11CB366 /* MobileConnection.swift in Sources */,
+				8F3C6180B111431A8F3A67E2 /* ComputerTrust.swift in Sources */,
+				3BD93F318E774B31AD52AB9A /* TailscaleHTTP.swift in Sources */,
+				B3E7E0516A074D8AB3B8ADD4 /* TailscaleConnection.swift in Sources */,
 				853AF8BC67771E3FE38AF4A2 /* DecisionAttributes.swift in Sources */,
 				6565CFA2AFE28C863C810DCD /* DecisionIsland.swift in Sources */,
 			);

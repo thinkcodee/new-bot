@@ -11,10 +11,10 @@ final class PhonePairing {
   }
 
   private func registerSlot(_ slot: String, _ messenger: FlutterBinaryMessenger) {
-    FlutterEventChannel(name: "newbot/action" + slot, binaryMessenger: messenger)
-      .setStreamHandler(MobileConnection())
-    FlutterEventChannel(name: "newbot/connection" + slot, binaryMessenger: messenger)
-      .setStreamHandler(MobileConnection())
+    for name in ["action", "connection", "tailscale"] {
+      FlutterEventChannel(name: "newbot/" + name + slot, binaryMessenger: messenger)
+        .setStreamHandler(MobileConnection())
+    }
     let channel = FlutterMethodChannel(name: "newbot/pairing" + slot, binaryMessenger: messenger)
     channel.setMethodCallHandler { [self] call, result in
       switch call.method {
@@ -59,7 +59,12 @@ final class PhonePairing {
       var item = query
       item[kSecValueData] = Data(text.utf8)
       item[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      result(SecItemAdd(item as CFDictionary, nil) == errSecSuccess ? nil : failure)
+      var status = SecItemAdd(item as CFDictionary, nil)
+      if status == errSecDuplicateItem {
+        let update: [CFString: Any] = [kSecValueData: Data(text.utf8)]
+        status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+      }
+      result(status == errSecSuccess ? nil : failure)
     case "remove":
       let status = SecItemDelete(query as CFDictionary)
       result(status == errSecSuccess || status == errSecItemNotFound ? nil : failure)

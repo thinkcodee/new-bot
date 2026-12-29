@@ -444,6 +444,23 @@ final class PhoneStore {
         "UPDATE remote SET request=NULL,operation=NULL,body=CASE WHEN body=? THEN '' ELSE body END WHERE identity=? AND bot=? AND operation=?",
         [input, identity, id, operation],
       );
+  void clearTailscaleGrant(String pin) {
+    final grant = option('tailscale/$pin');
+    if (grant == null) return;
+    final identity = '$pin/$grant';
+    _transaction(() {
+      _database.execute('DELETE FROM options WHERE key=?', ['tailscale/$pin']);
+      _database.execute('DELETE FROM remote WHERE identity IN (?,?,?)', [
+        identity,
+        '$identity/queued',
+        '$identity/report',
+      ]);
+      _database.execute('DELETE FROM options WHERE instr(key,?)=1', [
+        'read/$identity/',
+      ]);
+    });
+  }
+
   void clearComputer(String pin) {
     _transaction(() {
       _database.execute(
@@ -453,6 +470,7 @@ final class PhoneStore {
       _database.execute('DELETE FROM options WHERE instr(key,?)=1', [
         'read/$pin/',
       ]);
+      _database.execute('DELETE FROM options WHERE key=?', ['tailscale/$pin']);
       _database.execute('DELETE FROM labels WHERE pin=?', [pin]);
     });
   }

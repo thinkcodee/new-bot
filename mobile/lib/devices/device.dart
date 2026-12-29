@@ -49,12 +49,13 @@ final class Device extends ChangeNotifier {
 
   Thread thread(Bot bot) => _threads.putIfAbsent(bot.id, Thread._);
   bool get isOnline => _connection != null;
+  bool get viaTailscale => _connection?.tailscale ?? false;
   DateTime? get lastSynced => _lastSynced;
   int get unread => _threads.values.fold(0, (sum, chat) => sum + chat.unread);
 
-  Connection connect() {
+  Connection connect({bool tailscale = false}) {
     if (isLocal) throw StateError('Only computers have connections.');
-    final connection = Connection._(this);
+    final connection = Connection._(this, tailscale);
     _connection = connection;
     _lastSynced = DateTime.now().toUtc();
     notifyListeners();
@@ -84,7 +85,8 @@ final class Device extends ChangeNotifier {
 }
 
 final class Connection {
-  Connection._(this._device);
+  Connection._(this._device, this.tailscale);
+  final bool tailscale;
   final Device _device;
 
   ValueChanged<Message> receiver(Bot bot) =>

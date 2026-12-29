@@ -6,6 +6,7 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/pairing/shared_bots.dart';
+import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 
@@ -21,7 +22,7 @@ class DeviceSettings extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge(links),
       builder: (context, _) {
-        final vacant = links.where((link) => link.computer == null).firstOrNull;
+        final vacant = links.vacant;
         final devices = [phone, for (final link in links) ?link.computer];
         final selected = devices.contains(current) ? current : phone;
         return DetailPage(s.devices, [
@@ -47,14 +48,15 @@ class DeviceSettings extends StatelessWidget {
               onPressed: vacant!.busy ? null : vacant.restore,
               child: Text(s.tryAgain),
             ),
-          ] else if (vacant != null)
+          ],
+          if (links.canScan)
             CupertinoButton.filled(
-              onPressed: vacant.busy
+              onPressed: links.every((item) => item.busy)
                   ? null
                   : () async {
                       final device = await page<Device>(
                         context,
-                        ConnectPage(link: vacant),
+                        ConnectPage(links),
                       );
                       if (context.mounted && device != null) {
                         Navigator.pop(context, device);
@@ -145,8 +147,35 @@ class _Access extends StatelessWidget {
               open: () => renameComputer(context, link),
             ),
           ]),
-          if (link.problem case final problem?) ...[
-            Caption(problem.label(s)),
+          if (link.hasTailscale) ...[
+            Section([
+              Entry(
+                s.connectionPath,
+                icon: CupertinoIcons.link,
+                hint: device.isOnline && !link.viaTailscale
+                    ? s.lanOnline
+                    : device.status(s),
+              ),
+              if (link.canReconnect)
+                Entry(
+                  link.viaTailscale ? s.preferLan : s.tryTailscale,
+                  icon: CupertinoIcons.arrow_swap,
+                  open: link.busy || link.acting
+                      ? null
+                      : () => link.reconnect(tailscale: !link.viaTailscale),
+                ),
+            ]),
+            if (!link.needsTailscaleCheck) Caption(s.tailscaleHelp),
+          ] else if (link.tailscaleRevoked)
+            Caption(s.tailscaleRevoked),
+          if (link.needsTailscaleCheck)
+            ConnectionStatus(link)
+          else if (link.problem case final problem?) ...[
+            Caption(
+              link.hasTailscale && problem == Problem.offline
+                  ? s.tailscaleDelayed
+                  : problem.label(s),
+            ),
             if (link.canReconnect)
               CupertinoButton(
                 onPressed: link.busy ? null : link.reconnect,

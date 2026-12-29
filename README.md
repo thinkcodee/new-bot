@@ -184,6 +184,7 @@ A badge hangs at the top of each bot's panel. It shows days on the job, number o
 - **MCP**: connect local (stdio) and remote (HTTP) MCP servers under Settings · Tools, in the same `mcpServers` format as Claude Desktop. MCP tools are available to background tasks.
 - **Library**: files the bots write and attachments you send live in `library/` in the data directory; the panel's Library tab lists the files each bot wrote.
 - **Standalone mobile app**. Connect your phone and Mac to the same Wi-Fi network. In Settings → Devices on the Mac, enable the standalone app and click Invite phone. Scan the QR code in the app or enter the invitation manually.
+- **Connect away from home**. After pairing locally, stay on the same Wi-Fi, install [Tailscale](https://tailscale.com/download) on both devices and join the same private network. In Settings → Devices on your Mac, find the phone and choose Set up remote access → Create invitation. On the phone, open Connect a computer, scan the code and check the address and full fingerprint. Enter the six-digit code on your Mac and approve remote access separately. Keep your Mac awake with NewBot running and phone access enabled. See the [setup and cellular test guide](docs/mobile.md#tailscale-远程访问) in Chinese.
 - **Moving data**: the data directory can be moved, and Settings · Data exports a full backup and imports it back.
 
 <div align="right"><a href="#readme-top">Back to top ↑</a></div>
@@ -199,6 +200,10 @@ A badge hangs at the top of each bot's panel. It shows days on the job, number o
 > **Background tasks can run commands on your computer.** A task's `run_command` runs shell commands (in the library directory), and the file tools and MCP servers can read and write files outside the library, with the same permissions as you. Connect only model services you trust, and watch what web pages the bots read: a page can hide instructions aimed at the model.
 
 Phone access starts off each time the Mac app launches. Once enabled, it uses HTTPS on port 4318. On the Mac, enter the six-digit code shown on your phone and select the bots and permissions to share. Only bot names are shared by default. Choose Manage next to a phone to review shared bots or withdraw permissions. You can also revoke access for the entire phone.
+
+Tailscale access is off by default and requires no public port forwarding. Remote access needs separate approval and shares only the selected Bot names by default. Choose from the phone’s existing local permissions, up to 14 in total. History access also syncs pinned Bots, groups and basic Bot avatar styles.
+
+For a phone with remote access, choose Manage remote access → Use all local permissions on the Mac. Confirming applies the current local permissions once to the Bots already shared remotely. It adds no Bots. New local permissions do not carry over automatically. Revoking a local permission also removes it remotely. You can pause or revoke remote access separately and keep local pairing.
 
 ## Known limitations
 

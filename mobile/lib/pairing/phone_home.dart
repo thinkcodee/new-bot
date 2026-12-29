@@ -80,9 +80,6 @@ class _PhoneHomeState extends State<PhoneHome> {
         local != null &&
         local.store.option('welcome') == 'new') {
       void finish() => local.change('welcome', 'seen');
-      final vacant = links
-          .where((link) => link.computer == null && !link.needsUnlock)
-          .firstOrNull;
       return Welcome(
         finish: finish,
         guide: () async {
@@ -90,12 +87,12 @@ class _PhoneHomeState extends State<PhoneHome> {
           await page<void>(context, PhoneGuide(links, jobs: handoffs));
           if (mounted) finish();
         },
-        pair: vacant == null
+        pair: !links.canScan
             ? null
             : () async {
                 final selected = await page<Device>(
                   context,
-                  ConnectPage(link: vacant),
+                  ConnectPage(links),
                 );
                 if (!mounted || selected == null) return;
                 local.store.setOption('device', selected.id);

@@ -234,7 +234,7 @@ class _ConfirmationState extends State<_Confirmation> {
                             ? null
                             : () => page<Device>(
                                 context,
-                                ConnectPage(link: available),
+                                ConnectPage(widget.service.links),
                               ),
                       ),
                   ],

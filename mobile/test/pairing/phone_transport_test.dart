@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/phone_transport.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 
@@ -59,6 +60,200 @@ void main() {
     );
     return transport.watch(pairing);
   }
+
+  test('Late LAN errors and end events cannot interrupt the Tailscale stream in the same slot', () async {
+    const lan = EventChannel('newbot/connection2');
+    const tailscale = EventChannel('newbot/tailscale2');
+    final remoteToken = base64Url
+        .encode(List.filled(32, 4))
+        .replaceAll('=', '');
+    final remote = Pairing('100.74.25.36', pin, remoteToken);
+    final saved = pairing.withTailscale(remote);
+    final transport = NativeTransport('2');
+    final link = ComputerLink(transport);
+    addTearDown(link.dispose);
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('newbot/pairing2'),
+      (call) async => saved.encode(),
+    );
+    final calls = <Object?>[];
+    late MockStreamHandlerEventSink previous;
+    messenger.setMockStreamHandler(
+      lan,
+      MockStreamHandler.inline(
+        onListen: (arguments, events) {
+          calls.add(arguments);
+          previous = events;
+        },
+      ),
+    );
+    messenger.setMockStreamHandler(
+      tailscale,
+      MockStreamHandler.inline(
+        onListen: (arguments, events) {
+          calls.add(arguments);
+          if (arguments case {'operation': 'forget'}) {
+            events.success(utf8.encode('{"kind":"removed"}'));
+          } else {
+            events.success(
+              utf8.encode(
+                jsonEncode({
+                  ...batch(0, []),
+                  'batch': {'offset': 0, 'total': 0},
+                  'permissions': ['read'],
+                }),
+              ),
+            );
+          }
+        },
+      ),
+    );
+    await link.restore();
+    await Future<void>.delayed(Duration.zero);
+    previous.error(code: 'offline');
+    await Future<void>.delayed(Duration.zero);
+    expect(link.viaTailscale, isTrue);
+    previous.error(code: 'identity');
+    previous.endOfStream();
+    await Future<void>.delayed(Duration.zero);
+    expect(link.viaTailscale, isTrue);
+    expect(link.problem, isNull);
+    await link.forget();
+    expect(calls, hasLength(3));
+    expect(calls.first, containsPair('token', pairing.token));
+    for (final arguments in calls.skip(1)) {
+      expect(arguments, containsPair('host', remote.host));
+      expect(arguments, containsPair('token', remote.token));
+    }
+    expect(calls[1], containsPair('operation', 'bots'));
+    expect(calls.last, containsPair('operation', 'forget'));
+  });
+
+  test('Tailscale supports protocol 6 groups, profiles and all Mac permissions across batches', () async {
+    const permissions = [
+      'read',
+      'send',
+      'stopReply',
+      'stopTask',
+      'decide',
+      'handoff',
+      'history',
+      'core',
+      'materials',
+      'amend',
+      'routines',
+      'reports',
+      'web',
+      'team',
+    ];
+    final remote = Pairing('100.74.25.36', pin, pin);
+    final saved = pairing.withTailscale(remote);
+    final link = ComputerLink(NativeTransport('3'));
+    addTearDown(link.dispose);
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('newbot/pairing3'),
+      (call) async => saved.encode(),
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel('newbot/connection3'),
+      MockStreamHandler.inline(
+        onListen: (_, events) => events.error(code: 'offline'),
+      ),
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel('newbot/tailscale3'),
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          for (final part in [first, last]) {
+            events.success(
+              utf8.encode(
+                jsonEncode({
+                  ...part,
+                  'protocol': 6,
+                  'recipient': 'example.org',
+                  'permissions': permissions,
+                  if (part == first)
+                    'groups': [
+                      {
+                        'kind': 'pinned',
+                        'ids': ['bot8', 'bot0'],
+                      },
+                      {
+                        'kind': 'section',
+                        'name': 'Team',
+                        'ids': List.generate(7, (i) => 'bot${i + 1}'),
+                      },
+                    ],
+                }),
+              ),
+            );
+          }
+        },
+      ),
+    );
+    await link.restore();
+    await Future<void>.delayed(Duration.zero);
+    expect(link.viaTailscale, isTrue);
+    expect(link.session?.permissions, permissions.toSet());
+    expect(link.groups.first.ids, ['bot8', 'bot0']);
+    expect(link.groups.last.name, 'Team');
+    final profile = link.bot('bot8');
+    expect(profile.style, 2);
+    expect(profile.level, 5);
+    expect(profile.color, 0xff123456);
+  });
+
+  testWidgets(
+    'A first LAN batch stops the fallback timer but no partial snapshot is published',
+    (tester) async {
+      final saved = pairing.withTailscale(Pairing('100.74.25.36', pin, pin));
+      messenger.setMockMethodCallHandler(
+        methods,
+        (call) async => saved.encode(),
+      );
+      final routes = <Object?>[];
+      late void Function(int offset) send;
+      messenger.setMockStreamHandler(
+        connection,
+        MockStreamHandler.inline(
+          onListen: (args, events) {
+            routes.add(args);
+            send = (offset) {
+              final ids = List.generate(
+                offset == 200 ? 1 : 8,
+                (index) => 'bot${index + offset}',
+              );
+              events.success(
+                utf8.encode(
+                  jsonEncode({
+                    ...batch(offset, ids),
+                    'batch': {'offset': offset, 'total': 201},
+                  }),
+                ),
+              );
+            };
+          },
+        ),
+      );
+      final link = ComputerLink(transport);
+      await link.restore();
+      await tester.pump(const Duration(seconds: 1));
+      send(0);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(routes, hasLength(1));
+      expect(link.names, isEmpty);
+      for (var offset = 8; offset <= 200; offset += 8) {
+        send(offset);
+      }
+      await tester.pump();
+      expect(link.names, hasLength(201));
+      expect(link.computer?.isOnline, isTrue);
+      expect(link.viaTailscale, isFalse);
+      link.dispose();
+      await tester.pump();
+    },
+  );
 
   test('A phone publishes only complete snapshots, including bots in later batches', () async {
     final snapshot = await watch([first, last]).single;
@@ -210,6 +405,57 @@ void main() {
       expect(await transport.scan(labels), isNull);
     },
   );
+
+  test('A Tailscale invitation goes to the original LAN address with LAN authorization outside the payload', () async {
+    const remoteHost = '100.77.22.33';
+    final remoteInvite = Invitation.parse('NBT1 $remoteHost $pin $nonce');
+    final remoteToken = base64Url
+        .encode(List.filled(32, 4))
+        .replaceAll('=', '');
+    var calls = 0;
+    messenger.setMockStreamHandler(
+      connection,
+      MockStreamHandler.inline(
+        onListen: (arguments, events) {
+          calls++;
+          expect(arguments, containsPair('operation', 'pair'));
+          expect(arguments, containsPair('host', pairing.host));
+          expect(arguments, containsPair('token', pairing.token));
+          if (arguments case {'body': String body}) {
+            expect(body, isNot(contains(token)));
+            expect(jsonDecode(body), containsPair('tailscaleHost', remoteHost));
+            expect(jsonDecode(body), containsPair('invite', nonce));
+          } else {
+            fail('Expected a JSON body');
+          }
+          events.success(
+            utf8.encode(
+              jsonEncode({
+                'kind': 'grant',
+                'protocol': 1,
+                'botNames': 1,
+                'token': remoteToken,
+              }),
+            ),
+          );
+        },
+      ),
+    );
+    await expectLater(
+      transport.pair(remoteInvite, '123456').first,
+      throwsA(Problem.identity),
+    );
+    await expectLater(
+      transport.pair(invite, '123456', local: pairing).first,
+      throwsA(Problem.identity),
+    );
+    expect(calls, 0);
+    expect(
+      await transport.pair(remoteInvite, '123456', local: pairing).first,
+      remoteToken,
+    );
+    expect(calls, 1);
+  });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     test(

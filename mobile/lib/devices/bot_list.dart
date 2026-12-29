@@ -92,9 +92,11 @@ class _BotListState extends State<BotList> {
     }
   }
 
-  Future<void> _connect(ComputerLink link) async {
+  Future<void> _connect() async {
     final selected = await Navigator.of(context).push(
-      CupertinoPageRoute<Device>(builder: (context) => ConnectPage(link: link)),
+      CupertinoPageRoute<Device>(
+        builder: (context) => ConnectPage(widget.links),
+      ),
     );
     if (mounted && selected != null) _select(selected);
   }
@@ -154,9 +156,8 @@ class _BotListState extends State<BotList> {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final local = PhoneScope.of(context);
-    final next = widget.links
-        .where((item) => item.computer == null)
-        .firstOrNull;
+    final next = widget.links.vacant;
+    final canScan = widget.links.canScan;
     final selected = widget.links
         .where((item) => item.computer == current)
         .firstOrNull;
@@ -170,11 +171,11 @@ class _BotListState extends State<BotList> {
           : await showAddMenu(
               button,
               handoff: widget.handoffs != null,
-              connect: next != null && !next.needsUnlock,
+              connect: canScan,
             );
       if (!context.mounted) return;
-      if (choice == strings.connectComputer && next != null) {
-        await _connect(next);
+      if (choice == strings.connectComputer && canScan) {
+        await _connect();
         return;
       }
       if (local == null) return;
@@ -227,9 +228,7 @@ class _BotListState extends State<BotList> {
                             activity: local == null
                                 ? null
                                 : () => _changeTab(HomeTab.activity),
-                            connect: next == null || next.needsUnlock
-                                ? null
-                                : () => _connect(next),
+                            connect: canScan ? _connect : null,
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 9,
@@ -245,7 +244,11 @@ class _BotListState extends State<BotList> {
                                   Icon(current.icon, size: 15, color: soft),
                                   const SizedBox(width: 4),
                                   Text(
-                                    current.label(strings),
+                                    current.viaTailscale
+                                        ? strings.tailscaleDevice(
+                                            current.label(strings),
+                                          )
+                                        : current.label(strings),
                                     style: Font.detail.copyWith(color: soft),
                                   ),
                                   const SizedBox(width: 5),
@@ -284,7 +287,7 @@ class _BotListState extends State<BotList> {
                     onPressed: link.busy ? null : link.restore,
                     child: Text(strings.retry),
                   ),
-                if (local != null || next != null && !next.needsUnlock)
+                if (local != null || canScan)
                   Builder(
                     builder: (context) => CupertinoButton(
                       padding: EdgeInsets.zero,

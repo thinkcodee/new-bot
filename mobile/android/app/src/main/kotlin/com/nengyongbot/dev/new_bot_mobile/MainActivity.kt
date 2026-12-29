@@ -95,10 +95,9 @@ class MainActivity : FlutterActivity() {
         }
         for (slot in listOf("", "1", "2", "3")) {
             val store = PairingStore(applicationContext, slot)
-            for (action in listOf(true, false)) {
-                val connection = MobileConnection(scope, action)
+            for (name in listOf("action", "connection", "tailscale")) {
+                val connection = MobileConnection(scope, actionsOnly = name == "action")
                 active.add(connection)
-                val name = if (action) "action" else "connection"
                 EventChannel(messenger, "newbot/$name$slot").setStreamHandler(connection)
             }
             MethodChannel(messenger, "newbot/pairing$slot").setMethodCallHandler { call, result ->

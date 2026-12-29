@@ -220,7 +220,8 @@ extension DeviceLabel on Device {
       isLocal ? strings.phone : name ?? strings.mac(id.substring(0, 6));
   String status(Strings strings) {
     if (isLocal) return strings.independent;
-    return isOnline ? strings.online : strings.offline;
+    if (!isOnline) return strings.offline;
+    return viaTailscale ? strings.tailscaleOnline : strings.online;
   }
 
   IconData get icon => isLocal

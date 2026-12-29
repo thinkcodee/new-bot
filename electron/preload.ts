@@ -10,9 +10,13 @@ const bridge: AppBridge = {
           read: () => ipcRenderer.invoke('app:mobileRead'),
           setEnabled: (enabled) => ipcRenderer.invoke('app:mobileEnable', enabled),
           invite: () => ipcRenderer.invoke('app:mobileInvite'),
+          inviteRemote: (id) => ipcRenderer.invoke('app:mobileInviteRemote', id),
+          grantRemotePermissions: (id, permissions) =>
+            ipcRenderer.invoke('app:mobileGrantRemotePermissions', id, permissions),
+          setRemoteEnabled: (id, enabled) => ipcRenderer.invoke('app:mobileRemoteEnabled', id, enabled),
           cancel: () => ipcRenderer.invoke('app:mobileCancel'),
           answer: (requestId, approval) => ipcRenderer.invoke('app:mobileAnswer', requestId, approval),
-          restrict: (id, permissions) => ipcRenderer.invoke('app:mobileRestrict', id, permissions),
+          restrict: (id, permissions, botIds) => ipcRenderer.invoke('app:mobileRestrict', id, permissions, botIds),
           revoke: (id) => ipcRenderer.invoke('app:mobileRevoke', id),
           subscribe: (callback) => {
             const listener = (_event: IpcRendererEvent, view: MobileView) => callback(view)

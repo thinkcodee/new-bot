@@ -21,12 +21,19 @@ bool _opaque(String text, int size) {
       text;
 }
 
-bool _local(String host) {
+bool _address(String host, {bool tailscale = false}) {
   final numbers = host.split('.').map(int.tryParse).nonNulls.toList();
   if (numbers.length != 4 ||
       numbers.join('.') != host ||
       numbers.any((value) => value < 0 || value > 255)) {
     return false;
+  }
+  if (tailscale) {
+    return numbers.first == 100 &&
+        numbers[1] >= 64 &&
+        numbers[1] <= 127 &&
+        !(numbers[1] == 100 && (numbers[2] == 0 || numbers[2] == 100)) &&
+        !(numbers[1] == 115 && (numbers[2] == 92 || numbers[2] == 93));
   }
   return host == '127.0.0.1' ||
       numbers.first == 10 ||
@@ -35,21 +42,26 @@ bool _local(String host) {
 }
 
 class Invitation {
-  const Invitation._(this.host, this.pin, this.nonce);
+  const Invitation._(this.host, this.pin, this.nonce, this.isTailscale);
   final String host;
   final String pin;
   final String nonce;
+  final bool isTailscale;
 
   factory Invitation.parse(String text) {
     if (text.length > 128) throw _invalid;
     if (text.trim().split(RegExp(r'\s+')) case [
-      'NB1',
+      final marker,
       final host,
       final pin,
       final nonce,
     ]) {
-      if (_local(host) && _opaque(pin, 43) && _opaque(nonce, 22)) {
-        return Invitation._(host, pin, nonce);
+      final tailscale = marker == 'NBT1';
+      if ((marker == 'NB1' || tailscale) &&
+          _address(host, tailscale: tailscale) &&
+          _opaque(pin, 43) &&
+          _opaque(nonce, 22)) {
+        return Invitation._(host, pin, nonce, tailscale);
       }
     }
     throw _invalid;
@@ -57,25 +69,55 @@ class Invitation {
 }
 
 class Pairing {
-  const Pairing(this.host, this.pin, this.token);
+  const Pairing(this.host, this.pin, this.token) : tailscale = null;
+  const Pairing._(this.host, this.pin, this.token, this.tailscale);
   final String host;
   final String pin;
   final String token;
+  final Pairing? tailscale;
+
+  Pairing withTailscale(Pairing remote) {
+    if (!_address(host) ||
+        !_address(remote.host, tailscale: true) ||
+        remote.pin != pin ||
+        remote.token == token ||
+        !_opaque(remote.token, 43) ||
+        remote.tailscale != null) {
+      throw _invalid;
+    }
+    return Pairing._(host, pin, token, remote);
+  }
+
   factory Pairing.decode(String data) {
-    if (jsonDecode(data) case {
+    final Object? decoded = jsonDecode(data);
+    if (decoded is! Map<String, Object?>) throw _invalid;
+    if (decoded case {
       'version': 1,
       'host': String host,
       'pin': String pin,
       'token': String token,
     }) {
-      if (_local(host) && _opaque(pin, 43) && _opaque(token, 43)) {
-        return Pairing(host, pin, token);
+      if (_address(host) && _opaque(pin, 43) && _opaque(token, 43)) {
+        final local = Pairing(host, pin, token);
+        if (!decoded.containsKey('tailscale')) return local;
+        if (decoded['tailscale'] case {
+          'host': String address,
+          'token': String grant,
+        }) {
+          return local.withTailscale(Pairing(address, pin, grant));
+        }
       }
     }
     throw _invalid;
   }
-  String encode() =>
-      jsonEncode({'version': 1, 'host': host, 'pin': pin, 'token': token});
+  String encode() => jsonEncode({
+    'version': 1,
+    'host': host,
+    'pin': pin,
+    'token': token,
+    if (tailscale case final remote?)
+      'tailscale': {'host': remote.host, 'token': remote.token},
+  });
 }
 
 sealed class Frame {}
