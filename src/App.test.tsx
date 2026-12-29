@@ -597,15 +597,16 @@ describe('App on a scripted bridge', () => {
     expect(screen.queryByLabelText('API Key')).not.toBeInTheDocument()
   })
 
-  it('hides device settings without the mobile bridge', async () => {
+  it('hides the devices entry without the mobile bridge', async () => {
     const user = userEvent.setup()
     renderApp()
+    expect(screen.queryByRole('button', { name: /^设备/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '设置' }))
     await screen.findByRole('button', { name: '连接器' })
     expect(screen.queryByRole('button', { name: '设备' })).not.toBeInTheDocument()
   })
 
-  it('offers only mobile app access from device settings', async () => {
+  it('opens the standalone devices dialog from the rail without enabling access', async () => {
     const user = userEvent.setup()
     const setEnabled = vi.fn(async () => {})
     bridge.mobileAccess = {
@@ -623,12 +624,16 @@ describe('App on a scripted bridge', () => {
       revoke: vi.fn(),
     }
     renderApp()
+    const entry = screen.getByRole('button', { name: '设备 · 手机连接已关闭' })
+    await user.click(entry)
+    const devices = within(await screen.findByRole('dialog', { name: '设备' }))
+    await user.click(await devices.findByRole('button', { name: '已安装，去配对' }))
+    expect(setEnabled).not.toHaveBeenCalled()
+    await user.click(devices.getByRole('button', { name: '关闭设备窗口' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '设置' }))
-    await user.click(await screen.findByRole('button', { name: '设备' }))
-    const toggle = await screen.findByRole('switch', { name: '独立手机 App' })
-    expect(screen.getAllByRole('switch')).toHaveLength(1)
-    await user.click(toggle)
-    expect(setEnabled).toHaveBeenCalledWith(true)
+    await screen.findByRole('button', { name: '连接器' })
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: '设备' })).not.toBeInTheDocument()
   })
 
   it('shows the main model and the saved accounts when the settings open with a model set', async () => {

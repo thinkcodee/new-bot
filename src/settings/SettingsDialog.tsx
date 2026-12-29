@@ -1,7 +1,5 @@
 import type { ComponentProps } from 'react'
 import { APP_NAME } from '../../shared/appIdentity'
-import type { AppBridge } from '../../shared/bridge'
-import { MobileSettings } from '../devices/MobileSettings'
 import { Dialog } from '../ui/Dialog'
 import { Icon, type IconName } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
@@ -24,7 +22,6 @@ export type SettingsPage =
   | 'general'
   | 'model'
   | 'connectors'
-  | 'devices'
   | 'data'
   | 'dismissed'
   | 'usage'
@@ -37,7 +34,6 @@ const PAGES: { page: Exclude<SettingsPage, 'releases'>; label: string; icon: Ico
   { page: 'general', label: strings().settings.dialog.pages.general, icon: 'gear' },
   { page: 'model', label: strings().settings.dialog.pages.model, icon: 'cube' },
   { page: 'connectors', label: strings().settings.dialog.pages.connectors, icon: 'plug' },
-  { page: 'devices', label: strings().settings.dialog.pages.devices, icon: 'phone' },
   { page: 'data', label: strings().settings.dialog.pages.data, icon: 'folder' },
   { page: 'dismissed', label: strings().settings.dialog.pages.dismissed, icon: 'trash' },
   { page: 'usage', label: strings().settings.dialog.pages.usage, icon: 'chart' },
@@ -53,7 +49,6 @@ type Props = ComponentProps<typeof ModelSettings> &
   ComponentProps<typeof UsageSettings> &
   ComponentProps<typeof DismissedSettings> &
   UpdateProps & {
-    bridge: Pick<AppBridge, 'mobileAccess'>
     page: SettingsPage
     onPage: (page: SettingsPage) => void
     onClose: () => void
@@ -79,9 +74,7 @@ export function SettingsDialog({
   onDelete,
   ...updateProps
 }: Props) {
-  const pages = PAGES.filter(
-    (entry) => (entry.page !== 'devices' || bridge.mobileAccess) && (!entry.isDebugOnly || preferences.isDebug),
-  )
+  const pages = PAGES.filter((entry) => !entry.isDebugOnly || preferences.isDebug)
   const hasUpdate = updateProps.update.kind === 'available' || updateProps.update.kind === 'installFailed'
 
   return (
@@ -144,7 +137,6 @@ export function SettingsDialog({
         )}
         {page === 'model' && <ModelSettings bridge={bridge} services={services} onServicesChange={onServicesChange} />}
         {page === 'connectors' && <ConnectorsSettings bridge={bridge} />}
-        {page === 'devices' && bridge.mobileAccess && <MobileSettings bridge={bridge.mobileAccess} />}
         {page === 'data' && <DataSettings bridge={bridge} />}
         {page === 'dismissed' && <DismissedSettings dismissed={dismissed} onRestore={onRestore} onDelete={onDelete} />}
         {page === 'usage' && <UsageSettings bridge={bridge} bots={bots} />}

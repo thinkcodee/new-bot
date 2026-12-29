@@ -139,6 +139,8 @@ export interface MobileView {
   tailscale?: { phoneId: string; host: string; pin: string }
   isOn: boolean
   invitation: string | null
+  expiresAt?: number
+  isInterrupted?: boolean
   pending: {
     id: string
     phone: string

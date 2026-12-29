@@ -22,6 +22,7 @@ const bridge: AppBridge = {
           subscribe: (callback) => {
             const listener = (_event: IpcRendererEvent, view: MobileView) => callback(view)
             ipcRenderer.on('mobile:changed', listener)
+            ipcRenderer.send('mobile:watch')
             return () => ipcRenderer.removeListener('mobile:changed', listener)
           },
         }

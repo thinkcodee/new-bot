@@ -164,9 +164,9 @@ src/        渲染进程（React）。只 import shared。
   | community | 设置「社区与反馈」页（`CommunitySettings`）：标题右侧的「官网」在系统浏览器里打开 NewBot 官网。用微信扫公众号二维码，点二维码可以放大。GitHub 的「前往反馈」在系统浏览器里打开项目的 Issues 列表。 |
   | font size | 字体大小（`Preferences.fontSize`）。桌面端在「设置 → 通用 → 外观」选小、默认、大或特大，聊天和界面文字一起调整。选择保存在本机。 |
   | home | 应用目录，默认 `~/.new-bot`（`NEW_BOT_HOME` 可改，未设时兼容 `NENGYONGBOT_HOME`）：加密的账号与它们的用处（`model.bin`）、界面语言（`language.json`）、MCP 配置与加密的 MCP 登录（`mcp-logins.bin`）、添加了的编程 Agent（`coding-agents.json`）和 cli tool（`cli-tools.json`）、精细化配置、OKR mode 的开关（`okr.json`）、用户填的 price、Mac 的独立 App 身份和授权（`mobile.bin`，加密保存私钥、令牌摘要与 Bot 范围）、自动备份的设置（`backup.json`、`backup.bin`）和本机的备份（`backups/`）与数据目录 |
-  | device | 设备。Mac 的「设置 → 设备」列出已配对的手机和在线状态（`src/devices/MobileSettings.tsx`）。点「管理」查看已分享的 Bot 和收回权限，除电脑执行外，增加局域网权限需重新配对。撤销整台手机授权前需确认 |
+  | device | 设备。Mac 左侧栏底部、设置上方的手机按钮（`DeviceEntry`）打开设备窗口（`src/devices/DeviceDialog.tsx`）。在线标记只认实际连接，同一手机两条路径只计一次。未配对先显示下载页。选中手机后分别管理局域网和远程权限。除电脑执行外，增加局域网权限需重新配对。撤销整台手机授权前需确认 |
   | mobile app | 独立手机 App（`mobile/`，Flutter + Dart）：默认使用「这台手机」，设备和 Bot 分别管理各自的会话、草稿和未读。模拟电脑只在演示入口。手机本机数据存入私有 SQLite，发送时仅将职责、记忆和近期对话交给用户确认的模型服务。正常入口可独立配对至多四台 Mac，按电脑身份和授权隔离会话 |
-  | mobile access | 独立手机 App 访问：Mac 在「设置 → 设备」单独开启，默认关闭。HTTPS 4318 默认仅共享名单。另行授权后可读近期对话、处理问题、发起无工具文字对话和停止指定操作。手机核实电脑身份，Mac 输入手机上的 6 位核对码，逐个选择 Bot。协议见 `shared/mobile.ts`、`docs/mobile-protocol.json` |
+  | mobile access | 独立手机 App 访问：Mac 在侧栏「设备」里开启「允许手机连接」，默认关闭。HTTPS 4318 默认仅共享名单。另行授权后可读近期对话、处理问题、发起无工具文字对话和停止指定操作。手机核实电脑身份，Mac 输入手机上的 6 位核对码，逐个选择 Bot。协议见 `shared/mobile.ts`、`docs/mobile-protocol.json` |
   | Mac execution | 电脑执行（`execute`）。在 Mac 单独授权后，手机通过协议 7 向已分享的电脑 Bot 发消息或回答问题（`desktop: true`），沿用电脑端的模型、上下文、工具和任务。局域网与远程分别确认，配对、全选和批量授权都不开启。未标记的手机消息沿用无工具文字对话。 |
   | Tailscale | 已配对手机可选的远程访问方式。仅在局域网为指定手机签发独立的远程凭据，沿用 Mac 公钥。远程 Bot 和权限不超过这台手机的局域网授权，默认只分享名称。在 Mac 确认「使用全部局域网权限」仅将当前局域网的普通权限一次性授予已选的远程 Bot。收回局域网权限时同步收回对应的远程权限，新增权限不自动同步。见[远程访问](docs/mobile.md#tailscale-远程访问) |
   | handoff | 「交给电脑做」（纯文字任务，需独立授权）：用户在手机确认交给指定电脑的内容，电脑执行 Task，手机把结果关联回原会话。切换设备本身不发送任何内容 |

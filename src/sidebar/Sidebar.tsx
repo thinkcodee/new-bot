@@ -30,6 +30,7 @@ interface Props {
   collapsed: boolean
   width: number
   isMac: boolean
+  mobileAccess?: AppBridge['mobileAccess']
   sidebar: SidebarState
   thread: (botId: string) => Thread
   onSidebarChange: (update: (state: SidebarState) => SidebarState) => void
@@ -50,6 +51,7 @@ export function Sidebar({
   collapsed,
   width,
   isMac,
+  mobileAccess,
   sidebar,
   thread,
   onSidebarChange,
@@ -166,6 +168,7 @@ export function Sidebar({
     >
       <aside data-sidebar className="relative flex shrink-0 border-r border-line bg-side">
         <SidebarRail
+          mobileAccess={mobileAccess}
           collapsed={isCollapsed}
           isMac={isMac}
           onToggle={onToggle}

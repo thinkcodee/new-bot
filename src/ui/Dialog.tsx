@@ -7,6 +7,7 @@ import { strings } from '../../shared/strings'
 interface Props {
   labelledBy: string // id of the element holding the title
   onClose: () => void
+  onCancel?: () => void
   className: string // size, background and corners; the rest is the same for every dialog
   isSheet?: boolean
   onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void // a click on plain content focuses the dialog itself, so keys land here
@@ -33,7 +34,7 @@ const EnclosingPresenceId = createContext<string | null>(null)
  * Native <dialog>: modal focus trap and a backdrop for free. Esc or a click on the backdrop closes it.
  * It zooms in and out (a sheet slides) while the backdrop fades, so its owner renders it straight inside an AnimatePresence.
  */
-export function Dialog({ labelledBy, onClose, className, isSheet, onKeyDown, children }: Props) {
+export function Dialog({ labelledBy, onClose, onCancel = onClose, className, isSheet, onKeyDown, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const pressedBackdrop = useRef(false)
   const dragControls = useDragControls()
@@ -86,7 +87,7 @@ export function Dialog({ labelledBy, onClose, className, isSheet, onKeyDown, chi
           event.preventDefault()
           // React bubbles events through portals, so Esc in a dialog opened from another dialog would close both
           event.stopPropagation()
-          onClose()
+          onCancel()
         }}
         // A drag from a child can fire click on <dialog> when released on its backdrop.
         onPointerDown={(event) => {

@@ -227,6 +227,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                 <Sidebar
                   activeId={bot.id}
                   sidebar={sidebar}
+                  mobileAccess={bridge.mobileAccess}
                   isMac={bridge.isMac}
                   thread={harness.thread}
                   onSidebarChange={changeSidebar}

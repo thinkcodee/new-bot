@@ -64,12 +64,15 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
   let invite: string | null = null
   let attempts = 0
   let deadline = 0
+  let isInterrupted = false
   let expiry: NodeJS.Timeout | undefined
   let pending: Pending | null = null
   function view(): MobileView {
     return {
       isOn: Boolean(server?.listening),
       ...(tailscale && { tailscale }),
+      ...(isInterrupted && { isInterrupted }),
+      ...(deadline && { expiresAt: deadline }),
       invitation: invite ? (tailscale ? 'NBT1 ' + tailscale.host : 'NB1 ' + address) + ' ' + pin + ' ' + invite : null,
       pending: pending
         ? {
@@ -137,6 +140,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
   }
 
   function cancel(reason: 'denied' | 'expired' | 'offline' = 'denied') {
+    isInterrupted = reason === 'offline' && Boolean(deadline)
     revision++
     inviting = false
     tailscale = undefined
@@ -196,7 +200,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     response.once('close', () => {
       if (pending?.id === id) {
         pending = null
-        cancel()
+        cancel('offline')
         emit()
       }
     })
@@ -419,6 +423,9 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
   }
   return {
     view,
+    reportIfEnabled: () => {
+      if (server?.listening) changed(view())
+    },
     invite: () => issue(),
     inviteRemote,
     grantRemotePermissions,

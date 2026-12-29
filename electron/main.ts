@@ -65,6 +65,7 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
     bots: () => store.sidebar()?.bots.map(({ id, name }) => ({ id, name })) ?? [],
     changed: (view) => win?.webContents.send('mobile:changed', view),
   })
+  if (process.platform === 'darwin') ipcMain.on('mobile:watch', mobile.reportIfEnabled)
   const shutdown = createShutdown({
     closeAccess: mobile.close,
     stopBackup: (): Promise<void> | undefined => backups.stop(),

@@ -39,6 +39,7 @@ function desktop(
   messages: { seq: number; isUser: boolean; text: string }[] = [],
   address = host,
 ) {
+  const changed = vi.fn()
   const access = createMobileAccess({
     home: directory,
     recipient,
@@ -59,10 +60,10 @@ function desktop(
       act: () => ({ kind: 'accepted', ref: '1' }),
     },
     bots: () => bots,
-    changed: () => {},
+    changed,
   })
   afterEachClose.push(access.close)
-  return access
+  return { ...access, changed }
 }
 const afterEachClose: (() => void)[] = []
 afterEach(() => {
@@ -145,6 +146,41 @@ onMac(
     expect(await post('/bots', read, token)).toMatchObject({ error: 'revoked' })
   },
 )
+onMac('sends an initial snapshot on renderer reload only when access is enabled', async () => {
+  const access = desktop()
+  access.reportIfEnabled()
+  expect(access.changed).not.toHaveBeenCalled()
+  await access.setEnabled(true)
+  access.changed.mockClear()
+  access.reportIfEnabled()
+  expect(access.changed).toHaveBeenCalledExactlyOnceWith(access.view())
+  await access.setEnabled(false)
+  access.changed.mockClear()
+  access.reportIfEnabled()
+  expect(access.changed).not.toHaveBeenCalled()
+})
+
+onMac('distinguishes an interrupted phone request from expiry until the next invitation', async () => {
+  const access = desktop()
+  const invite = await start(access)
+  const client = request({
+    host,
+    port,
+    ca: certificate,
+    path: '/pair',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  })
+  client.on('error', () => {})
+  client.end(JSON.stringify({ ...read, phone: 'Test', code, invite }))
+  await vi.waitFor(() => expect(access.view().pending).not.toBeNull())
+  client.destroy()
+  await vi.waitFor(() => expect(access.view().isInterrupted).toBe(true))
+  expect(access.view()).toMatchObject({ invitation: null, pending: null, phones: [] })
+  access.invite()
+  expect(access.view().isInterrupted).toBeUndefined()
+})
+
 onMac('consumes an invitation even if the user denies the request or enters the wrong code', async () => {
   const access = desktop()
   const invite = await start(access)
@@ -168,10 +204,16 @@ onMac('expires on deadline or after five failed attempts, and cancels in-flight 
   }
   expect(access.view().invitation).toBeNull()
   expect(await post('/pair', body)).toMatchObject({ error: 'expired' })
-  const pending = post('/pair', { ...body, invite: await start(access) })
+  const fresh = await start(access)
+  const expiresAt = access.view().expiresAt
+  expect(expiresAt).toBeGreaterThan(Date.now() + 119000)
+  expect(expiresAt).toBeLessThanOrEqual(Date.now() + 120000)
+  const pending = post('/pair', { ...body, invite: fresh })
   await vi.waitFor(() => expect(access.view().pending).not.toBeNull())
   const id = access.view().pending?.id
+  expect(access.view().expiresAt).toEqual(expiresAt)
   access.cancel()
+  expect(access.view().expiresAt).toBeUndefined()
   expect(await pending).toMatchObject({ error: 'denied' })
   expect(() => access.answer(id, { code, botIds: ['chief'] })).toThrow()
   const expired = await start(access)
