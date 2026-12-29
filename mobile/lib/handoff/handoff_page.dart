@@ -25,6 +25,7 @@ void openHandoff(
   String text, {
   bool repeat = false,
   int? anchor,
+  bool Function()? sourceValid,
 }) {
   Navigator.of(context).push(
     CupertinoPageRoute<void>(
@@ -34,6 +35,7 @@ void openHandoff(
         text: text,
         repeat: repeat,
         anchor: anchor,
+        sourceValid: sourceValid,
       ),
     ),
   );
@@ -46,12 +48,14 @@ class _Confirmation extends StatefulWidget {
     required this.text,
     required this.repeat,
     required this.anchor,
+    required this.sourceValid,
   });
   final Handoffs service;
   final String origin;
   final String text;
   final bool repeat;
   final int? anchor;
+  final bool Function()? sourceValid;
   @override
   State<_Confirmation> createState() => _ConfirmationState();
 }
@@ -63,6 +67,7 @@ class _ConfirmationState extends State<_Confirmation> {
   bool sending = false;
   bool picking = false;
   bool failed = false;
+  bool get sourceValid => widget.sourceValid?.call() ?? true;
 
   @override
   void dispose() {
@@ -128,7 +133,7 @@ class _ConfirmationState extends State<_Confirmation> {
   }
 
   Future<void> submit(Target target) async {
-    if (sending || picking) return;
+    if (sending || picking || !sourceValid) return;
     final s = Strings.of(context);
     final approved = body;
     final included = {
@@ -143,6 +148,7 @@ class _ConfirmationState extends State<_Confirmation> {
     final generation = link.generation;
     bool valid() =>
         mounted &&
+        sourceValid &&
         link.generation == generation &&
         service.targets.contains(target);
     setState(() => sending = true);
@@ -194,6 +200,7 @@ class _ConfirmationState extends State<_Confirmation> {
         child: ListenableBuilder(
           listenable: widget.service,
           builder: (context, _) {
+            if (!sourceValid) return Center(child: Caption(s.alertExpired));
             final targets = widget.service.targets;
             final target = selected;
             final available = widget.service.links

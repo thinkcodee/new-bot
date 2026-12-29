@@ -28,6 +28,9 @@ Camera access enables scanning and photos. The photo and file pickers supply sel
 
 ## Retention and deletion
 
+- After importing data or restoring a backup on the computer, pair the mobile app again. Moving the same data directory preserves access.
+- If the original computer was removed, the pairing changed or handoff access was revoked, stop following the pending receipt and confirm deletion of the receipt and its excerpts on this phone. This leaves computer tasks and data intact.
+- If secure storage cannot delete an old key after replacing or disconnecting a model account on the phone, the app records the name of the credential to delete. Unlock the device and retry in Settings → Model services.
 - Deleting a mobile message or note removes it from the current database and clears the corresponding summary. Quotes, drafts, copied notes, handoff text and older backups need separate handling.
 - Restore local Bots for 7 days or choose **Delete permanently** sooner. Cleanup runs at the next launch or foreground transition after expiry. Finish pending work and disconnect individual models first. Removing one Bot preserves shared upgrade backups.
 - Settings → Data lets you delete all upgrade backups separately or confirm erasure of phone app data, keys and pairings. Unlock the device and retry if interrupted. Erasure leaves computer tasks and grants, provider records, the photo library, system caches and external backups untouched.

@@ -82,6 +82,30 @@ final class Handoffs extends ChangeNotifier {
   bool busy(Handoff item) => _working.contains(item.operation);
   bool failed(Handoff item) => _errors.contains(item.operation);
 
+  bool canDiscard(Handoff item) {
+    if (_disposed || busy(item) || !isPending(item) || follows(item)) {
+      return false;
+    }
+    final link = original(item);
+    if (link == null) {
+      return !links.any((entry) => entry.busy || entry.needsUnlock);
+    }
+    if (link.busy) return false;
+    final session = link.session;
+    return link.problem == Problem.revoked ||
+        (session != null &&
+            (session.grant != item.target.grant ||
+                !session.permissions.contains('handoff')));
+  }
+
+  void discard(Handoff item) {
+    if (!canDiscard(item)) return;
+    _store.discardPaused(item.operation);
+    _missing.remove(item.operation);
+    _errors.remove(item.operation);
+    _changed();
+  }
+
   void _changed() {
     if (_disposed) return;
     notifyListeners();

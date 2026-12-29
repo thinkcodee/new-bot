@@ -9,7 +9,8 @@ fi
 for private in .new-bot/data/app.db mobile/phone.sqlite.v6 demo/app.db-wal \
     app.db.v2.123 backups/snapshots/example key.json credentials.json .env.local model.bin mobile.bin backup.bin mcp.json mcp-logins.bin \
     exports/test.ipa test.IPA embedded.mobileprovision release.p8 dev.jks \
-    dev.p12 key.properties signing.key; do
+    dev.p12 key.properties signing.key signing.pem mobile/android/local.properties \
+    mobile/android/app/google-services.json mobile/ios/Runner/GoogleService-Info.plist; do
   if ! git check-ignore --no-index -q "$private"; then
     echo "Add a repository ignore rule for $private." >&2
     exit 1
@@ -24,8 +25,11 @@ for asset in "$1"/*; do
     *.dmg|*.exe|*.AppImage|*.blockmap|latest*.yml) ;;
     *.zip)
       listing=$(unzip -Z1 "$asset")
-      if grep -Eiq '\.(ipa|mobileprovision|provisionprofile|p8|p12|pfx|jks|keystore|apk|aab|db|sqlite3?)$|\.xcarchive/|(^|/)(mcp\.json|model\.bin|mobile\.bin|mcp-logins\.bin|backup\.bin|key\.properties|\.env)$' <<< "$listing"; then
-        echo 'Remove mobile builds and signing files from the desktop archive.' >&2
+      if grep -Eiq -e '\.(ipa|mobileprovision|provisionprofile|p8|p12|pfx|jks|keystore|pem|key|apk|aab)$' \
+          -e '\.xcarchive/|\.(db|sqlite3?)($|[-.])' \
+          -e '(^|/)(mcp\.json|(model|mobile|mcp-logins|backup)\.bin|\.env)' \
+          -e '(^|/)((credentials|key|backup|devices|google-services)\.json|GoogleService-Info\.plist|(local|key)\.properties)$' <<< "$listing"; then
+        echo 'Remove mobile builds, credentials and private data from the desktop archive.' >&2
         exit 1
       fi ;;
     *) echo 'Unexpected release file. Publish only desktop builds and update metadata.' >&2; exit 1 ;;

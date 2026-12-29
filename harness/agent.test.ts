@@ -4392,6 +4392,28 @@ describe('phone sessions', () => {
     store.close()
   })
 
+  it('shares task conclusions without exposing desktop commands or failure details to the phone', () => {
+    const { store, harness } = setup(null)
+    const task = {
+      id: 't1',
+      botId: 'chief',
+      requestedBy: 'chief',
+      title: 'Check the build',
+      source: { kind: 'chat' },
+      statusText: 'Codex: shell private-command',
+      createdAt: 1,
+    } as const
+    const inspect = () => harness.mobile.act(phone, { kind: 'inspect', section: 'task', botId: 'chief', id: task.id })
+    store.saveTask({ ...task, status: 'running' })
+    expect(JSON.stringify(inspect())).not.toContain('private-command')
+    store.saveTask({ ...task, status: 'failed', failureReason: 'private-failure' })
+    expect(JSON.stringify(inspect())).not.toContain('private-failure')
+    store.saveTask({ ...task, status: 'done' })
+    store.append(task.id, { kind: 'bot', text: 'Build complete' })
+    expect(inspect()).toMatchObject({ items: [{ kind: 'done', body: 'Build complete' }, { kind: 'time' }] })
+    store.close()
+  })
+
   it('accepts one copy of a message and runs a text-only turn with no desktop tools or private context', async () => {
     const model = new MockLanguageModelV4({ doStream: async () => step('Ready') })
     const { store, harness } = setup(model)
@@ -4495,6 +4517,30 @@ describe('phone sessions', () => {
     expect(() => harness.mobile.act(phone, { ...view, botId: 'secretary' })).toThrow()
     fs.linkSync(workspace.resolve(file), path.join(dir, 'duplicate'))
     expect(() => harness.mobile.act(phone, view)).toThrow()
+    store.close()
+  })
+
+  it('does not share a file another bot overwrote even after the phone refreshes its list', () => {
+    const { store, harness } = setup(null)
+    const workspace = createWorkspace(path.join(dir, 'library'))
+    const file = 'shared.md'
+    for (const [botId, content] of [
+      ['chief', 'Original'],
+      ['secretary', 'Private'],
+    ] as const) {
+      workspace.write(file, content)
+      store.append(botId, { kind: 'file-edit', path: file, content })
+    }
+    function listed(botId: string) {
+      const page = harness.mobile.act(phone, { kind: 'inspect', section: 'materials', botId })
+      if (page.kind !== 'page') throw new Error('Missing page')
+      return { kind: 'inspect', section: 'file', botId, id: page.items[0].id } as const
+    }
+    const stale = listed('chief')
+    expect(() => harness.mobile.act(phone, stale)).toThrow()
+    expect(() => harness.mobile.act(phone, { ...stale, section: 'versions' })).toThrow()
+    expect(() => harness.mobile.act(phone, { ...submission, work: { files: [stale.id] } })).toThrow()
+    expect(harness.mobile.act(phone, listed('secretary'))).toMatchObject({ items: [{ body: 'Private' }] })
     store.close()
   })
 

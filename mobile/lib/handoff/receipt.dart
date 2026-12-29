@@ -198,6 +198,31 @@ class ReceiptPage extends StatelessWidget {
                     ),
                 ],
                 HandoffCard(service: service, item: item, detail: true),
+                if (service.canDiscard(item))
+                  CupertinoButton(
+                    onPressed: () async {
+                      if (!await confirm(
+                            context,
+                            s.deleteReceipt,
+                            s.deleteReceiptNotice,
+                            destructive: true,
+                            guard: service,
+                            valid: () => service.canDiscard(item),
+                          ) ||
+                          !context.mounted) {
+                        return;
+                      }
+                      try {
+                        service.discard(item);
+                        await Navigator.of(context).maybePop();
+                      } on Exception {
+                        if (context.mounted) {
+                          await notice(context, s.localError);
+                        }
+                      }
+                    },
+                    child: Text(s.deleteReceipt),
+                  ),
                 if (local != null &&
                     bot != null &&
                     anchor != null &&

@@ -88,7 +88,7 @@ export const main = {
     importPick: '选择要导入的备份文件夹',
     importPickButton: '导入',
     importDetail: (dataDir: string) =>
-      `导入会替换当前的全部数据。当前数据会改名保留在 ${dataDir} 旁边，名字带 before-import。`,
+      `导入会替换当前的全部数据。原数据会改名保留在 ${dataDir} 旁边，名字带 before-import。已配对的手机将失去访问权限，需要重新配对。`,
     importConfirm: '用这份备份替换当前数据并重启？',
     importButton: '导入并重启',
     importFailed: '没能导入数据，应用会重新打开',

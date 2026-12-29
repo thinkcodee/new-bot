@@ -5,7 +5,9 @@ import 'package:new_bot_mobile/app.dart';
 import 'package:new_bot_mobile/devices/bot_list.dart';
 import 'package:new_bot_mobile/devices/alert_target.dart';
 import 'package:new_bot_mobile/devices/phone_guide.dart';
+import 'package:new_bot_mobile/handoff/handoffs.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
+import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/pairing/report_reader.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
@@ -149,6 +151,60 @@ void main() {
       await route;
       store.clearComputer(link.computer!.id);
       expect(store.option(key), isNull);
+    },
+  );
+
+  testWidgets(
+    'Losing the source grant hides the report from a handoff and its confirmation even when the destination is online',
+    (tester) async {
+      await link.pair(invite);
+      final source = update('scope', 'Hello');
+      source.session!.permissions.add('history');
+      host.feeds.single.add(source);
+      final second = TestTransport()
+        ..saved = Pairing(invite.host, 'other-computer', 'test');
+      final target = ComputerLink(second, store: store);
+      addTearDown(target.dispose);
+      await target.restore();
+      final receiving = update('receiver', 'Hi');
+      receiving.session!.permissions.add('handoff');
+      second.feeds.single.add(receiving);
+      await tester.pump();
+      final jobs = Handoffs(store.handoffs, [link, target]);
+      addTearDown(jobs.dispose);
+      await start(tester);
+      final route = readReport(
+        tester.element(find.byType(BotList)),
+        link,
+        'chief',
+        't1',
+        [(id: 't1', title: 'Report', kind: 'done', body: 'Private report')],
+        () => link.can('history'),
+        jobs: jobs,
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'Follow up on computer');
+      await tap(tester, 'Send task to computer');
+      await tap(tester, jobs.targets.single.label);
+      await tap(tester, 'Review task');
+      expect(find.textContaining('Private report'), findsWidgets);
+      expect(find.text('Confirm task'), findsWidgets);
+      host.feeds.single.add(update('scope', 'Hello', 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Private report'), findsNothing);
+      expect(find.text('Confirm task'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Private report'), findsNothing);
+      expect(find.byType(EditableText), findsNothing);
+      expect(find.text('Review task'), findsNothing);
+      expect(second.actions, isEmpty);
+      expect(store.handoffs.recent(), isEmpty);
+      for (var page = 0; page < 2; page++) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      await route;
     },
   );
 

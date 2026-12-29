@@ -1,6 +1,13 @@
 #!/bin/sh
 set -eu
 app=${1:-build/ios/iphoneos/Runner.app}
+for notice in THIRD_PARTY_NOTICES.md docs/Apache-2.0.txt LICENSE TRADEMARKS.md \
+    COMMERCIAL.md docs/licenseGuide.md docs/licenseGuide.zh-CN.md; do
+  if ! cmp -s "../$notice" "$app/Frameworks/App.framework/flutter_assets/lib/generated/licenses/$notice"; then
+    echo "Missing or outdated $notice in the iOS app. Run dart tool/localize.dart and rebuild." >&2
+    exit 1
+  fi
+done
 if find "$app" \( -iname '*.gguf' -o -name 'Qwen-LICENSE.txt' -o -name 'llama-LICENSE.txt' \) | grep -q .; then
   echo "Remove bundled inference resources and rebuild in a clean directory." >&2
   exit 1

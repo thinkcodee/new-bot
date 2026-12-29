@@ -180,6 +180,54 @@ final class ModelBook {
     _commit(_accounts, _choices, enabled);
   }
 
+  Set<String> get _retired {
+    final raw = store.option('retiredKeys');
+    if (raw == null || raw == '[]') return {};
+    final stored = jsonDecode(raw);
+    if (stored is! List<Object?>) throw const FormatException();
+    final active = _accounts.map((account) => account.slot).toSet();
+    return stored.whereType<String>().where((slot) {
+      if (slot.startsWith('account.')) return !active.contains(slot);
+      if (slot.startsWith('provider.')) {
+        return legacy(slot.substring('provider.'.length)) == null;
+      }
+      return false;
+    }).toSet();
+  }
+
+  bool get hasRetiredKeys => _retired.isNotEmpty;
+
+  // Store only slot names, atomically with the change that stops using them.
+  void _retire(String encoded, String slot, {String? legacyBot}) {
+    store.setOptions({
+      'models': encoded,
+      if (legacyBot != null) 'online/$legacyBot': '',
+      'retiredKeys': jsonEncode({..._retired, slot}.toList()),
+    });
+  }
+
+  Future<void> retryKeyRemoval() async {
+    final removed = <String>{};
+    try {
+      for (final slot in _retired) {
+        try {
+          await Online.vault.delete(key: slot);
+          removed.add(slot);
+        } on Exception {
+          // Leave the slot queued until the device is unlocked.
+        }
+      }
+      if (removed.isEmpty) return;
+      store.setOption(
+        'retiredKeys',
+        jsonEncode(_retired.difference(removed).toList()),
+      );
+      changed();
+    } on Exception {
+      // A failed queue update leaves the saved configuration and retry intact.
+    }
+  }
+
   void select(String? bot, Choice? value, {void Function(String)? save}) {
     if (bot != null && legacy(bot) != null) throw const FormatException();
     if (value != null &&
@@ -197,10 +245,13 @@ final class ModelBook {
 
   Future<void> removeLegacy(String bot) async {
     if (legacy(bot) == null) return;
-    _commit(_accounts, {..._choices, bot: const Choice.unset()}, _search);
-    await Online.vault.delete(key: 'provider.$bot');
-    store.setOption('online/$bot', '');
-    changed();
+    _commit(
+      _accounts,
+      {..._choices, bot: const Choice.unset()},
+      _search,
+      save: (encoded) => _retire(encoded, 'provider.$bot', legacyBot: bot),
+    );
+    await retryKeyRemoval();
   }
 
   Future<void> add(
@@ -262,12 +313,19 @@ final class ModelBook {
         next.add(account);
       }
       if (main) choices[''] = Choice(id, selected);
-      _commit(next, choices, _search);
+      _commit(
+        next,
+        choices,
+        _search,
+        save: replacing == null
+            ? null
+            : (encoded) => _retire(encoded, replacing.slot),
+      );
     } catch (_) {
       await Online.vault.delete(key: account.slot);
       rethrow;
     }
-    if (replacing != null) await Online.vault.delete(key: replacing.slot);
+    if (replacing != null) await retryKeyRemoval();
   }
 
   Future<void> disconnect(Account account) async {
@@ -279,7 +337,8 @@ final class ModelBook {
       [..._accounts]..remove(account),
       choices,
       account == deepseek ? false : _search,
+      save: (encoded) => _retire(encoded, account.slot),
     );
-    await Online.vault.delete(key: account.slot);
+    await retryKeyRemoval();
   }
 }

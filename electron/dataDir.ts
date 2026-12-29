@@ -6,6 +6,7 @@ import { INSTALL_NAMES } from '../shared/appIdentity'
 import { strings } from '../shared/strings'
 import { needsDatabaseUpgrade, exists } from './upgradeRecord'
 import { dataCopyFilter } from './homeLock'
+import { revokePhonesForImport } from './mobileIdentity'
 import { TIMEZONE } from '../shared/timezone'
 
 export const DATABASE_FILE = 'app.db'
@@ -192,11 +193,12 @@ function databaseIn(dir: string) {
  * Replaces the data dir with a copy of `source` (check it with `checkBackup` first) and returns where the current
  * data was kept. Closes the store: the app has to restart afterwards, whether this succeeds or throws.
  */
-export function importData(store: Store, dataDir: string, source: string, now = new Date()): string {
+export function importData(store: Store, home: string, dataDir: string, source: string, now = new Date()): string {
   store.close()
   const kept = `${dataDir}.before-import-${stamp(now)}`
   const staging = fs.mkdtempSync(`${dataDir}.import-`)
   let movedCurrent = false
+  let restorePhones: (() => void) | undefined
   try {
     checkBackup(source, dataDir)
     if (exists(kept)) throw new Error(strings().main.data.folderExists(kept))
@@ -204,6 +206,7 @@ export function importData(store: Store, dataDir: string, source: string, now = 
     renameLegacyDatabase(staging)
     checkBackup(staging, dataDir)
     requireApprovalForImportedFollowUps(path.join(staging, DATABASE_FILE), now.getTime())
+    restorePhones = revokePhonesForImport(home)
     fs.renameSync(dataDir, kept)
     movedCurrent = true
     fs.renameSync(staging, dataDir)
@@ -213,6 +216,7 @@ export function importData(store: Store, dataDir: string, source: string, now = 
     if (movedCurrent) {
       try {
         fs.renameSync(kept, dataDir)
+        movedCurrent = false
       } catch (rollbackError) {
         const failure = rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
         message = strings().main.data.importRollbackFailed(kept, failure)
@@ -222,6 +226,8 @@ export function importData(store: Store, dataDir: string, source: string, now = 
       fs.rmSync(staging, { recursive: true, force: true })
     } catch (cleanupError) {
       throw new Error(message, { cause: cleanupError })
+    } finally {
+      if (!movedCurrent) restorePhones?.()
     }
     throw new Error(message, { cause: error })
   }

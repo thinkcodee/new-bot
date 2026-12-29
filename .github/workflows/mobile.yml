@@ -2,8 +2,9 @@ name: Mobile and privacy checks
 
 on:
   pull_request:
+  merge_group:
   push:
-    branches: [main, codex/mobile-app]
+    branches: [main, codex/mobile-app, "release/**"]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +12,11 @@ permissions:
 
 jobs:
   mobile:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     defaults:
       run:
@@ -22,7 +27,7 @@ jobs:
           persist-credentials: false
       - name: Check tracked files and ignore rules
         working-directory: .
-        run: bash scripts/check-privacy.sh
+        run: bash scripts/check-privacy.test.sh
       - name: Install Flutter
         run: |
           git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -34,7 +39,13 @@ jobs:
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub --coverage
       - name: Inspect the Android release build without publishing it
+        if: runner.os == 'Linux'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
           flutter build apk --release --target-platform android-arm64 --no-pub
           sh tool/check_android.sh
+      - name: Inspect the unsigned iOS app without publishing it
+        if: runner.os == 'macOS'
+        run: |
+          flutter build ios --release --no-codesign --no-pub -t lib/main.dart
+          sh tool/check_release.sh

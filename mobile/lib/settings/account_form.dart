@@ -2,12 +2,11 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/accounts.dart';
-import 'package:new_bot_mobile/runtime/model_page.dart';
 import 'package:new_bot_mobile/runtime/online.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
-import 'package:new_bot_mobile/settings/services.dart';
+import 'package:new_bot_mobile/settings/service_widgets.dart';
 import 'package:new_bot_mobile/theme.dart';
 
 class AccountForm extends StatefulWidget {
@@ -115,6 +114,7 @@ class _AccountFormState extends State<AccountForm> {
         main: main,
         replacing: widget.editing,
       );
+      if (mounted) await showKeyRemovalNotice(context, widget.runtime.models);
       if (mounted) Navigator.pop(context, true);
     } on Object {
       if (mounted) {

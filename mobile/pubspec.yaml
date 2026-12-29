@@ -35,6 +35,13 @@ flutter:
   assets:
     - assets/services/
     - ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+    - lib/generated/licenses/LICENSE
+    - lib/generated/licenses/TRADEMARKS.md
+    - lib/generated/licenses/COMMERCIAL.md
+    - lib/generated/licenses/docs/licenseGuide.md
+    - lib/generated/licenses/docs/licenseGuide.zh-CN.md
+    - lib/generated/licenses/docs/Apache-2.0.txt
+    - lib/generated/licenses/THIRD_PARTY_NOTICES.md
 
 hooks:
   user_defines:

@@ -4,6 +4,8 @@ import { request } from 'node:https'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createStore } from '../harness/store'
+import { DATABASE_FILE, exportData, importData, moveData, resolveDataDir } from './dataDir'
 import { createMobileAccess } from './mobileAccess'
 import { MobileFrame } from '../shared/mobile'
 vi.mock('electron', () => ({
@@ -169,6 +171,29 @@ onMac('expires on deadline or after five failed attempts, and cancels in-flight 
     now.mockRestore()
   }
 })
+onMac('keeps the Mac identity on import but never grants the old phone access to the new chief', async () => {
+  const directory = home()
+  const access = desktop(directory)
+  const invite = await start(access)
+  const pin = access.view().invitation?.split(' ')[2]
+  const token = await pair(access, invite)
+  access.close()
+  const dataDir = resolveDataDir(directory)
+  const store = createStore(path.join(dataDir, DATABASE_FILE))
+  const backup = exportData(store, dataDir, home(), home())
+  const moved = path.join(home(), 'moved')
+  moveData(store, directory, dataDir, moved)
+  const relocated = desktop(directory)
+  await start(relocated)
+  expect(await post('/bots', read, token)).toMatchObject({ bots: [bot] })
+  relocated.close()
+  importData(createStore(path.join(moved, DATABASE_FILE)), directory, moved, backup)
+  const replacement = desktop(directory)
+  await start(replacement)
+  expect(replacement.view().invitation?.split(' ')[2]).toBe(pin)
+  expect(await post('/bots', read, token)).toMatchObject({ error: 'revoked' })
+})
+
 onMac('only an authenticated phone can forget its grant', async () => {
   const access = desktop()
   const token = await pair(access, await start(access))
@@ -332,6 +357,24 @@ onMac('requires the exact v4 scopes even with a valid token, including both side
   access.restrict(id, ['read'])
   expect(() => access.restrict(id, ['read', 'history'])).toThrow()
   expect(await post('/action', inspect, grant.token)).toMatchObject({ error: 'denied' })
+})
+
+onMac('hides the recipient after the last permission to send to it is withdrawn', async () => {
+  const access = desktop()
+  const invite = await start(access)
+  const latest = { ...read, versions: [6, 5, 4, 3, 2, 1] }
+  const pending = post('/pair', { ...latest, invite, code, phone: 'Test' })
+  await vi.waitFor(() => expect(access.view().pending?.canHandoff).toBe(true))
+  access.answer(access.view().pending?.id, { code, botIds: ['chief'], permissions: ['read', 'send', 'handoff'] })
+  const grant = MobileFrame.parse(await pending)
+  if (grant.kind !== 'grant') throw new Error('Missing grant')
+  const id = access.view().phones[0].id
+  access.restrict(id, ['read', 'handoff'])
+  expect(await post('/bots', latest, grant.token)).toMatchObject({ recipient: 'example.org' })
+  access.restrict(id, ['read'])
+  expect(await post('/bots', latest, grant.token)).toMatchObject({ recipient: null })
+  access.restrict(id, [])
+  expect(await post('/bots', latest, grant.token)).toMatchObject({ recipient: null, permissions: [], threads: [] })
 })
 
 onMac('negotiates handoff separately and keeps protocol two clients compatible', async () => {

@@ -39,6 +39,7 @@ interface Pending {
 const INVITE_MS = 120_000
 const REFRESH_MS = 5000
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
+const canSendToModel = (permissions: Permissions) => permissions.includes('send') || permissions.includes('handoff')
 
 export function createMobileAccess({ home, host, port, bots, changed, session, recipient }: Options) {
   let stored: ReturnType<typeof mobileIdentity> | undefined
@@ -142,7 +143,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
       throw new Error(strings().devices.mobile.expired)
     }
     const approval = MobileApproval.nullable().parse(value)
-    const sends = approval?.permissions?.some((item) => item === 'send' || item === 'handoff')
+    const sends = canSendToModel(approval?.permissions ?? [])
     const destination = sends ? pending.recipient : null
     const current = new Set(bots().map((bot) => bot.id))
     if (
@@ -294,7 +295,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
         }
         if (visible.length > MAX_MOBILE_THREADS && JSON.stringify(roster()) !== names) return
       }
-      const current = approved ? recipient() : null
+      const current = approved && canSendToModel(permissions) ? recipient() : null
       const target = current && current.id === approved ? current.label : null
       const nextDigest = contents.update(JSON.stringify(target)).digest('hex')
       if (nextDigest === lastDigest) {

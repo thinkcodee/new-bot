@@ -100,7 +100,7 @@ export const main: Strings['main'] = {
     importPick: 'Choose the backup folder to import',
     importPickButton: 'Import',
     importDetail: (dataDir) =>
-      `Importing replaces all current data. The current data is kept next to ${dataDir}, renamed with before-import.`,
+      `Importing replaces all current data. The original data is kept next to ${dataDir}, renamed with before-import. Paired phones will lose access until you pair them again.`,
     importConfirm: 'Replace the current data with this backup and restart?',
     importButton: 'Import and restart',
     importFailed: 'Could not import the data; the app will open again',

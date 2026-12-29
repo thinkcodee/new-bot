@@ -243,6 +243,78 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Only a confirmed lost receipt is removed, with no action on the computer',
+    (tester) async {
+      final store = PhoneStore.open(':memory:');
+      addTearDown(store.close);
+      final local = PhoneRuntime(store);
+      addTearDown(local.dispose);
+      final host = Host()..lost = false;
+      final link = ComputerLink(host, store: store);
+      addTearDown(link.dispose);
+      await link.pair(invite);
+      final data = update('source', 'Main');
+      data.session!.permissions.add('handoff');
+      host.feeds.single.add(data);
+      await tester.pump();
+      final jobs = Handoffs(store.handoffs, [link]);
+      addTearDown(jobs.dispose);
+      final id = operationId();
+      final target = jobs.targets.single;
+      await jobs.submit(
+        id,
+        'secretary',
+        target,
+        'Review notes',
+        selected: {'doc': 'notes'},
+      );
+      final item = jobs.receipt(id)!;
+      jobs.follow(item, false);
+      expect(jobs.canDiscard(item), isFalse);
+      data.session!.permissions.remove('handoff');
+      expect(jobs.canDiscard(item), isTrue);
+      data.session!.permissions.add('handoff');
+      jobs.discard(item);
+      expect(jobs.receipt(id), isNotNull);
+      store.handoffs.insert('keep', 'chief', target, 'Separate task');
+      expect(local.dismiss('secretary'), isFalse);
+      await tester.pumpWidget(NewBot(home: ReceiptPage(jobs, id)));
+      await tester.pumpAndSettle();
+      final remove = find.text('Delete local receipt');
+      expect(remove, findsNothing);
+      link.pause();
+      await tester.pumpAndSettle();
+      expect(remove, findsNothing);
+      await link.forget();
+      await tester.pumpAndSettle();
+      final requests = host.actions.length;
+      jobs.follow(item, true);
+      await tester.pumpAndSettle();
+      expect(remove, findsNothing);
+      jobs.follow(item, false);
+      await tester.pumpAndSettle();
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(jobs.receipt(id), isNotNull);
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(remove.last);
+      await tester.pumpAndSettle();
+      expect(jobs.receipt(id), isNull);
+      expect(jobs.follows(item), isFalse);
+      expect(jobs.excerpts(id), isEmpty);
+      expect(jobs.updated(id), isNull);
+      expect(store.option('tracked/first/$id'), isNull);
+      expect(store.option('paused/$id'), isNull);
+      expect(jobs.receipt('keep'), isNotNull);
+      expect(local.dismiss('secretary'), isTrue);
+      expect(host.actions, hasLength(requests));
+    },
+  );
+
   test('Pausing issues no stop or retry and only lookup can resume the original receipt', () async {
     final store = PhoneStore.open(':memory:');
     addTearDown(store.close);

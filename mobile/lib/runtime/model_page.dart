@@ -5,7 +5,8 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/accounts.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
-import 'package:new_bot_mobile/settings/services.dart';
+import 'package:new_bot_mobile/settings/providers.dart';
+import 'package:new_bot_mobile/settings/service_widgets.dart';
 import 'package:new_bot_mobile/theme.dart';
 
 class ModelPage extends StatelessWidget {
@@ -92,6 +93,9 @@ class ModelPage extends StatelessWidget {
                 }
                 try {
                   await book.removeLegacy(bot);
+                  if (context.mounted) {
+                    await showKeyRemovalNotice(context, book);
+                  }
                 } on Object {
                   if (context.mounted) await notice(context, s.localError);
                 }
@@ -141,47 +145,4 @@ class ModelPage extends StatelessWidget {
       ]);
     },
   );
-}
-
-class ModelList extends StatefulWidget {
-  const ModelList(this.models, {super.key});
-  final List<String> models;
-  @override
-  State<ModelList> createState() => _ModelListState();
-}
-
-class _ModelListState extends State<ModelList> {
-  String filter = '';
-  @override
-  Widget build(BuildContext context) {
-    final s = Strings.of(context);
-    final rows = widget.models
-        .where((id) => id.toLowerCase().contains(filter))
-        .toList();
-    return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(middle: Text(s.enableModel)),
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: CupertinoSearchTextField(
-                placeholder: s.modelFilter,
-                onChanged: (v) =>
-                    setState(() => filter = v.trim().toLowerCase()),
-              ),
-            ),
-            if (rows.isEmpty) Caption(s.noMatch),
-            Expanded(
-              child: ListView.builder(
-                itemCount: rows.length,
-                itemBuilder: (context, i) =>
-                    Entry(rows[i], open: () => Navigator.pop(context, rows[i])),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

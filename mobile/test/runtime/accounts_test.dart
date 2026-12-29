@@ -1,12 +1,28 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:new_bot_mobile/app.dart';
 import 'package:new_bot_mobile/runtime/accounts.dart';
 import 'package:new_bot_mobile/runtime/online.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
+import 'package:new_bot_mobile/runtime/phone_scope.dart';
+import 'package:new_bot_mobile/settings/services.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
+
+class _LockedKeys extends MapView<String, String> {
+  _LockedKeys() : super({});
+  bool locked = true;
+
+  @override
+  String? remove(Object? key) {
+    if (locked) throw PlatformException(code: 'locked');
+    return super.remove(key);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -178,6 +194,104 @@ void main() {
       throwsFormatException,
     );
     expect(local.bots, hasLength(2));
+  });
+
+  testWidgets(
+    'Key removal failures keep the saved account and allow retry after a restart without clearing active keys',
+    (tester) async {
+      final vault = _LockedKeys();
+      FlutterSecureStorage.setMockInitialValues(vault);
+      final book = local.models;
+      Future<void> add(String model, {Account? replacing}) => book.add(
+        Service.custom,
+        model,
+        'https://example.test/$model',
+        Api.chat,
+        'test-credential-$model',
+        [model],
+        model,
+        main: true,
+        replacing: replacing,
+      );
+      await add('first');
+      final previous = book.accounts.single;
+      await add('second', replacing: previous);
+      final current = book.accounts.single;
+      expect((await book.provider('chief')).model, 'second');
+      await add('third');
+      await book.disconnect(current);
+      expect(vault, hasLength(3));
+      expect(store.option('models'), isNot(contains('test-credential')));
+      final restored = PhoneRuntime(store);
+      addTearDown(restored.dispose);
+      await tester.pumpWidget(
+        PhoneScope(
+          runtime: restored,
+          child: const NewBot(home: Models([])),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final retry = find.text('Retry key removal');
+      expect(retry, findsOneWidget);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Your model settings are saved'),
+        findsWidgets,
+      );
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(retry, findsOneWidget);
+      vault.locked = false;
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(retry, findsNothing);
+      expect(vault.keys, [restored.models.accounts.single.slot]);
+      expect((await restored.models.provider('chief')).model, 'third');
+    },
+  );
+  test('Disconnecting a legacy account stops delivery even if its key is still locked', () async {
+    final vault = _LockedKeys()..['provider.chief'] = 'old';
+    FlutterSecureStorage.setMockInitialValues(vault);
+    store.setOption(
+      'online/chief',
+      'old · https://example.test/chat/completions',
+    );
+    await local.models.removeLegacy('chief');
+    expect(local.ready('chief'), isFalse);
+    expect(local.models.legacy('chief'), isNull);
+    expect(vault.keys, ['provider.chief']);
+  });
+  test('Stale cleanup entries never remove active or unrelated keys', () async {
+    final book = local.models;
+    await book.add(
+      Service.custom,
+      'Test',
+      'https://example.test',
+      Api.chat,
+      'example-credential',
+      ['first'],
+      'first',
+      main: true,
+    );
+    final active = book.accounts.single.slot;
+    store.setOption(
+      'online/secretary',
+      'old · https://example.test/chat/completions',
+    );
+    for (final key in ['provider.secretary', 'paired', 'account.unused']) {
+      await Online.vault.write(key: key, value: 'test');
+    }
+    store.setOption(
+      'retiredKeys',
+      jsonEncode([active, 'provider.secretary', 'paired', 'account.unused']),
+    );
+    await book.retryKeyRemoval();
+    for (final key in [active, 'provider.secretary', 'paired']) {
+      expect(await Online.vault.read(key: key), isNotNull);
+    }
+    expect(await Online.vault.read(key: 'account.unused'), isNull);
+    expect(book.hasRetiredKeys, isFalse);
   });
   test(
     'A new main account does not capture a previously disconnected v9 bot',

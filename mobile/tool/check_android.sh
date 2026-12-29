@@ -3,6 +3,13 @@ set -eu
 apk="${1:-build/app/outputs/flutter-apk/app-release.apk}"
 tools="${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/36.0.0"
 test -s "$apk"
+for notice in THIRD_PARTY_NOTICES.md docs/Apache-2.0.txt LICENSE TRADEMARKS.md \
+    COMMERCIAL.md docs/licenseGuide.md docs/licenseGuide.zh-CN.md; do
+  if ! unzip -p "$apk" "assets/flutter_assets/lib/generated/licenses/$notice" | cmp -s "../$notice" -; then
+    echo "Missing or outdated $notice in the APK. Run dart tool/localize.dart and rebuild." >&2
+    exit 1
+  fi
+done
 info=$("$tools/aapt" dump badging "$apk")
 echo "$info" | grep "^package: name='com.nengyongbot.dev.new_bot_mobile'"
 echo "$info" | grep "^sdkVersion:'26'"

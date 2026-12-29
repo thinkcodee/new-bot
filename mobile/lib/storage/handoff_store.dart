@@ -124,10 +124,36 @@ final class HandoffStore {
     });
   }
 
+  void _erase(String origin, {String? operation}) {
+    const scope = 'origin=? AND (? IS NULL OR operation=?)';
+    final values = [origin, operation, operation];
+    for (final field in const ['excerpts', 'linked', 'paused', 'updated']) {
+      _database.execute(
+        "DELETE FROM options WHERE key IN (SELECT ? || operation FROM handoffs WHERE $scope)",
+        ['$field/', ...values],
+      );
+    }
+    _database.execute("""
+      DELETE FROM options WHERE key GLOB 'tracked/*/*'
+      AND substr(key,9+instr(substr(key,9),'/')) IN
+        (SELECT operation FROM handoffs WHERE $scope)
+    """, values);
+    _database.execute('DELETE FROM handoffs WHERE $scope', values);
+  }
+
+  void discardPaused(String operation) => _store._transaction(() {
+    final item = receipt(operation);
+    if (item == null || !isPending(item) || follows(operation)) {
+      throw const FormatException();
+    }
+    _erase(item.origin, operation: operation);
+  });
+
   bool follows(String operation) => _database.select(
-    "SELECT 1 FROM options WHERE key=?",
-    ['paused/$operation'],
-  ).isEmpty;
+    "SELECT 1 FROM handoffs WHERE operation=? AND NOT EXISTS(SELECT 1 FROM options WHERE key='paused/'||operation)",
+    [operation],
+  ).isNotEmpty;
+
   void follow(String operation, bool enabled) {
     if (enabled) {
       _database.execute("DELETE FROM options WHERE key=?", [

@@ -90,7 +90,10 @@ export function mobileWorkspace(
     if (!file) throw invalid()
     const content = readLibraryFile(workspace, file.title)
     if (content.text === null || content.path !== file.title) throw invalid()
-    return { ...file, body: content.text }
+    // Library paths are shared across bots, so a fresh file ID alone cannot establish who wrote the text.
+    const versions = libraryVersions(store, botId, file.title)
+    if (versions.at(-1)?.content !== content.text) throw invalid()
+    return { current: { ...file, body: content.text }, versions }
   }
   function visible(task: Task, botId: string, grant: string) {
     if (!task.mobileGrant) return task.botId === botId && task.requestedBy === botId
@@ -156,10 +159,10 @@ export function mobileWorkspace(
           }),
         ])
       case 'file':
-        return page([document(botId, id)])
+        return page([document(botId, id).current])
       case 'versions': {
-        const current = document(botId, id)
-        const previous = libraryVersions(store, botId, current.title).findLast((row) => row.content !== current.body)
+        const { current, versions } = document(botId, id)
+        const previous = versions.findLast((row) => row.content !== current.body)
         if (!previous) return page([])
         if (Buffer.byteLength(previous.content) > 120000) throw invalid()
         return page([item('version', stamp(previous), String(previous.at), previous.content)])
@@ -253,8 +256,7 @@ export function mobileWorkspace(
               ),
             ) ?? []
         const last = task.endedAt ?? task.heardAt ?? task.startedAt ?? task.createdAt
-        const result =
-          task.status === 'done' && closing?.kind === 'bot' ? closing.text : (task.failureReason ?? task.statusText)
+        const result = task.status === 'done' && closing?.kind === 'bot' ? closing.text : ''
         return page([
           item(task.status, task.id, task.title, result),
           ...steps,
@@ -298,7 +300,7 @@ export function mobileWorkspace(
       const config = searchConfig()
       if (!config || searchTarget(config).id !== work.search.destination) throw invalid()
     }
-    const materials = work.files.map((id) => document(botId, id))
+    const materials = work.files.map((id) => document(botId, id).current)
     const content = [
       duty(bot),
       flow && [flow.title, flow.body].join('\n'),

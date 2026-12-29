@@ -63,7 +63,7 @@ it('imports a backup in place of the current data and keeps the current data nex
   const backup = exportData(store, dataDir, fs.mkdtempSync(path.join(os.tmpdir(), 'export-')), appDir)
   store.append('chief', { kind: 'user', text: '导出之后的消息' })
   checkBackup(backup, dataDir)
-  const kept = importData(store, dataDir, backup, new Date('2026-11-18T23:05:00+08:00'))
+  const kept = importData(store, home, dataDir, backup, new Date('2026-11-18T23:05:00+08:00'))
   expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }])
   expect(kept).toBe(`${dataDir}.before-import-2026-11-18 2305`)
   expect(entriesIn(kept)).toHaveLength(2)
@@ -84,7 +84,7 @@ it('keeps the current data if the database disappears while the import is being 
   const backup = exportData(store, dataDir, fs.mkdtempSync(path.join(os.tmpdir(), 'export-')), appDir)
   checkBackup(backup, dataDir)
   fs.unlinkSync(path.join(backup, DATABASE_FILE))
-  expect(() => importData(store, dataDir, backup)).toThrow('导入失败')
+  expect(() => importData(store, home, dataDir, backup)).toThrow('导入失败')
   expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }])
   expect(fs.readdirSync(home)).toEqual(['data'])
 })
@@ -100,7 +100,7 @@ it('puts the current data back if the replacement cannot move into place', () =>
       throw new Error('disk busy')
     })
   try {
-    expect(() => importData(store, dataDir, backup)).toThrow('disk busy')
+    expect(() => importData(store, home, dataDir, backup)).toThrow('disk busy')
   } finally {
     move.mockRestore()
   }
@@ -119,7 +119,7 @@ it('reports where the current data is kept when both replacement and rollback fa
     rename(from, to)
   })
   try {
-    expect(() => importData(store, dataDir, backup, now)).toThrow(
+    expect(() => importData(store, home, dataDir, backup, now)).toThrow(
       new Error(`导入失败，没能把原数据放回原处（disk busy）。原数据保留在 ${kept}。`),
     )
   } finally {
@@ -158,7 +158,7 @@ it('does not import a lock from another data folder', () => {
   const source = exportData(store, dataDir, home, appDir)
   const release = lockDataDir(source)
   fs.writeFileSync(path.join(source, LIBRARY_DIR, DATA_LOCK_FILE), 'keep')
-  importData(store, dataDir, source)
+  importData(store, home, dataDir, source)
   expect(fs.existsSync(path.join(dataDir, DATA_LOCK_FILE))).toBe(false)
   expect(fs.readFileSync(path.join(dataDir, LIBRARY_DIR, DATA_LOCK_FILE), 'utf8')).toBe('keep')
   expect(lockDataDir(source)).toBeNull()
@@ -168,7 +168,7 @@ it('does not import a lock from another data folder', () => {
 it('refuses a conflicting lock name in a backup instead of dropping a user file', () => {
   const source = exportData(store, dataDir, home, appDir)
   fs.writeFileSync(path.join(source, DATA_LOCK_FILE), 'user data')
-  expect(() => importData(store, dataDir, source)).toThrow(DATA_LOCK_FILE)
+  expect(() => importData(store, home, dataDir, source)).toThrow(DATA_LOCK_FILE)
   expect(fs.readFileSync(path.join(source, DATA_LOCK_FILE), 'utf8')).toBe('user data')
   expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }])
 })
@@ -388,7 +388,7 @@ it.each(['nengyongbot.db', 'superbot.db'])('imports %s with the writes still in 
     fs.copyFileSync(path.join(dataDir, DATABASE_FILE + suffix), path.join(legacy, name + suffix))
   }
   checkBackup(legacy, dataDir)
-  importData(store, dataDir, legacy)
+  importData(store, home, dataDir, legacy)
   expect(fs.existsSync(path.join(legacy, name))).toBe(true)
   expect(fs.existsSync(path.join(dataDir, name))).toBe(false)
   expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }, { text: '还在 -wal 里' }])
@@ -397,7 +397,7 @@ it.each(['nengyongbot.db', 'superbot.db'])('imports %s with the writes still in 
 it('leaves an older -wal alone when the imported folder already holds the new database', () => {
   const backup = exportData(store, dataDir, fs.mkdtempSync(path.join(os.tmpdir(), 'export-')), appDir)
   fs.writeFileSync(path.join(backup, 'superbot.db-wal'), 'not this database’s log')
-  importData(store, dataDir, backup)
+  importData(store, home, dataDir, backup)
   expect(fs.readFileSync(path.join(dataDir, 'superbot.db-wal'), 'utf8')).toBe('not this database’s log')
   expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }])
 })
@@ -409,7 +409,7 @@ it('does not replay an orphaned app.db WAL onto an imported older database', () 
   for (const suffix of ['-wal', '-shm']) {
     fs.copyFileSync(path.join(dataDir, DATABASE_FILE + suffix), path.join(backup, 'app.db' + suffix))
   }
-  importData(store, dataDir, backup)
+  importData(store, home, dataDir, backup)
   expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }])
   expect(fs.existsSync(path.join(backup, 'app.db-wal'))).toBe(true)
 })
@@ -419,7 +419,7 @@ it('ignores a newer orphaned log when restoring an older Super Bot export', () =
   fs.renameSync(path.join(backup, DATABASE_FILE), path.join(backup, 'superbot.db'))
   fs.writeFileSync(path.join(backup, 'nengyongbot.db-wal'), 'unrelated log')
   checkBackup(backup, dataDir)
-  importData(store, dataDir, backup)
+  importData(store, home, dataDir, backup)
   expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }])
 })
 
@@ -435,7 +435,7 @@ it('does not replace a reserved import archive even when the folder is empty', (
   const backup = exportData(store, dataDir, home, appDir, now)
   const kept = dataDir + '.before-import-2026-11-18 2305'
   fs.mkdirSync(kept)
-  expect(() => importData(store, dataDir, backup, now)).toThrow(kept)
+  expect(() => importData(store, home, dataDir, backup, now)).toThrow(kept)
   expect(fs.readdirSync(kept)).toEqual([])
   expect(entriesIn(dataDir)).toHaveLength(1)
 })
@@ -445,7 +445,7 @@ it('rechecks a backup replaced with a link to the live data during confirmation'
   checkBackup(backup, dataDir)
   fs.renameSync(backup, backup + '.moved')
   fs.symlinkSync(dataDir, backup, 'junction')
-  expect(() => importData(store, dataDir, backup)).toThrow('不能导入')
+  expect(() => importData(store, home, dataDir, backup)).toThrow('不能导入')
   expect(entriesIn(dataDir)).toHaveLength(1)
 })
 
@@ -496,7 +496,7 @@ it('does not dispatch an already executed follow-up again after restoring an ear
   await createFollowUps(store, vi.fn(), dispatch).checkFollowUps()
   expect(dispatch).toHaveBeenCalledTimes(1)
   store.collaborations.save({ ...item, status: 'done', taskId: 't1', result: '已核对' })
-  importData(store, dataDir, backup)
+  importData(store, home, dataDir, backup)
   store = createStore(path.join(dataDir, DATABASE_FILE))
   await createFollowUps(store, vi.fn(), dispatch).checkFollowUps()
   expect(store.collaborations.get(item.id)).toMatchObject({ status: 'pending', isRestored: true })
@@ -516,7 +516,7 @@ it('requires fresh approval only for waiting follow-ups in the imported copy', (
   store.collaborations.save(waiting)
   store.collaborations.save(reviewed)
   const backup = exportData(store, dataDir, home, appDir)
-  importData(store, dataDir, backup, new Date(10))
+  importData(store, home, dataDir, backup, new Date(10))
   const imported = createStore(path.join(dataDir, DATABASE_FILE))
   expect(imported.collaborations.get(item.id)).toEqual({
     ...item,
@@ -552,7 +552,7 @@ it('imports a backup from before collaboration records existed', () => {
     drop table collaborations;
     pragma user_version = 15`)
   previous.close()
-  importData(store, dataDir, backup)
+  importData(store, home, dataDir, backup)
   const imported = createStore(path.join(dataDir, DATABASE_FILE))
   expect(imported.history('chief')).toMatchObject([{ text: '你好' }])
   expect(imported.collaborations.list()).toEqual([])

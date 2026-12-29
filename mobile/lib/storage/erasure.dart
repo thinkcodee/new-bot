@@ -69,21 +69,7 @@ extension Erasure on PhoneStore {
       );
     }
     setOption('models', models);
-    for (final field in const ['excerpts', 'linked', 'paused', 'updated']) {
-      _database.execute(
-        "DELETE FROM options WHERE key IN (SELECT ? || operation FROM handoffs WHERE origin=?)",
-        ['$field/', id],
-      );
-    }
-    _database.execute(
-      """
-      DELETE FROM options WHERE key GLOB 'tracked/*/*'
-      AND substr(key,9+instr(substr(key,9),'/')) IN
-        (SELECT operation FROM handoffs WHERE origin=?)
-    """,
-      [id],
-    );
-    _database.execute('DELETE FROM handoffs WHERE origin=?', [id]);
+    handoffs._erase(id);
     _database.execute('DELETE FROM messages WHERE bot=?', [id]);
     _database.execute('DELETE FROM notes WHERE bot=?', [id]);
     _database.execute('DELETE FROM bots WHERE id=?', [id]);

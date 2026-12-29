@@ -166,6 +166,7 @@ Future<void> readReport(
               jobs,
               'chief',
               '${s.followUpReport} · ${first.title}\n\n${first.body}',
+              sourceValid: valid,
             );
           }
         }

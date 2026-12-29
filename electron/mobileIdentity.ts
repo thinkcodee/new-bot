@@ -52,6 +52,15 @@ export function mobileIdentity(home: string) {
   }
 }
 
+export function revokePhonesForImport(home: string) {
+  const sealed = file.open(home)
+  if (sealed.credentialIssue) throw new Error(strings().main.accounts.cannotRead(file.name))
+  const previous = sealed.value
+  if (!previous?.phones.length) return
+  sealed.write({ ...previous, phones: [] })
+  return () => sealed.write(previous)
+}
+
 function certificateFor(key: string, host: string) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'new-bot-cert-'))
   const config = path.join(directory, 'server.cnf')

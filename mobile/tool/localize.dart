@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 void main() {
+  licenses();
   permissions();
   generate('mobile', 'lib/generated', 'Strings', 'strings.dart');
   generate(
@@ -10,6 +11,22 @@ void main() {
     'DemoStrings',
     'demo_strings.dart',
   );
+}
+
+void licenses() {
+  const directory = 'lib/generated/licenses';
+  Directory('$directory/docs').createSync(recursive: true);
+  for (final file in [
+    'LICENSE',
+    'TRADEMARKS.md',
+    'COMMERCIAL.md',
+    'docs/licenseGuide.md',
+    'docs/licenseGuide.zh-CN.md',
+    'docs/Apache-2.0.txt',
+    'THIRD_PARTY_NOTICES.md',
+  ]) {
+    File('../$file').copySync('$directory/$file');
+  }
 }
 
 void generate(String domain, String output, String type, String filename) {
