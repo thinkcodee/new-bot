@@ -34,13 +34,13 @@ function bundleAt(bundle: string, name: string) {
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'previous-install-')))
-  current = path.join(root, 'Applications', 'New Bot.app')
+  current = path.join(root, 'Applications', 'NewBot.app')
   previous = path.join(root, 'Applications', 'Nengyong Bot.app')
-  bundleAt(current, 'New Bot')
+  bundleAt(current, 'NewBot')
   bundleAt(previous, 'Nengyong Bot')
   vi.spyOn(os, 'platform').mockReturnValue('darwin')
   vi.spyOn(os, 'homedir').mockReturnValue(root)
-  vi.mocked(app.getPath).mockReturnValue(executable(current, 'New Bot'))
+  vi.mocked(app.getPath).mockReturnValue(executable(current, 'NewBot'))
   running = ''
   previousSigner = 'TeamIdentifier=A123456789'
   currentSigner = previousSigner
@@ -88,16 +88,16 @@ it('supports a pair of local ad hoc builds', async () => {
 it('honors a pre-upgrade keep choice only for the beta app it referred to', async () => {
   fs.writeFileSync(path.join(root, 'keep-previous-app'), '')
   expect(await findPreviousInstallation(root)).toBeNull()
-  const unspaced = path.join(root, 'Applications', 'NewBot.app')
-  bundleAt(unspaced, 'NewBot')
-  expect((await findPreviousInstallation(root))?.path).toBe(unspaced)
+  const spaced = path.join(root, 'Applications', 'New Bot.app')
+  bundleAt(spaced, 'New Bot')
+  expect((await findPreviousInstallation(root))?.path).toBe(spaced)
 })
 
 it('remembers each verified app independently when both previous names are installed', async () => {
-  const unspaced = path.join(root, 'Applications', 'NewBot.app')
-  bundleAt(unspaced, 'NewBot')
+  const spaced = path.join(root, 'Applications', 'New Bot.app')
+  bundleAt(spaced, 'New Bot')
   const first = await findPreviousInstallation(root)
-  expect(first?.path).toBe(unspaced)
+  expect(first?.path).toBe(spaced)
   first?.keep()
   const second = await findPreviousInstallation(root)
   expect(second?.path).toBe(previous)
@@ -106,38 +106,12 @@ it('remembers each verified app independently when both previous names are insta
   expect(shell.trashItem).not.toHaveBeenCalled()
 })
 
-it('checks the 1.0.4 copy and leaves it in place if it starts during confirmation', async () => {
-  previous = path.join(root, 'Applications', 'NewBot.app')
-  bundleAt(previous, 'NewBot')
+it('checks the pre-1.0.4 copy and leaves it in place if it starts during confirmation', async () => {
+  previous = path.join(root, 'Applications', 'New Bot.app')
+  bundleAt(previous, 'New Bot')
   const offer = await findPreviousInstallation(root)
   expect(offer?.path).toBe(previous)
   expect(offer?.currentPath).toBe(current)
-  expect(run).toHaveBeenCalledWith(
-    '/usr/bin/codesign',
-    expect.arrayContaining([
-      previous,
-      expect.stringMatching(/info\[CFBundleExecutable\] = "NewBot".*info\[CFBundleName\] = "NewBot"/),
-    ]),
-    expect.anything(),
-  )
-  running = executable(previous, 'NewBot')
-  await expect(offer?.trash()).rejects.toThrow()
-  expect(shell.trashItem).not.toHaveBeenCalled()
-})
-
-it('never offers the running app for cleanup even when it has the original filename', async () => {
-  fs.rmSync(previous, { recursive: true })
-  expect(await findPreviousInstallation(root)).toBeNull()
-  expect(run).not.toHaveBeenCalled()
-})
-
-it('checks the spaced bundle name and executable if an update retained the 1.0.4 path', async () => {
-  previous = current
-  current = path.join(root, 'Applications', 'NewBot.app')
-  bundleAt(current, 'New Bot')
-  vi.mocked(app.getPath).mockReturnValue(executable(current, 'New Bot'))
-  const offer = await findPreviousInstallation(root)
-  expect(offer?.path).toBe(previous)
   expect(run).toHaveBeenCalledWith(
     '/usr/bin/codesign',
     expect.arrayContaining([
@@ -146,6 +120,25 @@ it('checks the spaced bundle name and executable if an update retained the 1.0.4
     ]),
     expect.anything(),
   )
+  running = executable(previous, 'New Bot')
+  await expect(offer?.trash()).rejects.toThrow()
+  expect(shell.trashItem).not.toHaveBeenCalled()
+})
+
+it('makes no cleanup offer after replacing a single NewBot.app in place', async () => {
+  fs.rmSync(previous, { recursive: true })
+  expect(await findPreviousInstallation(root)).toBeNull()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('leaves NewBot.app alone when the running update retained the New Bot.app path', async () => {
+  const retained = path.join(root, 'Applications', 'New Bot.app')
+  bundleAt(retained, 'NewBot')
+  vi.mocked(app.getPath).mockReturnValue(executable(retained, 'NewBot'))
+  const offer = await findPreviousInstallation(root)
+  expect(offer?.path).toBe(previous)
+  expect(offer?.currentPath).toBe(retained)
+  expect(shell.trashItem).not.toHaveBeenCalled()
 })
 
 it('does not offer an app signed by a different team', async () => {
@@ -159,13 +152,13 @@ it('leaves a bundle with an invalid seal or user files alone', async () => {
 })
 
 it('ignores an app on a mounted disk or in Downloads', async () => {
-  vi.mocked(app.getPath).mockReturnValue(executable(path.join(root, 'Downloads', 'New Bot.app'), 'New Bot'))
+  vi.mocked(app.getPath).mockReturnValue(executable(path.join(root, 'Downloads', 'NewBot.app'), 'NewBot'))
   expect(await findPreviousInstallation(root)).toBeNull()
   expect(run).not.toHaveBeenCalled()
 })
 
 it('ignores another copy that retained the former bundle name', async () => {
-  vi.mocked(app.getPath).mockReturnValue(executable(previous, 'New Bot'))
+  vi.mocked(app.getPath).mockReturnValue(executable(previous, 'NewBot'))
   expect(await findPreviousInstallation(root)).toBeNull()
 })
 
@@ -215,8 +208,13 @@ it('detects only the full path of the old main executable', async () => {
   expect(await runningPreviousName()).toBe('NewBot')
 })
 
+it('detects another NewBot process running under the old filename', async () => {
+  running = '/Applications/New Bot.app/Contents/MacOS/NewBot'
+  expect(await runningPreviousName()).toBe('New Bot')
+})
+
 it('does not report the current executable as an old app on a second launch', async () => {
-  running = executable(current, 'New Bot')
+  running = executable(current, 'NewBot')
   expect(await runningPreviousName()).toBeUndefined()
 })
 
@@ -252,7 +250,7 @@ async function signBundle(bundle: string, executableName: string, bundleName: st
 it.runIf(process.platform === 'darwin')(
   'checks the actual macOS seal before moving a bundle containing data',
   async () => {
-    await signBundle(current, 'New Bot', 'NewBot')
+    await signBundle(current, 'NewBot', 'NewBot')
     await signBundle(previous, 'Nengyong Bot', 'Nengyong Bot')
     const offer = await findPreviousInstallation(root)
     expect(offer?.path).toBe(previous)
@@ -262,12 +260,15 @@ it.runIf(process.platform === 'darwin')(
   },
 )
 
-it.runIf(process.platform === 'darwin')('leaves a second modern build at the original path alone', async () => {
-  const updated = path.join(root, 'Applications', 'NewBot.app')
-  bundleAt(updated, 'New Bot')
-  vi.mocked(app.getPath).mockReturnValue(executable(updated, 'New Bot'))
-  await signBundle(updated, 'New Bot', 'NewBot')
-  await signBundle(current, 'New Bot', 'NewBot')
-  expect(await findPreviousInstallation(root)).toBeNull()
-  expect(shell.trashItem).not.toHaveBeenCalled()
-})
+it.runIf(process.platform === 'darwin').each(['New Bot', 'NewBot'])(
+  'leaves a second modern build with executable %s at the original path alone',
+  async (name) => {
+    fs.rmSync(previous, { recursive: true })
+    const spaced = path.join(root, 'Applications', 'New Bot.app')
+    bundleAt(spaced, name)
+    await signBundle(current, 'NewBot', 'NewBot')
+    await signBundle(spaced, name, 'NewBot')
+    expect(await findPreviousInstallation(root)).toBeNull()
+    expect(shell.trashItem).not.toHaveBeenCalled()
+  },
+)

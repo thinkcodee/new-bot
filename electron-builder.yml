@@ -21,7 +21,6 @@ extraResources:
       - docs/Apache-2.0.txt
       - THIRD_PARTY_NOTICES.md
 mac:
-  executableName: New Bot
   category: public.app-category.productivity
   icon: build/icon.icns
   target:
