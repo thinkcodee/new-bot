@@ -4,19 +4,21 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { app, shell } from 'electron'
-import { APP_ID, APP_NAME, INSTALL_NAMES, LEGACY_NAME, MAC_INSTALL_NAME } from '../shared/appIdentity'
+import { APP_ID, APP_NAME, LEGACY_NAME, PREVIOUS_NAMES } from '../shared/appIdentity'
 import { exists } from './upgradeRecord'
 
 const run = promisify(execFile)
+// Squirrel can keep the old .app filename while replacing the executable.
+const CURRENT_BUNDLE_NAMES = [APP_NAME, PREVIOUS_NAMES[0]] as const
 
 export async function findPreviousInstallation(home: string) {
   if (os.platform() !== 'darwin' || !app.isPackaged) return null
   const exe = app.getPath('exe')
   const current = ['/Applications', path.join(os.homedir(), 'Applications')]
-    .flatMap((folder) => [MAC_INSTALL_NAME, APP_NAME].map((name) => path.join(folder, name + '.app')))
-    .find((bundle) => exe === path.join(bundle, 'Contents', 'MacOS', MAC_INSTALL_NAME))
+    .flatMap((folder) => CURRENT_BUNDLE_NAMES.map((name) => path.join(folder, name + '.app')))
+    .find((bundle) => exe === path.join(bundle, 'Contents', 'MacOS', APP_NAME))
   if (!current || fs.realpathSync(exe) !== exe) return null
-  for (const name of INSTALL_NAMES) {
+  for (const name of PREVIOUS_NAMES) {
     const previous = path.join(path.dirname(current), name + '.app')
     if (previous === current) continue
     const kept = path.join(home, name === LEGACY_NAME ? 'keep-previous-app' : `keep-previous-app-${name}`)
@@ -55,7 +57,12 @@ export async function runningPreviousName() {
   try {
     const exe = app.getPath('exe')
     const others = (await executablePaths()).filter((file) => file !== exe)
-    return INSTALL_NAMES.find((name) => others.some((file) => file.endsWith(`/${name}.app/Contents/MacOS/${name}`)))
+    const isRunning = (bundle: string, executable: string) =>
+      others.some((file) => file.endsWith(`/${bundle}.app/Contents/MacOS/${executable}`))
+    return (
+      CURRENT_BUNDLE_NAMES.find((name) => isRunning(name, APP_NAME)) ??
+      PREVIOUS_NAMES.find((name) => isRunning(name, name))
+    )
   } catch {
     // A failed process query cannot identify the owner of Electron's single-instance lock.
     return
@@ -74,7 +81,7 @@ async function matchesInstallation(previous: string, current: string, name: stri
   try {
     const [oldTeam, newTeam] = await Promise.all([signer(previous), signer(current)])
     if (!oldTeam || oldTeam !== newTeam) return false
-    // Squirrel can install a new app under its former filename. A strict seal also rejects user data added to the bundle.
+    // A strict seal also rejects user data added to the bundle.
     const requirement = [
       `identifier "${APP_ID}"`,
       `info[CFBundleExecutable] = "${name}"`,

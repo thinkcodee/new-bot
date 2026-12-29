@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { APP_ID, APP_NAME, APP_SLUG, MAC_INSTALL_NAME } from './shared/appIdentity'
+import { APP_ID, APP_NAME, APP_SLUG } from './shared/appIdentity'
 
 const BUILDER_CONFIG = fs.readFileSync('electron-builder.yml', 'utf8').replaceAll('\r\n', '\n')
 const LICENSE_FILES = [
@@ -340,10 +340,10 @@ it('uses the same product name in the browser demo and desktop installers', () =
   expect(BUILDER_CONFIG).toContain(`shortcutName: ${APP_NAME}\n`)
 })
 
-it('keeps the original macOS app and executable filenames when the display name changes', () => {
-  const mac = BUILDER_CONFIG.match(/^mac:\n((?:  .*\n)+)/m)?.[1]
-  expect(MAC_INSTALL_NAME).toBe('New Bot')
-  expect(mac).toContain(`  executableName: ${MAC_INSTALL_NAME}\n`)
+it('keeps the macOS bundle and executable named NewBot as shipped in 1.0.4', () => {
+  const mac = BUILDER_CONFIG.match(/^mac:\n((?: +.*\n|\n)+)/m)?.[1]
+  expect(BUILDER_CONFIG).not.toMatch(/^executableName *:/m)
+  expect(mac, 'Use productName for the .app and its executable.').not.toMatch(/^ +executableName *:/m)
 })
 
 it('keeps the installed app ID and package name stable across display name changes', () => {

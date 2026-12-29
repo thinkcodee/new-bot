@@ -21,7 +21,7 @@ vi.mock('./previousInstallation', () => ({ findPreviousInstallation: vi.fn() }))
 const installation = {
   name: 'Nengyong Bot',
   path: '/Applications/Nengyong Bot.app',
-  currentPath: '/Applications/New Bot.app',
+  currentPath: '/Applications/NewBot.app',
   keep: vi.fn(),
   trash: vi.fn(),
 } as const
@@ -80,9 +80,9 @@ it('only moves the verified bundle when explicitly requested', async () => {
   expect(dialog.showErrorBox).not.toHaveBeenCalled()
 })
 
-it('distinguishes both installation paths when the apps share the NewBot display name', async () => {
+it('distinguishes the old New Bot.app from the current NewBot.app without a beta migration', async () => {
   fs.unlinkSync(previous)
-  const old = { ...installation, name: 'NewBot', path: '/Applications/NewBot.app' } as const
+  const old = { ...installation, name: 'New Bot', path: '/Applications/New Bot.app' } as const
   vi.mocked(findPreviousInstallation).mockResolvedValueOnce(old)
   vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false })
   await offer()
