@@ -1,4 +1,4 @@
-import { createMobileSession } from './mobileSession'
+import { createMobileSession, type DesktopTurn } from './mobileSession'
 import fs from 'node:fs'
 import type { ModelMessage } from 'ai'
 import type { AttachmentFile } from '../shared/attachment'
@@ -13,7 +13,7 @@ import { newId } from '../shared/newId'
 import { withTaskCard } from '../shared/taskCard'
 import { saveAttachments } from './attachments'
 import { createBotSettings } from './botSettings'
-import { createChatTranscript } from './chatTranscript'
+import { createChatTranscript, quotePreview } from './chatTranscript'
 import { chatTurnTools } from './chatTurnTools'
 import { collaborationNote, createCollaborations } from './collaborations'
 import { createCompaction } from './compaction'
@@ -29,18 +29,15 @@ import { createQuestionReviewer } from './reviewQuestions'
 import { type ModelChoices, type ModelObject, modelIdOf, runModel } from './runModel'
 import type { Skills } from './skills'
 import type { Store } from './store'
-import { applyTaskControl, type TaskControl } from './taskControl'
+import { prepareTaskControl, type TaskControl } from './taskControl'
 import { createTaskRunner } from './tasks'
 import { taskView } from './taskViews'
-import { clip } from './textWindow'
 import { withRoutineReport } from './routineReports'
 import { streamingThrottle } from './streamingThrottle'
 import { runTurn } from './turn'
 import type { BotBrain, EntryInput } from './types'
 import type { SearchConfig } from './webSearch'
 import type { Workspace } from './workspace'
-
-const QUOTE_CHARS = 200 // of a quoted message: enough to tell which one it is; its ref opens the rest
 
 interface HarnessOptions {
   store: Store
@@ -85,7 +82,10 @@ export function createHarness(options: HarnessOptions) {
   const queues = new Map<string, Promise<unknown>>()
   const inFlight = new Map<string, number>() // waiting + running turns per bot
   const batches = new Map<string, Batch>() // per bot: the waiting turn that later messages join
-  const replies = new Map<string, { runId: string; stop: AbortController; main: ModelObject; brain: BotBrain }>()
+  const replies = new Map<
+    string,
+    { runId: string; stop: AbortController; main: ModelObject; brain: BotBrain; text: string }
+  >()
   const track = (id: string, d: number) => inFlight.set(id, (inFlight.get(id) ?? 0) + d)
   const tasks = createTaskRunner({ ...options, emit, deliver })
   const collaborations = createCollaborations(store, emit, tasks.checkFollowUps)
@@ -106,7 +106,13 @@ export function createHarness(options: HarnessOptions) {
   }
 
   /** Use the latest summary, but keep the model and prompt this turn started with, even if compaction took a while. */
-  function chatInput(botId: string, images: Workspace | null, control?: TaskControl, inputs: Entry[] = []) {
+  function chatInput(
+    botId: string,
+    images: Workspace | null,
+    control?: TaskControl,
+    inputs: Entry[] = [],
+    taskContext = '',
+  ) {
     const state = store.get()
     const reply = replies.get(botId)
     const { model: chatModel, customPrompt } = reply?.brain ?? state.bots[botId]
@@ -161,6 +167,7 @@ export function createHarness(options: HarnessOptions) {
     })
     const sources = inputs.filter((entry) => entry.kind === 'user')
     const note = [
+      taskContext,
       turnNote(tasksOfBot, current.endedTasksShown, new Date(), delegated, pending),
       collaborationNote(store, botId),
       requiredAsk && 'accepts' in requiredAsk && requiredAsk.reminder,
@@ -179,10 +186,9 @@ export function createHarness(options: HarnessOptions) {
   }
 
   /** One turn: record the inputs, let the model work with tools, and stream every paragraph it writes as its own message. */
-  async function run(botId: string, { inputs, isShown, runId, control }: Batch) {
+  function run(botId: string, { inputs, isShown, runId, control }: Batch) {
     const main = getModel()
-    const brain = store.get().bots[botId]
-    if (!brain) throw new Error(strings().harness.unknownBot(botId))
+    if (!store.get().bots[botId]) throw new Error(strings().harness.unknownBot(botId))
     const record = inputs.flatMap((input): EntryInput[] => {
       const entry = withoutDeletedQuote(botId, input)
       if (main || entry.kind === 'task-result' || (entry.kind === 'user' && entry.appliedToTask)) return [entry]
@@ -192,14 +198,20 @@ export function createHarness(options: HarnessOptions) {
     if (isShown && queuedTexts(inputs).length) emit({ kind: 'queued', botId, texts: [] })
     for (const entry of read) emit({ kind: 'entry', botId, entry })
     if (!main) throw new NoKeyError()
+    return reply({ botId, runId, main, read, control })
+  }
+
+  async function reply({ botId, runId, main, read, control, phone }: DesktopTurn) {
+    const brain = store.get().bots[botId]
     emit({ kind: 'busy', botId, busy: true, runId })
     const stop = new AbortController()
-    replies.set(botId, { runId, stop, main, brain })
+    const active = { runId, stop, main, brain, text: '' }
+    replies.set(botId, active)
     try {
       const model = runModel(main, brain.model, options.models)
       const compaction = await compact(botId, main, runId, stop.signal)
       stop.signal.throwIfAborted()
-      const turn = chatInput(botId, workspace, control, read)
+      const turn = chatInput(botId, workspace, control, read, phone?.taskContext)
       const { system, messages, tools, context, requiredAsk, pending, isCurrent } = turn
       let counted: ContextView = context
       emit({ kind: 'context', botId, context })
@@ -217,12 +229,17 @@ export function createHarness(options: HarnessOptions) {
         maxSteps,
         silenceSeconds: limits().modelSilenceSeconds,
         stopSignal: stop.signal,
-        onStreaming: streamingThrottle((text) => emit({ kind: 'streaming', botId, text })),
+        onStreaming: streamingThrottle((text) => {
+          if (phone) active.text = text
+          emit({ kind: 'streaming', botId, text })
+        }),
         onEntry: (entry) => {
           if (entry.kind === 'tool' && ['request_flow_change', 'request_follow_up'].includes(entry.name)) return
           const result = read.length === 1 ? read[0] : undefined
           const visible = withTaskCard(withRoutineReport(botId, result, entry, store.task))
-          if (visible) emit({ kind: 'entry', botId, entry: visible })
+          if (!visible) return
+          phone?.onEntry(visible)
+          emit({ kind: 'entry', botId, entry: visible })
         },
         onActivity: (activity) => emit({ kind: 'activity', botId, activity }),
         trace: {
@@ -249,6 +266,7 @@ export function createHarness(options: HarnessOptions) {
       emit({ kind: 'busy', botId, busy: false, runId })
       refreshContext(botId)
     }
+    return { isStopped: stop.signal.aborted }
   }
 
   /** Turns of the same bot run one after another; different bots run in parallel. Inputs are read when the turn starts. */
@@ -273,7 +291,8 @@ export function createHarness(options: HarnessOptions) {
   function deliver(botId: string, incoming?: EntryInput): Promise<void> {
     questionReviews.cancel(botId)
     const waiting = batches.get(botId)
-    const { input, control, taskNotice } = applyTaskControl(botId, incoming, waiting, store, tasks)
+    const { input, control, taskNotice, apply } = prepareTaskControl(botId, incoming, waiting, store, tasks)
+    apply?.()
     const runId = waiting?.runId ?? newId('run')
     const isShown = waiting?.isShown ?? Boolean(inFlight.get(botId))
     const isQueued = isShown && input?.kind === 'user'
@@ -290,7 +309,7 @@ export function createHarness(options: HarnessOptions) {
     const [entry] = store.range(botId, seq, seq)
     const text = entry && quotedText(entry, pending)
     if (text === undefined) throw new Error(strings().harness.chat.quoteMissing)
-    return { seq, text: clip(text, QUOTE_CHARS) }
+    return quotePreview(seq, text)
   }
 
   function miniAppRef(botId: string, id: string, isSentByApp: boolean) {
@@ -305,11 +324,10 @@ export function createHarness(options: HarnessOptions) {
     recipient: options.recipient,
     store,
     emit,
-    getModel: () => {
-      const main = getModel()
-      return main && runModel(main, undefined, options.models)
-    },
+    getModel,
+    models: options.models,
     cancelReview: questionReviews.cancel,
+    desktopReply: reply,
     limits,
     tasks,
     busy: (id) => Boolean(inFlight.get(id)),

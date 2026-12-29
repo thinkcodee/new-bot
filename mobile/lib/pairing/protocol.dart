@@ -4,7 +4,7 @@ import 'package:new_bot_mobile/devices/device.dart';
 import 'dart:convert';
 
 const request = {
-  'versions': [6, 5, 4, 3, 2, 1],
+  'versions': [7, 6, 5, 4, 3, 2, 1],
   'capability': 'botNames',
 };
 const _invalid = FormatException('Invalid mobile protocol');
@@ -282,7 +282,7 @@ Frame parseFrame(Object? input) {
       return Accepted(ref);
     case {
           'kind': 'session',
-          'protocol': 2 || 3 || 4 || 5 || 6,
+          'protocol': 2 || 3 || 4 || 5 || 6 || 7,
           'seq': int sequence,
           'bots': List<Object?> rows,
           'grant': String _,
@@ -293,7 +293,7 @@ Frame parseFrame(Object? input) {
             switch (input['protocol']) {
               2 => 7,
               5 => 9,
-              6 => input.containsKey('groups') ? 10 : 9,
+              6 || 7 => input.containsKey('groups') ? 10 : 9,
               _ => 8,
             }:
       final snapshot = parseFrame({
@@ -308,13 +308,13 @@ Frame parseFrame(Object? input) {
       final batch = input['batch'];
       final session = decodeSession(input, snapshot.bots.keys);
       List<BotGroup> groups = const [];
-      if (protocol == 6) {
-        if (!session.permissions.contains('history')) throw _invalid;
-        if (batch case {'offset': 0, 'total': int total}) {
-          groups = _groups(input['groups'], total, snapshot.bots.keys);
-        } else if (input.containsKey('groups')) {
-          throw _invalid;
-        }
+      final history = session.permissions.contains('history');
+      if (protocol == 6 && !history) throw _invalid;
+      if (batch case {'offset': 0, 'total': int total}
+          when history && (protocol == 6 || protocol == 7)) {
+        groups = _groups(input['groups'], total, snapshot.bots.keys);
+      } else if (input.containsKey('groups')) {
+        throw _invalid;
       }
       final part = Snapshot(sequence, snapshot.bots, session, {
         for (final item in threads)

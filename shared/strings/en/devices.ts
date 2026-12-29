@@ -45,11 +45,11 @@ export const devices: Strings['devices'] = {
     remoteManage: 'Manage remote access',
     grantRemote: 'Use all local permissions',
     grantNotice: (phone, count, permissions) =>
-      `“${phone}” will get all ${plural(permissions, 'permission')} currently granted locally for the ${plural(count, 'bot')} already shared remotely. These may include reading history and library content, delegating tasks or controlling routines on this Mac. Charges may apply. Future permissions won’t be added automatically. Update the phone app first.`,
+      `“${phone}” will get ${plural(permissions, 'permission')} currently granted locally for the ${plural(count, 'bot')} already shared remotely. Mac execution requires separate approval. Other permissions may include reading history and library content, delegating tasks or controlling routines on this Mac. Charges may apply. Future permissions won’t be added automatically. Update the phone app first.`,
     confirmGrant: 'Grant access',
     remoteReissue: 'Pair again',
     remoteRestrict:
-      'Uncheck to remove remote access immediately. Local access stays unchanged. Pair again to add bots or individual permissions. To remove the last bot, revoke remote access.',
+      'Uncheck to remove remote access immediately. Local access stays unchanged. Pair again to add bots. To remove the last bot, revoke remote access.',
     pauseRemote: 'Pause remote access',
     remotePausing: 'Pause remote access for this phone?',
     pauseNotice: (phone) =>
@@ -76,7 +76,7 @@ export const devices: Strings['devices'] = {
     instructions: 'Scan with the app or enter the invitation below. It expires in 2 minutes and works once.',
     requestAccess: 'wants to connect',
     scope:
-      'Names only by default. Permissions apply to all selected bots. Messages and recent chat go to the main model and may incur fees. Chat tools are disabled.',
+      'Names only by default. Permissions apply to all selected bots. Messages and recent chat go to the main model and may incur fees. After pairing, choose Manage to enable Mac execution separately.',
     selectedBots: (count, total) => `${count} of ${plural(total, 'bot')} selected`,
     legacyLimit: (limit) => `This mobile app supports up to ${plural(limit, 'bot')} with permissions.`,
     selection: (count, permissions) =>
@@ -92,7 +92,20 @@ export const devices: Strings['devices'] = {
     tooManyBots: (count, limit) =>
       `${plural(count, 'bot')} selected. This app version supports up to ${limit} with permissions. Deselect ${count - limit} or update the mobile app and pair again.`,
     read: 'Read recent chat, tasks and questions',
-    send: 'Send text to the main model',
+    send: 'Chat with the main model (text only, no tasks or tools)',
+    sendWithExecution: 'Send messages (removing this also disables execution)',
+    execute: 'Mac execution (use desktop models, tools and tasks)',
+    executionOn: 'Mac execution enabled',
+    grantExecution: 'Enable Mac execution',
+    grantRemoteExecution: 'Enable remote Mac execution',
+    executionHint: 'Messages and answers to shared bots will work as if sent on this Mac. Update the mobile app first.',
+    executionNeedsLocal: 'Enable Mac execution locally first, then grant it separately for remote access.',
+    executionNeedsSend: 'Allow this phone to send messages before enabling Mac execution.',
+    executionNotice: (phone, connection, count) =>
+      `“${phone}” (${connection}) can send messages and answers to ${plural(count, 'shared bot')} as if you sent them on this Mac. Bots can run commands, read and write files, go online, delegate to other bots and use the models configured here. Charges may apply. Accepted tasks may continue after revocation. Only grant this to a trusted phone.`,
+    confirmExecution: 'Enable',
+    executionChanged:
+      'Mac execution is off. Check the shared bots, send access and previously approved main model, then confirm again.',
     stopReply: 'Stop replies',
     stopTask: 'Stop tasks',
     noModel: 'Select a main model before enabling messages or tasks. Pair again after changing providers.',
@@ -105,7 +118,7 @@ export const devices: Strings['devices'] = {
     team: 'Delegate and share results between approved bots',
     access: 'Reduce access',
     restrictHint:
-      'Uncheck to revoke immediately. Removing access to recent chat revokes all permissions. Pair again to add access.',
+      'Uncheck to revoke immediately. Removing access to recent chat revokes all permissions. Pair again to add permissions other than Mac execution.',
     reports: 'Create reports with handoff and core access',
     handoff: 'Accept text-only tasks from this phone',
     decide: 'Handle questions (answers also require send access)',

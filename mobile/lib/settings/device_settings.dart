@@ -119,6 +119,7 @@ class _Access extends StatelessWidget {
     final actions = {
       'read': s.readChat,
       'send': s.sendChat,
+      'execute': s.execution,
       'stopReply': s.stopReply,
       'stopTask': s.stopTask,
       'decide': s.decide,

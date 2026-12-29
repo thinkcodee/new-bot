@@ -20,12 +20,14 @@ class _DecisionState extends State<DecisionPage> {
   late final generation = link.generation;
   late final grant = link.session?.grant;
   late final recipient = link.session?.recipient;
+  late final desktop = link.can('execute');
   bool sending = false;
   bool get valid =>
       link.generation == generation &&
       link.can('read') &&
       link.session?.grant == grant &&
       link.session?.recipient == recipient &&
+      desktop == link.can('execute') &&
       link.session?.threads[widget.bot]?.questions.any(
             widget.question.matches,
           ) ==
@@ -69,7 +71,7 @@ class _DecisionState extends State<DecisionPage> {
             if (link.can('send') &&
                 link.can('decide') &&
                 recipient != null) ...[
-              Caption(recipient!),
+              Caption(desktop ? s.remoteExecution : recipient!),
               Section([
                 for (final choice in widget.question.answers)
                   CupertinoButton(

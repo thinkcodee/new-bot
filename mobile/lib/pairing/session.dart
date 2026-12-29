@@ -29,6 +29,13 @@ extension SessionAccess on Session {
     final can = permissions.contains;
     if (!can('read') || !threads.containsKey(action['botId'])) return false;
     if (action.containsKey('text') && recipient == null) return false;
+    if (action.containsKey('desktop') &&
+        (!can('execute') ||
+            action['desktop'] != true ||
+            action.containsKey('useDuty') ||
+            (action['kind'] != 'send' && action['kind'] != 'answer'))) {
+      return false;
+    }
     return switch (action['kind']) {
       'send' =>
         can('send') &&
@@ -99,6 +106,7 @@ const _permissions = {
   ..._extra,
   'read',
   'send',
+  'execute',
   'stopReply',
   'stopTask',
   'decide',
@@ -114,7 +122,7 @@ const _statuses = {
 };
 
 Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
-  final work = const {4, 5, 6}.contains(data['protocol']);
+  final work = const {4, 5, 6, 7}.contains(data['protocol']);
   final modern = data['protocol'] == 3 || work;
   if (modern != data.containsKey('recipient')) throw _invalid;
   final recipient = data['recipient'] == null
@@ -136,6 +144,10 @@ Session decodeSession(Map<String, dynamic> data, Iterable<String> bots) {
   }
   if (!work && permissions.any(_extra.contains)) throw _invalid;
   if (permissions.contains('handoff') && !modern) throw _invalid;
+  if (permissions.contains('execute') &&
+      (data['protocol'] != 7 || !permissions.contains('send'))) {
+    throw _invalid;
+  }
   if (permissions.isNotEmpty && !permissions.contains('read')) throw _invalid;
   final threads = <String, SharedThread>{};
   for (final item in _list(data['threads'], 8)) {

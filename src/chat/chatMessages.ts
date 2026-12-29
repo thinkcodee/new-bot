@@ -95,6 +95,8 @@ export const GAP_MS = 20 * 60_000 // a time divider appears after this much sile
 /** Transcript entries → messages, with time dividers between bursts. */
 function transcriptMessages(entries: Entry[], bot: Bot, bots: Bot[], now: number): Message[] {
   let last = 0
+  let hasMobileNotice = false
+  const mobileNotice = (): Message => ({ kind: 'note', text: strings().chat.messages.mobileChat })
   const lastEntry = entries.at(-1)
   const asks = askMessages(entries, bot, bots, now)
   return entries.flatMap((e, index): Message[] => {
@@ -161,6 +163,7 @@ function transcriptMessages(entries: Entry[], bot: Bot, bots: Bot[], now: number
       }
       case 'unsent':
       case 'user':
+        hasMobileNotice = e.kind === 'user' && e.isMobileChat === true
         return [
           ...divider,
           {
@@ -172,12 +175,16 @@ function transcriptMessages(entries: Entry[], bot: Bot, bots: Bot[], now: number
             attachments: e.attachments,
             sentBy: e.miniApp?.isSentByApp ? e.miniApp.name : undefined,
           },
+          ...(hasMobileNotice ? [mobileNotice()] : []),
           ...(e.kind === 'unsent' ? [{ kind: 'note' as const, text: strings().chat.messages.unsent }] : []),
         ]
       case 'bot': {
         const suggestions = e === lastEntry ? e.suggestions : undefined
+        const needsNotice = e.isMobileChat && !hasMobileNotice
+        hasMobileNotice = false
         return [
           ...divider,
+          ...(needsNotice ? [mobileNotice()] : []),
           {
             kind: 'bot',
             text: e.text,

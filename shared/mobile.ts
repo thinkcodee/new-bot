@@ -49,7 +49,7 @@ export const MobileFrame = z.discriminatedUnion('kind', [
   z
     .strictObject({
       kind: z.literal('session'),
-      protocol: z.literal([2, 3, 4, 5, 6]),
+      protocol: z.literal([2, 3, 4, 5, 6, 7]),
       groups: z.array(MobileGroup).max(MAX_MOBILE_BOTS).optional(),
       seq: z.int().nonnegative(),
       grant: z.uuid(),
@@ -62,7 +62,8 @@ export const MobileFrame = z.discriminatedUnion('kind', [
     .refine(({ bots, threads, permissions, protocol, recipient, batch, groups }) => {
       if (protocol >= 5 !== Boolean(batch)) return false
       if (protocol === 6 && !permissions.includes('history')) return false
-      if ((protocol === 6 && batch?.offset === 0) !== Boolean(groups)) return false
+      if (protocol < 7 && permissions.includes('execute')) return false
+      if ((protocol >= 6 && permissions.includes('history') && batch?.offset === 0) !== Boolean(groups)) return false
       if (groups) {
         const listed = groups.flatMap((group) => group.ids)
         const ids = new Set(listed)
@@ -107,7 +108,11 @@ export const MobileBotIds = z
   .min(1)
   .max(MAX_MOBILE_BOTS)
   .refine((ids) => new Set(ids).size === ids.length)
-export const MobileApproval = z.strictObject({ code: Code, botIds: MobileBotIds, permissions: Permissions.optional() })
+export const MobileApproval = z.strictObject({
+  code: Code,
+  botIds: MobileBotIds,
+  permissions: Permissions.refine((values) => !values.includes('execute')).optional(),
+})
 const Access = z.strictObject({
   id: z.uuid(),
   botIds: MobileBotIds,
@@ -165,6 +170,7 @@ export interface MobileBridge {
   setEnabled: (isOn: boolean) => Promise<void>
   invite: () => Promise<void>
   inviteRemote: (phoneId: string) => Promise<void>
+  grantExecution: (id: string, botIds: string[]) => Promise<void>
   grantRemotePermissions: (id: string, permissions: Permissions) => Promise<void>
   setRemoteEnabled: (id: string, isOn: boolean) => Promise<void>
   cancel: () => Promise<void>

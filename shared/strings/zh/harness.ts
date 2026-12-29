@@ -18,6 +18,10 @@ export const harness = {
   },
   chat: {
     attachment: '（附件）',
+    mobileEmpty: '电脑已收到消息，模型没有返回文字。本轮未启动任务。需要执行操作时，请在电脑端发送。',
+    mobileExecutionError: '电脑已收到消息，回复中断。请先核对电脑端的任务和聊天记录，再决定是否重试。',
+    mobileReceipt:
+      '这条手机消息没有创建任务。回复中的编号不能作为任务回执。请在电脑端「近况」核实已有任务，需要执行时在电脑端发送。',
     stopRequested: (title: string) => `已向「${title}」发出停止请求，聊天回复仍在排队。`,
     updateRecorded: (title: string) => `「${title}」已记录新要求，等待任务读取。聊天回复仍在排队。`,
     traceTitle: '聊天',

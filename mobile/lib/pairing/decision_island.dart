@@ -387,6 +387,15 @@ class _DecisionIslandState extends State<DecisionIsland> {
                         ),
                       ],
                     ),
+                    if (current != null &&
+                        source.canAnswer &&
+                        link?.can('execute') == true)
+                      Text(
+                        strings.remoteExecution,
+                        style: Font.preview.copyWith(
+                          color: Palette.islandDetail,
+                        ),
+                      ),
                     if (browsing) ...[
                       for (final question in queue)
                         CupertinoButton(

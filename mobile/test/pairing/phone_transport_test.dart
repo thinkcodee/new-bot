@@ -262,8 +262,39 @@ void main() {
     expect(snapshot.session?.threads.keys, snapshot.bots.keys);
     expect(snapshot.profiles.keys, snapshot.bots.keys);
     expect(await watch([first]).isEmpty, isTrue);
-    expect(request['versions'], [6, 5, 4, 3, 2, 1]);
+    expect(request['versions'], [7, 6, 5, 4, 3, 2, 1]);
   });
+
+  test(
+    'Protocol 7 allows computer execution without sharing history or groups',
+    () async {
+      final frame = {
+        ...batch(0, const []),
+        'protocol': 7,
+        'batch': {'offset': 0, 'total': 0},
+        'permissions': ['read', 'send', 'execute'],
+        'recipient': 'example.org',
+      };
+      final snapshot = await watch([frame]).single;
+      if (snapshot is! Snapshot) fail('Expected a complete session');
+      expect(snapshot.groups, isEmpty);
+      expect(snapshot.session?.permissions, contains('execute'));
+      for (final invalid in [
+        {...frame, 'protocol': 5},
+        {...frame, 'groups': <Object>[]},
+        {
+          ...frame,
+          'permissions': ['read', 'execute'],
+        },
+        {
+          ...frame,
+          'permissions': ['read', 'history', 'send', 'execute'],
+        },
+      ]) {
+        expect(() => parseFrame(invalid), throwsFormatException);
+      }
+    },
+  );
 
   test(
     'Group order spans batches and a foreign bot or mixed protocol is rejected',
@@ -288,6 +319,17 @@ void main() {
       if (snapshot is! Snapshot) fail('Expected snapshot');
       expect(snapshot.groups.first.ids, ['bot8', 'bot0']);
       expect(snapshot.groups.last.name, 'Team');
+      final desktop = await watch([
+        for (final frame in [grouped, end])
+          {
+            ...frame,
+            'protocol': 7,
+            'permissions': ['read', 'history', 'send', 'execute'],
+          },
+      ]).single;
+      if (desktop is! Snapshot) fail('Expected grouped computer session');
+      expect(desktop.groups.first.ids, snapshot.groups.first.ids);
+      expect(desktop.session?.permissions, contains('execute'));
       for (final frame in [
         last,
         {

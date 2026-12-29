@@ -195,13 +195,17 @@ Future<void> askAbout(
 ) async {
   final s = Strings.of(context);
   final recipient = link.session?.recipient;
+  final desktop = link.can('execute');
   bool allowed() =>
-      valid() && link.can('send') && link.session?.recipient == recipient;
+      valid() &&
+      link.can('send') &&
+      link.session?.recipient == recipient &&
+      link.can('execute') == desktop;
   final message = await revise(
     context,
     s.askExecutor,
     '',
-    help: '${s.askHelp}\n$recipient\n#$id',
+    help: '${s.askHelp}\n${desktop ? s.remoteExecution : recipient}\n#$id',
     action: s.generate,
     guard: link,
     valid: allowed,

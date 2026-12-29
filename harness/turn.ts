@@ -30,6 +30,7 @@ interface TurnOptions {
   system: string
   messages: ModelMessage[]
   tools: ToolSet
+  mobileChatReply?: (text: string, delta?: string) => string
   steering?: Experimental_Steering
   requiredAsk?: {
     reminder: string
@@ -67,7 +68,7 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
   let requestId: string | undefined
   const hasBot = () => Boolean(store.get().bots[options.botId])
   const flush = () => {
-    const text = streamed.trim()
+    const text = (options.mobileChatReply?.(streamed) ?? streamed).trim()
     streamed = ''
     onStreaming('')
     if (!text || !hasBot()) return
@@ -77,6 +78,7 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
       kind: 'bot',
       text,
       model,
+      ...(options.mobileChatReply && { isMobileChat: true as const }),
       ...(fallbackFrom ? { fallbackFrom } : {}),
       ...(requestId ? { requestId } : {}),
     })
@@ -149,7 +151,7 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
         case 'text-delta':
           if (options.requiredAsk) break
           if (!streamed) onActivity({ kind: 'typing' })
-          streamed += part.text
+          streamed = options.mobileChatReply?.(streamed, part.text) ?? streamed + part.text
           onStreaming(streamed)
           break
         case 'text-end':

@@ -50,7 +50,8 @@ class _RemoteChatState extends State<RemoteChat> {
 
   Message? quote;
   int? citationGeneration;
-  bool failed = false, historical = false;
+  String? failure;
+  bool historical = false;
   void _cite(int seq, String text) => setState(() {
     historical = true;
     citationGeneration = link.generation;
@@ -65,13 +66,21 @@ class _RemoteChatState extends State<RemoteChat> {
   });
   Future<void> _more() async {
     final strings = Strings.of(context);
-    final choice = await choose(context, [
-      if (can('history')) strings.searchChat,
-      if (canReport(link)) strings.report,
-      if (canReport(link) && link.can('team') && link.names.length > 1)
-        strings.team,
-      strings.panel,
-    ], title: can('send') ? link.session?.recipient : null);
+    final choice = await choose(
+      context,
+      [
+        if (can('history')) strings.searchChat,
+        if (canReport(link)) strings.report,
+        if (canReport(link) && link.can('team') && link.names.length > 1)
+          strings.team,
+        strings.panel,
+      ],
+      title: can('execute')
+          ? strings.execution
+          : can('send')
+          ? link.session?.recipient
+          : null,
+    );
     if (!mounted || choice == null || !link.names.containsKey(id)) return;
     if (choice == strings.team) {
       final names = {
@@ -100,12 +109,18 @@ class _RemoteChatState extends State<RemoteChat> {
       await operation();
       if (mounted) {
         setState(() {
-          failed = false;
+          failure = null;
           quote = null;
         });
       }
-    } on Exception {
-      if (mounted) setState(() => failed = true);
+    } on Exception catch (error) {
+      if (!mounted) return;
+      final strings = Strings.of(context);
+      setState(
+        () => failure = error is MessageChanged
+            ? strings.remoteChanged
+            : strings.remoteFailure,
+      );
     }
   }
 
@@ -123,6 +138,12 @@ class _RemoteChatState extends State<RemoteChat> {
       listenable: link,
       builder: (context, child) {
         final data = link.session?.threads[id];
+        final desktop = can('execute');
+        final generation = link.generation;
+        bool current() =>
+            generation == link.generation &&
+            desktop == can('execute') &&
+            can('send');
         final citation = citationGeneration == link.generation ? quote : null;
         final messages = data?.messages ?? const <Message>[];
         final selected =
@@ -294,12 +315,13 @@ class _RemoteChatState extends State<RemoteChat> {
                                   ),
                                   child: Text(strings.loadEarlier),
                                 ),
-                              Text(
-                                can("core")
-                                    ? strings.workPermission
-                                    : strings.remoteHelp,
-                                style: Font.preview,
-                              ),
+                              if (!desktop)
+                                Text(
+                                  can("core")
+                                      ? strings.workPermission
+                                      : strings.remoteHelp,
+                                  style: Font.preview,
+                                ),
                             ],
                           ),
                   ),
@@ -356,14 +378,19 @@ class _RemoteChatState extends State<RemoteChat> {
                             semanticLabel: strings.moreActions,
                           ),
                         ),
-                        status: failed ? strings.remoteFailure : null,
+                        status:
+                            failure ??
+                            (desktop
+                                ? strings.remoteExecution
+                                : strings.remoteTextOnly),
                         thread: thread,
                         botName: widget.bot.name,
                         onChanged: (text) {
                           try {
                             link.edit(id, text);
+                            if (failure != null) setState(() => failure = null);
                           } on Exception {
-                            setState(() => failed = true);
+                            setState(() => failure = strings.remoteFailure);
                           }
                         },
                         actions: [
@@ -374,6 +401,8 @@ class _RemoteChatState extends State<RemoteChat> {
                                 : data.reply != null && selected == null
                                 ? () => _perform(() async {
                                     final draft = thread.draft;
+                                    bool valid() =>
+                                        current() && thread.draft == draft;
                                     if (link.queued(id).isNotEmpty &&
                                         !link.waiting(id)) {
                                       throw Problem.busy;
@@ -382,22 +411,28 @@ class _RemoteChatState extends State<RemoteChat> {
                                           context,
                                           strings.queueDraft,
                                           [
-                                            link.session?.recipient ?? '',
+                                            if (desktop)
+                                              strings.remoteExecution
+                                            else
+                                              link.session?.recipient ?? '',
                                             draft,
                                           ].join('\n'),
+                                          guard: link,
+                                          valid: valid,
                                         ) &&
                                         mounted &&
-                                        thread.draft == draft) {
+                                        valid()) {
                                       link.enqueue(id);
                                     }
                                   })
-                                : () => _perform(
-                                    () => _send(
+                                : () => _perform(() {
+                                    if (!current()) throw MessageChanged();
+                                    return _send(
                                       quote: selected?.sequence,
                                       historical:
                                           selected != null && historical,
-                                    ),
-                                  ),
+                                    );
+                                  }),
                             child: Icon(
                               CupertinoIcons.arrow_up_circle_fill,
                               size: 32,
@@ -407,12 +442,12 @@ class _RemoteChatState extends State<RemoteChat> {
                         ],
                       ),
                     )
-                  else if (data != null || failed)
+                  else if (data != null || failure != null)
                     ConstrainedBox(
                       constraints: DraftField.constraintsFor(constraints),
                       child: SingleChildScrollView(
                         child: Text(
-                          failed ? strings.remoteFailure : strings.remoteRead,
+                          failure ?? strings.remoteRead,
                           style: Font.preview,
                         ),
                       ),

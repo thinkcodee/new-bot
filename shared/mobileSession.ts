@@ -26,8 +26,9 @@ export const MobilePage = z.strictObject({
 })
 export type MobilePage = z.infer<typeof MobilePage>
 export const Permissions = z
-  .array(z.enum(['read', 'send', 'stopReply', 'stopTask', 'decide', 'handoff', ...extraPermissions]))
+  .array(z.enum(['read', 'send', 'stopReply', 'stopTask', 'decide', 'handoff', 'execute', ...extraPermissions]))
   .refine((values) => new Set(values).size === values.length && (!values.length || values.includes('read')))
+  .refine((values) => !values.includes('execute') || values.includes('send'))
 export type Permissions = z.infer<typeof Permissions>
 export const ReportWork = z.strictObject({
   files: z.array(DocumentId).max(4),
@@ -83,16 +84,19 @@ export const MobileAction = z.discriminatedUnion('kind', [
     work: ReportWork.optional(),
   }),
   z.strictObject({ kind: z.literal('lookup'), botId: BotId, operation: Operation }),
-  z.strictObject({
-    kind: z.literal('send'),
-    botId: BotId,
-    operation: Operation,
-    text: Text,
-    quote: Sequence.optional(),
-    taskQuote: Ref.optional(),
-    historical: z.literal(true).optional(),
-    useDuty: z.literal(true).optional(),
-  }),
+  z
+    .strictObject({
+      kind: z.literal('send'),
+      botId: BotId,
+      operation: Operation,
+      text: Text,
+      quote: Sequence.optional(),
+      taskQuote: Ref.optional(),
+      historical: z.literal(true).optional(),
+      useDuty: z.literal(true).optional(),
+      desktop: z.literal(true).optional(),
+    })
+    .refine((request) => !(request.desktop && request.useDuty)),
   z.strictObject({ kind: z.literal('stopReply'), botId: BotId, runId: Ref }),
   z.strictObject({ kind: z.literal('stopTask'), botId: BotId, taskId: Ref }),
   z.strictObject({ kind: z.literal('restore'), botId: BotId, seq: Sequence, at: Sequence }),
@@ -100,6 +104,7 @@ export const MobileAction = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('answer'),
     free: z.literal(true).optional(),
+    desktop: z.literal(true).optional(),
     botId: BotId,
     operation: Operation,
     seq: Sequence,

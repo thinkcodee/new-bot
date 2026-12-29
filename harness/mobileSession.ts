@@ -9,13 +9,26 @@ import type { MobileAction, MobileGroup, SharedThread } from '../shared/mobileSe
 import type { Limits } from '../shared/limits'
 import { newId } from '../shared/newId'
 import { strings } from '../shared/strings'
+import { quotePreview } from './chatTranscript'
 import { runTurn } from './turn'
+import { mobileChat } from './mobileChat'
+import { entryText } from './transcriptText'
 import { describeError, NoKeyError } from './describeError'
-import type { RunModel } from './runModel'
+import { type ModelChoices, type ModelObject, type RunModel, runModel } from './runModel'
 import type { Store } from './store'
 import type { TaskRunner } from './tasks'
-
+import { prepareTaskControl, type TaskControl } from './taskControl'
 import type { SearchConfig } from './webSearch'
+
+export interface DesktopTurn {
+  botId: string
+  runId: string
+  main: ModelObject
+  read: Entry[]
+  control?: TaskControl
+  phone?: { taskContext: string; onEntry: (entry: Entry) => void }
+}
+
 interface Options {
   searchConfig: () => SearchConfig | null
   recipient?: () => string | undefined
@@ -23,12 +36,14 @@ interface Options {
   isOkrOn: () => boolean
   store: Store
   emit: (event: HarnessEvent) => void
-  getModel: () => RunModel | null
+  getModel: () => ModelObject | null
+  models: ModelChoices
+  desktopReply: (turn: DesktopTurn) => Promise<{ isStopped: boolean }>
   cancelReview: (botId: string) => void
   tasks: TaskRunner
   limits: () => Limits
   busy: (id: string) => boolean
-  running: (id: string) => { runId: string; stop: AbortController } | undefined
+  running: (id: string) => { runId: string; stop: AbortController; text: string } | undefined
   schedule: (id: string, turn: Promise<void>) => void
 }
 
@@ -40,6 +55,8 @@ export function createMobileSession({
   store,
   emit,
   getModel,
+  models,
+  desktopReply,
   cancelReview,
   tasks,
   limits,
@@ -79,24 +96,14 @@ export function createMobileSession({
     levels.set(id, { key, level })
     return { shape: bot.shape, color: bot.color, level }
   }
-  function thread(id: string, grant?: string, bot?: Bot): SharedThread {
-    const reply = replies.get(id) ?? running(id)
-    const last = store.lastSeq(id)
-    const entries = store.range(id, Math.max(1, last - 60))
-    const messages = entries
-      .flatMap((entry) =>
-        entry.kind === 'bot' || entry.kind === 'user'
-          ? [
-              {
-                seq: entry.seq,
-                text: excerpt(entry.text || strings().harness.chat.attachment),
-                isUser: entry.kind === 'user',
-              },
-            ]
-          : [],
-      )
+  function recentMessages(id: string, last = store.lastSeq(id)) {
+    return store
+      .range(id, Math.max(1, last - 60))
+      .filter((entry) => entry.kind === 'bot' || entry.kind === 'user')
       .slice(-16)
-    const questions = store
+  }
+  function questionsOf(id: string) {
+    return store
       .decisions(id)
       .flatMap(({ ask, seq, at }) =>
         ask.kind === 'question' &&
@@ -106,6 +113,15 @@ export function createMobileSession({
           : [],
       )
       .slice(0, 6)
+  }
+  function thread(id: string, grant?: string, bot?: Bot): SharedThread {
+    const reply = replies.get(id) ?? running(id)
+    const last = store.lastSeq(id)
+    const messages = recentMessages(id, last).map((entry) => ({
+      seq: entry.seq,
+      text: excerpt(entry.text || strings().harness.chat.attachment),
+      isUser: entry.kind === 'user',
+    }))
     const progress = store
       .tasksOf(id, 6)
       .filter((task) => task.requestedBy === id)
@@ -115,9 +131,9 @@ export function createMobileSession({
       id,
       messages,
       ...(bot && { profile: profileOf(bot, last) }),
-      questions,
+      questions: questionsOf(id),
       tasks: progress,
-      reply: reply ? { id: reply.runId, text: excerpt(replies.get(id)?.text ?? '') } : null,
+      reply: reply ? { id: reply.runId, text: excerpt(reply.text) } : null,
     }
   }
   function question(request: Extract<MobileAction, { seq: number }>) {
@@ -224,31 +240,66 @@ export function createMobileSession({
           quote = { seq: previous.seq, text: previous.text }
         }
         const runId = newId('run')
-        const entries: Entry[] = []
-        store.mobile.accept(grant, request, runId, () =>
-          entries.push(store.append(botId, { kind: 'user', text: request.text, quote })),
-        )
+        const { entry, control } = store.mobile.accept(grant, request, runId, () => {
+          const user = { kind: 'user', text: request.text } as const
+          if (!request.desktop)
+            return { entry: store.append(botId, { ...user, quote, isMobileChat: true }), control: undefined }
+          if (quote)
+            return {
+              entry: store.append(botId, { ...user, quote: quotePreview(quote.seq, quote.text) }),
+              control: undefined,
+            }
+          if (taskContext) return { entry: store.append(botId, user), control: undefined }
+          const { input, control, apply } = prepareTaskControl(botId, user, undefined, store, tasks)
+          if (!input) throw rejected()
+          const entry = store.append(botId, input)
+          apply?.()
+          return { entry, control }
+        })
         cancelReview(botId)
+        emit({ kind: 'entry', botId, entry })
+        if (request.desktop) {
+          schedule(botId, reportExecution({ botId, runId, main, read: [entry], control }, taskContext))
+          return accepted(runId)
+        }
         const active = { runId, stop: new AbortController(), text: '' }
         replies.set(botId, active)
         schedule(
           botId,
           respond(
             botId,
-            main,
+            runModel(main, undefined, models),
             active,
             quote,
             request.kind === 'send' && request.useDuty ? panel.duty(botId) : '',
             taskContext,
           ),
         )
-        emit({ kind: 'entry', botId, entry: entries[0] })
         emit({ kind: 'busy', botId, busy: true, runId })
         return accepted(runId)
       }
       default:
         return request satisfies never
     }
+  }
+  async function reportExecution(turn: DesktopTurn, taskContext: string) {
+    const { botId } = turn
+    let hasOutput = false
+    const onEntry = (entry: Entry) => {
+      if (entry.kind === 'bot') hasOutput = true
+      if (entry.kind !== 'tool' || hasOutput) return
+      if (entry.name === 'start_task') hasOutput = true
+      if (entry.name === 'ask_user') hasOutput = questionsOf(botId).some((item) => item.seq === entry.seq)
+    }
+    try {
+      const result = await desktopReply({ ...turn, phone: { taskContext, onEntry } })
+      if (result.isStopped) return
+    } catch (error) {
+      emit({ kind: 'error', botId, ...describeError(error) })
+    }
+    if (hasOutput || !store.get().bots[botId]) return
+    const entry = store.append(botId, { kind: 'bot', text: strings().harness.chat.mobileExecutionError })
+    emit({ kind: 'entry', botId, entry })
   }
   async function respond(
     botId: string,
@@ -259,10 +310,18 @@ export function createMobileSession({
     taskContext = '',
   ) {
     const { runId, stop } = active
+    let hasReply = false
+    const onEntry = (entry: Entry) => {
+      if (entry.kind === 'bot') hasReply = true
+      emit({ kind: 'entry', botId, entry })
+    }
+    const onError = (error: unknown) => {
+      if (!stop.signal.aborted) emit({ kind: 'error', botId, ...describeError(error) })
+    }
     try {
-      const messages = thread(botId).messages.map((item) => ({
-        role: item.isUser ? ('user' as const) : ('assistant' as const),
-        content: item.text,
+      const messages = recentMessages(botId).map((entry) => ({
+        role: entry.kind === 'user' ? ('user' as const) : ('assistant' as const),
+        content: excerpt((entry.kind === 'bot' ? entryText(entry) : entry.text) || strings().harness.chat.attachment),
       }))
       const last = messages.at(-1)
       if (last && last.role === 'user') {
@@ -275,22 +334,22 @@ export function createMobileSession({
         transcriptId: botId,
         runId,
         model,
-        system: '你正在回复手机上的纯文字对话。不能执行操作。' + duty,
-        messages,
-        tools: {},
-        maxSteps: 1,
+        ...mobileChat(messages, duty),
         silenceSeconds: limits().modelSilenceSeconds,
         stopSignal: stop.signal,
         onStreaming: (text) => {
           active.text = text
           emit({ kind: 'streaming', botId, text })
         },
-        onEntry: (entry) => emit({ kind: 'entry', botId, entry }),
+        onEntry,
         trace: { title: strings().harness.chat.traceTitle, inputs: [], compaction: null },
         onTrace: (trace) => emit({ kind: 'trace', botId, trace }),
-      })
+      }).catch(onError)
+      if (!hasReply && !stop.signal.aborted && store.get().bots[botId]) {
+        onEntry(store.append(botId, { kind: 'bot', text: strings().harness.chat.mobileEmpty, isMobileChat: true }))
+      }
     } catch (error) {
-      if (!stop.signal.aborted) emit({ kind: 'error', botId, ...describeError(error) })
+      onError(error)
     } finally {
       replies.delete(botId)
       emit({ kind: 'busy', botId, busy: false, runId })

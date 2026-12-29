@@ -21,13 +21,13 @@ export function mobileReceipts(db: DatabaseSync, transaction: <Result>(write: ()
     if (receipt.digest !== digest(request)) throw new Error(strings().devices.mobile.mismatch)
     return receipt.ref
   }
-  function accept(grant: string, request: Request, ref: string, write: () => void) {
-    transaction(() => {
+  function accept<Result>(grant: string, request: Request, ref: string, write: () => Result) {
+    return transaction(() => {
       db.prepare('insert into kv(key,value) values(?,?)').run(
         key(grant, request.operation),
         JSON.stringify({ digest: digest(request), ref }),
       )
-      write()
+      return write()
     })
   }
   return { find, accept, lookup }

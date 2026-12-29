@@ -1,5 +1,7 @@
 part of 'computer_link.dart';
 
+class MessageChanged implements Exception {}
+
 extension ComputerMessages on ComputerLink {
   Thread openChat(Bot bot) {
     final thread = _computer!.thread(bot)..open();
@@ -118,16 +120,34 @@ extension ComputerMessages on ComputerLink {
       'taskQuote': ?taskQuote,
       if (historical) 'historical': true,
       if (free) 'free': true,
-      if (question == null && can('core')) 'useDuty': true,
+      if (can('execute'))
+        'desktop': true
+      else if (question == null && can('core'))
+        'useDuty': true,
       if (question != null) ...{'seq': question.seq, 'at': question.at},
     };
+    if (session?.allows(action) != true) throw Problem.denied;
+    final request = jsonEncode(action);
+    var key = question != null
+        ? '$id/answer'
+        : taskQuote != null
+        ? '$id/task'
+        : id;
+    for (final saved in database.pendingMessages(identity, id, key)) {
+      if (saved.request == request && saved.delivery == delivery) {
+        key = saved.key;
+        continue;
+      }
+      final previous = jsonDecode(saved.request);
+      if (previous is Map<String, dynamic> &&
+          previous['text'] == text &&
+          previous['seq'] == action['seq'] &&
+          (previous['desktop'] == true || can('execute'))) {
+        throw MessageChanged();
+      }
+    }
     final nextOperation = operationId();
-    final operation = database.operation(
-      delivery,
-      id,
-      jsonEncode(action),
-      nextOperation,
-    );
+    final operation = database.operation(delivery, key, request, nextOperation);
     final alreadyVisible =
         operation != nextOperation &&
         thread.history.any((row) => row.isUser && row.text == text);
@@ -157,7 +177,7 @@ extension ComputerMessages on ComputerLink {
     }
     final clear = fromQueue || _sendingDraft == id;
     if (_sendingDraft == id) _sendingDraft = null;
-    database.received(delivery, id, operation, clear ? text : null);
+    database.received(delivery, key, operation, clear ? text : null);
     if (question != null) database.markGuide('decide');
     _changed();
   }

@@ -83,6 +83,7 @@ function registerIpc(home: string, dataDir: string, store: Store, previousLibrar
           mobileInvite: mobile.invite,
           mobileInviteRemote: mobile.inviteRemote,
           mobileGrantRemotePermissions: mobile.grantRemotePermissions,
+          mobileGrantExecution: mobile.grantExecution,
           mobileRemoteEnabled: mobile.setRemoteEnabled,
           mobileCancel: mobile.cancel,
           mobileAnswer: mobile.answer,

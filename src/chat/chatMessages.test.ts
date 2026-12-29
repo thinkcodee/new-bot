@@ -33,6 +33,19 @@ it('inserts time dividers after 20 minutes of silence and labels delegated reque
   ])
 })
 
+it('marks phone chat as text only during streaming and after reload even if the original question is gone', () => {
+  const question = { ...stamp(1, now), kind: 'user', text: '处理一下', isMobileChat: true } as const
+  const reply = { ...stamp(2, now), kind: 'bot', text: '已启动任务', isMobileChat: true } as const
+  const note = { kind: 'note', text: '手机文字对话 · 本轮未启动任务或调用工具' }
+  for (const entries of [[question], [question, reply], [reply]]) {
+    const isStreaming = !entries.includes(reply)
+    const messages = chatMessages({ entries, isStreaming, queued: [] }, MAIN_BOT, [MAIN_BOT], now)
+    expect(messages.at(-2)).toEqual(note)
+    expect(messages.at(-1)?.kind).toBe(isStreaming ? 'streaming' : 'bot')
+    expect(messages.filter((message) => message.kind === 'note' && message.text === note.text)).toHaveLength(1)
+  }
+})
+
 it('shows a task result as a one-line note, before the reply that reports it', () => {
   const entries = [
     {

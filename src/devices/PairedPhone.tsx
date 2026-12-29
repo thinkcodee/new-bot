@@ -51,6 +51,7 @@ export function PairedPhone({ phone, bots, bridge, isOn, canInvite, onSetup }: P
             <p className="mt-0.5 text-xs text-soft">
               {phone.remote && <span>{words.localGrant} · </span>}
               {words.grant(shared.length, permissions.length)}
+              {permissions.includes('execute') && ' · ' + words.executionOn}
             </p>
           </div>
         </div>
@@ -71,7 +72,10 @@ export function PairedPhone({ phone, bots, bridge, isOn, canInvite, onSetup }: P
       <Collapsible isOpen={isOpen}>
         <PhoneAccess
           bots={shared}
+          phone={phone.phone}
+          botIds={phone.botIds}
           permissions={permissions}
+          onGrantExecution={(ids) => run(bridge.grantExecution(phone.id, ids))}
           onRestrict={(next) => run(bridge.restrict(phone.id, next))}
         />
         {phone.remote && <p className="mt-2 text-xs text-soft">{words.remoteLimit}</p>}
@@ -156,7 +160,8 @@ function RemoteAccess({
   const [failure, setFailure] = useState<string | null>(null)
   const shared = sharedBots(bots, remote.botIds)
   const permissions = remote.permissions ?? []
-  const canGrant = localPermissions.some((item) => !permissions.includes(item))
+  const ordinary = localPermissions.filter((item) => item !== 'execute')
+  const canGrant = ordinary.some((item) => !permissions.includes(item))
   const canRetry = isOn && remote.isEnabled && !remote.isAvailable
   const state = !isOn
     ? words.remoteOff
@@ -181,7 +186,10 @@ function RemoteAccess({
         </h4>
         <span className="text-xs text-soft">{state}</span>
       </div>
-      <p className="mt-1 text-sm text-soft">{words.grant(shared.length, permissions.length)}</p>
+      <p className="mt-1 text-sm text-soft">
+        {words.grant(shared.length, permissions.length)}
+        {permissions.includes('execute') && ' · ' + words.executionOn}
+      </p>
       {isOn && remote.isEnabled && remote.isAvailable && !remote.isOnline && (
         <p className="mt-1 text-xs text-soft">{words.remoteTest}</p>
       )}
@@ -204,7 +212,11 @@ function RemoteAccess({
         )}
         <PhoneAccess
           bots={shared}
+          phone={phone}
+          botIds={remote.botIds}
           permissions={permissions}
+          localPermissions={localPermissions}
+          onGrantExecution={(ids) => run(bridge.grantExecution(remote.id, ids))}
           onRestrict={(next) => run(bridge.restrict(remote.id, next))}
           onRemoveBot={(id) =>
             run(
@@ -236,9 +248,9 @@ function RemoteAccess({
         {confirm === 'grant' && canGrant && (
           <ConfirmDialog
             title={words.grantRemote}
-            body={words.grantNotice(phone, remote.botIds.length, localPermissions.length)}
+            body={words.grantNotice(phone, remote.botIds.length, ordinary.length)}
             confirmLabel={words.confirmGrant}
-            onConfirm={() => run(bridge.grantRemotePermissions(remote.id, localPermissions))}
+            onConfirm={() => run(bridge.grantRemotePermissions(remote.id, ordinary))}
             onClose={() => setConfirm(null)}
           />
         )}
@@ -258,15 +270,59 @@ function RemoteAccess({
 
 interface AccessProps {
   bots: MobileView['bots']
+  phone: string
+  botIds: string[]
   permissions: Permissions
+  localPermissions?: Permissions
+  onGrantExecution: (botIds: string[]) => void
   onRestrict: (permissions: Permissions) => void
   onRemoveBot?: (botId: string) => void
 }
 
-function PhoneAccess({ bots, permissions, onRestrict, onRemoveBot }: AccessProps) {
+function PhoneAccess({
+  bots,
+  phone,
+  botIds,
+  permissions,
+  localPermissions,
+  onGrantExecution,
+  onRestrict,
+  onRemoveBot,
+}: AccessProps) {
   const words = strings().devices.mobile
+  const [confirmedBots, setConfirmedBots] = useState<string[] | null>(null)
+  const hasExecution = permissions.includes('execute')
+  const canGrant = permissions.includes('send') && (!localPermissions || localPermissions.includes('execute'))
+  const title = localPermissions ? words.grantRemoteExecution : words.grantExecution
   return (
     <div className="mt-4 space-y-4 border-t border-line pt-4 text-sm">
+      {!hasExecution && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canGrant && <Button onClick={() => setConfirmedBots(botIds)}>{title}</Button>}
+          <p className="min-w-0 flex-1 basis-48 text-xs text-soft">
+            {canGrant
+              ? words.executionHint
+              : localPermissions && !localPermissions.includes('execute')
+                ? words.executionNeedsLocal
+                : words.executionNeedsSend}
+          </p>
+        </div>
+      )}
+      <AnimatePresence>
+        {confirmedBots && canGrant && !hasExecution && (
+          <ConfirmDialog
+            title={title}
+            body={words.executionNotice(
+              phone,
+              localPermissions ? words.tailscale : words.localGrant,
+              confirmedBots.length,
+            )}
+            confirmLabel={words.confirmExecution}
+            onConfirm={() => onGrantExecution(confirmedBots)}
+            onClose={() => setConfirmedBots(null)}
+          />
+        )}
+      </AnimatePresence>
       {onRemoveBot && <p className="text-xs text-soft">{words.remoteRestrict}</p>}
       {permissions.length > 0 && (
         <fieldset className="min-w-0">
@@ -279,10 +335,16 @@ function PhoneAccess({ bots, permissions, onRestrict, onRemoveBot }: AccessProps
                 className="mt-1 shrink-0 accent-accent focus-visible:ring-2 focus-visible:ring-accent"
                 checked
                 onChange={() =>
-                  onRestrict(permission === 'read' ? [] : permissions.filter((item) => item !== permission))
+                  onRestrict(
+                    permission === 'read'
+                      ? []
+                      : permissions.filter(
+                          (item) => item !== permission && !(permission === 'send' && item === 'execute'),
+                        ),
+                  )
                 }
               />
-              {words[permission]}
+              {permission === 'send' && hasExecution ? words.sendWithExecution : words[permission]}
             </label>
           ))}
         </fieldset>

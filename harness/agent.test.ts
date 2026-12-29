@@ -4430,6 +4430,325 @@ describe('phone sessions', () => {
     store.close()
   })
 
+  const desktop = { ...request, desktop: true } as const
+
+  it('runs an authorized phone instruction through the desktop bot and returns the real task result once', async () => {
+    const start = { name: 'start_task', input: { title: 'Review', brief: 'Write the review', botId: 'chief' } }
+    const chat = kimiModel([step(undefined, [start]), step(), step('Review complete')])
+    const finish = Promise.withResolvers<void>()
+    const task = new MockLanguageModelV4({
+      doStream: async () => {
+        if (task.doStreamCalls.length === 1)
+          return step(undefined, [{ name: 'write_file', input: { path: 'review.md', content: 'Reviewed' } }])
+        await finish.promise
+        return step('Report saved')
+      },
+    })
+    const { store, harness } = setup(task, undefined, NO_MCP, choicesOf({ 'kimi-k2': chat }))
+    harness.setCustomPrompt('chief', 'Desktop review instructions')
+    await harness.setBotModel('chief', 'chat', KIMI)
+    const submit = () => harness.mobile.act(phone, desktop)
+    const snapshot = () => harness.mobile.snapshot(phone).thread('chief')
+    const receipt = submit()
+    try {
+      expect(submit()).toEqual(receipt)
+      expect(() => harness.mobile.act(phone, request)).toThrow()
+      expect(store.lastEntry('chief')).toMatchObject({ kind: 'user', text: desktop.text })
+      expect(store.lastEntry('chief')).not.toHaveProperty('isMobileChat')
+      await vi.waitFor(() => expect(snapshot().tasks).toMatchObject([{ status: 'running', title: 'Review' }]))
+      expect(systemOf(chat, 0)).toContain('Desktop review instructions')
+      expect(chat.doStreamCalls[0].tools?.map((tool) => tool.name)).toContain('start_task')
+      await vi.waitFor(() => expect(task.doStreamCalls).toHaveLength(2))
+      await vi.waitFor(() => expect(snapshot().reply).toBeNull())
+      expect(snapshot().messages).toMatchObject([{ isUser: true, text: desktop.text }])
+      expect(fs.readFileSync(path.join(dir, 'library', 'review.md'), 'utf8')).toBe('Reviewed')
+    } finally {
+      finish.resolve()
+    }
+    await vi.waitFor(() => expect(snapshot().messages.at(-1)?.text).toBe('Review complete'))
+    const tasks = store.tasksOf('chief', 2)
+    expect(tasks).toMatchObject([{ status: 'done', requestedBy: 'chief' }])
+    expect(tasks[0]).not.toHaveProperty('mobileGrant')
+    expect(snapshot().tasks).toMatchObject([{ id: tasks[0].id, status: 'done', result: 'Report saved' }])
+    expect(store.toolEntries('chief', 'start_task')).toHaveLength(1)
+    store.close()
+    const reopened = setup(task)
+    expect(reopened.harness.mobile.act(phone, desktop)).toEqual(receipt)
+    expect(reopened.store.tasksOf('chief', 2)).toHaveLength(1)
+    expect(reopened.store.history('chief').filter((entry) => entry.kind === 'user')).toHaveLength(1)
+    reopened.store.close()
+  })
+
+  it('rolls back an authorized desktop message receipt if recording the user entry fails', () => {
+    const model = new MockLanguageModelV4({ doStream: [] })
+    const { store, harness } = setup(model, () => ({ runningTasks: 0 }))
+    const task = harness.mobile.act(phone, { ...request, kind: 'handoff', text: 'Review', operation: 'a'.repeat(32) })
+    if (task.kind !== 'accepted') throw new Error('Missing receipt')
+    vi.spyOn(store, 'append').mockImplementationOnce(() => {
+      throw new Error('write failed')
+    })
+    expect(() => harness.mobile.act(phone, { ...desktop, text: 'Stop Review' })).toThrow('write failed')
+    expect(store.mobile.lookup(phone, desktop.operation)).toBeUndefined()
+    expect(store.task(task.ref)?.status).toBe('waiting')
+    expect(
+      events.some((event) => event.kind === 'tasks' && event.tasks.some((task) => task.status === 'stopped')),
+    ).toBe(false)
+    expect(model.doStreamCalls).toHaveLength(0)
+    store.close()
+  })
+
+  it('uses the desktop quote preview for previously verified phone history and rejects deleted quotes', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('Done')] })
+    const { store, harness } = setup(model)
+    const old = store.append('chief', { kind: 'bot', text: 'A'.repeat(4000) })
+    for (let index = 0; index < 18; index++) store.append('chief', { kind: 'user', text: 'Hello' })
+    const quoted = { ...desktop, quote: old.seq }
+    expect(() => harness.mobile.act(phone, quoted)).toThrow()
+    harness.mobile.act(phone, { ...quoted, historical: true })
+    await vi.waitFor(() => expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: 'Done' }))
+    expect(store.history('chief').at(-2)).toMatchObject({ quote: { seq: old.seq, text: 'A'.repeat(200) } })
+    harness.deleteMessages('chief', [old.seq])
+    expect(() => harness.mobile.act(phone, { ...quoted, operation: 'a'.repeat(32), historical: true })).toThrow()
+    store.close()
+  })
+
+  it('honors an authorized phone stop command through the desktop task controls', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('Stopped')] })
+    const { store, harness } = setup(model)
+    store.saveTask({
+      id: 't1',
+      botId: 'chief',
+      requestedBy: 'chief',
+      title: 'Review',
+      status: 'waiting',
+      source: { kind: 'chat' },
+      createdAt: 1,
+      statusText: '',
+    })
+    const stop = { ...desktop, text: 'Stop Review' }
+    const receipt = harness.mobile.act(phone, stop)
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'user', text: stop.text, appliedToTask: 't1' })
+    expect(harness.mobile.snapshot(phone).thread('chief').tasks).toMatchObject([{ id: 't1', status: 'stopped' }])
+    expect(harness.mobile.act(phone, stop)).toEqual(receipt)
+    await vi.waitFor(() => expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: 'Stopped' }))
+    store.close()
+  })
+
+  it.each(['error', 'empty'])(
+    'tells the phone to check the desktop after a hidden tool and an %s reply without relaying provider details',
+    async (ending) => {
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          if (model.doStreamCalls.length === 1)
+            return step(undefined, [{ name: 'search_history', input: { query: 'note' } }])
+          if (ending === 'error') throw new Error('private failure')
+          return step()
+        },
+      })
+      const { store, harness } = setup(model)
+      harness.mobile.act(phone, desktop)
+      const snapshot = () => harness.mobile.snapshot(phone).thread('chief')
+      await vi.waitFor(() => expect(snapshot().reply).toBeNull())
+      expect(store.toolEntries('chief', 'search_history')).toHaveLength(1)
+      expect(snapshot().messages.at(-1)?.text).toBe(strings().harness.chat.mobileExecutionError)
+      expect(JSON.stringify(snapshot())).not.toContain('private failure')
+      expect(events.some((event) => event.kind === 'error')).toBe(ending === 'error')
+      store.close()
+    },
+  )
+
+  it('keeps a visible desktop question on the phone without a duplicate interruption notice', async () => {
+    const ask = { question: 'Continue?', answers: ['Yes', 'No'] }
+    const model = new MockLanguageModelV4({ doStream: [step(undefined, [{ name: 'ask_user', input: ask }]), step()] })
+    const { store, harness } = setup(model)
+    harness.mobile.act(phone, desktop)
+    const snapshot = () => harness.mobile.snapshot(phone).thread('chief')
+    await vi.waitFor(() => expect(snapshot().reply).toBeNull())
+    expect(snapshot().questions).toMatchObject([{ text: ask.question, answers: ask.answers }])
+    expect(snapshot().messages).toMatchObject([{ isUser: true, text: desktop.text }])
+    store.close()
+  })
+
+  it('runs an authorized answer against a pending desktop question and rejects any stale reuse', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('Done')] })
+    const { store, harness } = setup(model)
+    const ask = store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: 'Continue?', answers: ['Yes', 'No'] },
+    })
+    const answer = { ...desktop, kind: 'answer', seq: ask.seq, at: ask.at, text: 'Yes' } as const
+    expect(() => harness.mobile.act(phone, { ...answer, at: ask.at + 1 })).toThrow()
+    const receipt = harness.mobile.act(phone, answer)
+    await vi.waitFor(() => expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: 'Done' }))
+    expect(model.doStreamCalls[0].tools?.map((tool) => tool.name)).toContain('start_task')
+    expect(store.history('chief').find((entry) => entry.kind === 'user')).toMatchObject({
+      quote: { seq: ask.seq, text: 'Continue?' },
+    })
+    expect(harness.mobile.act(phone, answer)).toEqual(receipt)
+    expect(() => harness.mobile.act(phone, { ...answer, operation: 'b'.repeat(32) })).toThrow()
+    store.close()
+  })
+
+  it('preserves a phone task quote as reference material without rewriting the desktop instruction', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('Done')] })
+    const { store, harness } = setup(model)
+    store.saveTask({
+      id: 't1',
+      botId: 'chief',
+      requestedBy: 'chief',
+      title: 'Review',
+      status: 'done',
+      source: { kind: 'chat' },
+      createdAt: 1,
+      statusText: '',
+    })
+    store.append('t1', { kind: 'bot', text: 'Reference answer' })
+    expect(() => harness.mobile.act(phone, { ...desktop, botId: 'secretary', taskQuote: 't1' })).toThrow()
+    harness.mobile.act(phone, { ...desktop, taskQuote: 't1' })
+    await vi.waitFor(() => expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: 'Done' }))
+    expect(store.history('chief')[0]).toMatchObject({ kind: 'user', text: desktop.text })
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).toContain('Reference answer')
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).toContain('只作材料')
+    store.close()
+  })
+
+  it('streams an authorized desktop reply and lets the phone stop it by receipt without consuming a busy retry', async () => {
+    const model = new MockLanguageModelV4({ doStream: async ({ abortSignal }) => stalled(abortSignal, 'partial') })
+    const { store, harness } = setup(model)
+    const receipt = harness.mobile.act(phone, desktop)
+    if (receipt.kind !== 'accepted') throw new Error('Missing receipt')
+    const retry = { ...desktop, operation: 'b'.repeat(32) }
+    expect(() => harness.mobile.act(phone, retry)).toThrow()
+    expect(store.mobile.lookup(phone, retry.operation)).toBeUndefined()
+    const current = () => harness.mobile.snapshot(phone).thread('chief').reply
+    await vi.waitFor(() => expect(current()).toEqual({ id: receipt.ref, text: 'partial' }))
+    harness.mobile.act(phone, { kind: 'stopReply', botId: 'chief', runId: receipt.ref })
+    await vi.waitFor(() => expect(current()).toBeNull())
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: 'partial' })
+    expect(store.lastEntry('chief')).not.toHaveProperty('isMobileChat')
+    store.close()
+  })
+
+  it('rejects an invented task receipt in a phone reply before streaming or saving it', async () => {
+    const claim = '开出去了，任务号 `tma1bcdef1234`。'
+    const model = new MockLanguageModelV4({ doStream: [step(claim), step('OK')] })
+    const { store, harness } = setup(model)
+    const text = '审查待办的 PR'
+    harness.mobile.act(phone, { ...request, text, useDuty: true })
+    await vi.waitFor(() => expect(harness.mobile.snapshot(phone).thread('chief').reply).toBeNull())
+    expect(store.historyPage('chief').entries).toMatchObject([
+      { kind: 'user', text, isMobileChat: true },
+      { kind: 'bot', text: expect.stringContaining('没有创建任务'), isMobileChat: true },
+    ])
+    expect(JSON.stringify(events)).not.toContain('tma1bcdef1234')
+    expect(JSON.stringify(harness.mobile.snapshot(phone).thread('chief'))).not.toContain('tma1bcdef1234')
+    expect(harness.mobile.act(phone, lookup)).toMatchObject({ kind: 'receipt', task: null })
+    expect(store.tasksOf('chief', 1)).toEqual([])
+    expect(model.doStreamCalls[0].tools ?? []).toHaveLength(0)
+    expect(systemOf(model, 0)).toContain('任务号')
+    await harness.send('chief', '请核实')
+    const prior = JSON.stringify(transcriptOf(model, 1))
+    expect(prior).toContain('手机文字对话')
+    expect(prior).toContain('未启动任务')
+    expect(store.lastEntry('chief')).not.toHaveProperty('isMobileChat')
+    store.close()
+  })
+
+  it('keeps a task number supplied by the user when the phone reply discusses it', async () => {
+    const text = '请帮我整理任务号 tma1bcdef1234。'
+    const reply = 'Task ID: tma1bcdef1234'
+    const model = new MockLanguageModelV4({ doStream: async () => step(reply) })
+    const { store, harness } = setup(model)
+    harness.mobile.act(phone, { ...request, text })
+    await vi.waitFor(() => expect(harness.mobile.snapshot(phone).thread('chief').reply).toBeNull())
+    expect(store.lastEntry('chief')).toMatchObject({ text: reply, isMobileChat: true })
+    store.close()
+  })
+
+  it('labels phone replies in subsequent phone prompts and desktop history searches without changing the original text', async () => {
+    const claim = '已经安排了后台任务。'
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('请核实'),
+        step(undefined, [{ name: 'search_history', input: { query: '后台任务' } }]),
+        step('OK'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    store.append('chief', { kind: 'bot', text: claim, isMobileChat: true })
+    harness.mobile.act(phone, request)
+    await vi.waitFor(() => expect(harness.mobile.snapshot(phone).thread('chief').reply).toBeNull())
+    expect(harness.mobile.snapshot(phone).thread('chief').messages[0].text).toBe(claim)
+    expect(JSON.stringify(model.doStreamCalls[0].prompt.find((message) => message.role === 'assistant'))).toContain(
+      '未启动任务',
+    )
+    await harness.send('chief', '查一下')
+    expect(toolOutputs(store, 'search_history')[0]).toContain('未启动任务')
+    store.close()
+  })
+
+  it('shows a single explanation on both devices when a phone answer gets no text from the model', async () => {
+    const model = new MockLanguageModelV4({ doStream: async () => step() })
+    const { store, harness } = setup(model)
+    const ask = store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: 'Continue?', answers: ['Yes', 'No'] },
+    })
+    const answer = { ...request, kind: 'answer', seq: ask.seq, at: ask.at, text: 'Yes' } as const
+    const receipt = harness.mobile.act(phone, answer)
+    await vi.waitFor(() => expect(harness.mobile.snapshot(phone).thread('chief').reply).toBeNull())
+    expect(harness.mobile.act(phone, answer)).toEqual(receipt)
+    const messages = harness.mobile.snapshot(phone).thread('chief').messages
+    expect(messages).toMatchObject([
+      { isUser: true, text: 'Yes' },
+      { isUser: false, text: expect.stringContaining('模型没有返回文字') },
+    ])
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', isMobileChat: true, text: messages[1].text })
+    expect(model.doStreamCalls).toHaveLength(1)
+    store.close()
+  })
+
+  it.each(['', 'Partial reply'])(
+    'handles an interrupted phone stream after "%s" without exposing error details',
+    async (text) => {
+      const model = new MockLanguageModelV4({
+        doStream: async () => ({
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'stream-start' as const, warnings: [] },
+              { type: 'text-start' as const, id: 't' },
+              { type: 'text-delta' as const, id: 't', delta: text },
+              { type: 'error' as const, error: new Error('private failure') },
+            ],
+          }),
+        }),
+      })
+      const { store, harness } = setup(model)
+      harness.mobile.act(phone, request)
+      await vi.waitFor(() => expect(harness.mobile.snapshot(phone).thread('chief').reply).toBeNull())
+      const messages = harness.mobile.snapshot(phone).thread('chief').messages
+      expect(messages).toHaveLength(2)
+      expect(messages[1].text).toEqual(text || expect.stringContaining('模型没有返回文字'))
+      expect(messages[1].text).not.toContain('private failure')
+      expect(events.some((event) => event.kind === 'error')).toBe(true)
+      store.close()
+    },
+  )
+
+  it('does not add a no-text warning if the user stops a phone reply before the first word', async () => {
+    const model = new MockLanguageModelV4({ doStream: async ({ abortSignal }) => stalled(abortSignal) })
+    const { store, harness } = setup(model)
+    const receipt = harness.mobile.act(phone, request)
+    if (receipt.kind !== 'accepted') throw new Error('Missing message receipt')
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1))
+    harness.stopReply('chief', receipt.ref)
+    await vi.waitFor(() => expect(harness.mobile.snapshot(phone).thread('chief').reply).toBeNull())
+    expect(store.history('chief')).toMatchObject([{ kind: 'user', text: request.text }])
+    store.close()
+  })
+
   it('lets the desktop stop an in-flight phone reply by the same run id', async () => {
     const model = new MockLanguageModelV4({ doStream: async ({ abortSignal }) => stalled(abortSignal, 'partial') })
     const { store, harness } = setup(model)

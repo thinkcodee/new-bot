@@ -7,6 +7,7 @@ export const chat: Strings['chat'] = {
       `Hi, I'm ${name}. Tell me what you'd like me to take care of; I'll check with you before I act.`,
     queued: (name) => `${name} is busy and will read these once this turn is done`,
     unsent: 'The queue was interrupted. This message didn’t reach the bot. Send it again if needed.',
+    mobileChat: 'Phone chat · No tasks started or tools used in this turn',
     error: (reason) => `Something went wrong: ${reason}`,
     routineStarted: (name) => `Routine “${name}” started`,
     unchanged: (count) => `No changes in ${plural(count, 'consecutive run')}`,

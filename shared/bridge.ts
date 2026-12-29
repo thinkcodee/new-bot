@@ -205,6 +205,7 @@ export type UserInput = z.infer<typeof UserInput>
 export const Entry = z.discriminatedUnion('kind', [
   UserInput.extend({
     ...stamp,
+    isMobileChat: z.literal(true).optional(),
     isLegacyReply: z.literal(true).optional(), // an unquoted message from when typing cleared earlier questions
   }),
   UserInput.extend({ ...stamp, kind: z.literal('unsent') }),
@@ -215,6 +216,7 @@ export const Entry = z.discriminatedUnion('kind', [
     ...stamp,
     kind: z.literal('bot'),
     text: z.string(),
+    isMobileChat: z.literal(true).optional(),
     suggestions: z.array(z.string()).optional(),
     routineReport: z
       .object({

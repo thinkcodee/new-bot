@@ -21,6 +21,12 @@ export const harness: Strings['harness'] = {
   },
   chat: {
     attachment: '(attachment)',
+    mobileReceipt:
+      'This phone message did not start a task. The ID in the reply cannot confirm a task was created. Check Activity on your computer for existing tasks and send any new request there.',
+    mobileExecutionError:
+      'The computer received your message, but the reply was interrupted. Check tasks and chat history on the computer before retrying.',
+    mobileEmpty:
+      'The computer received your message, but the model returned no text. No task started. To run a task, send your request from the computer.',
     stopRequested: (title) => `Sent a stop request to “${title}”. The chat reply is still queued.`,
     updateRecorded: (title) =>
       `New instructions saved for “${title}”. The task hasn't read them yet. The chat reply is still queued.`,

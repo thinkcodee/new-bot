@@ -203,7 +203,11 @@ Phone access starts off each time the Mac app launches. Once enabled, it uses HT
 
 Tailscale access is off by default and requires no public port forwarding. Remote access needs separate approval and shares only the selected Bot names by default. Choose from the phone’s existing local permissions, up to 14 in total. History access also syncs pinned Bots, groups and basic Bot avatar styles.
 
-For a phone with remote access, choose Manage remote access → Use all local permissions on the Mac. Confirming applies the current local permissions once to the Bots already shared remotely. It adds no Bots. New local permissions do not carry over automatically. Revoking a local permission also removes it remotely. You can pause or revoke remote access separately and keep local pairing.
+For a phone with remote access, choose Manage remote access → Use all local permissions on the Mac. Confirming applies the current standard permissions once to the Bots already shared remotely. It adds no Bots. New local permissions do not carry over automatically. Revoking a local permission also removes it remotely. You can pause or revoke remote access separately and keep local pairing.
+
+**Run tasks on your Mac from your phone.** Update both apps. In Settings → Devices on your Mac, find a phone with permission to send messages and choose Manage → Enable Mac execution. For Tailscale, also choose Manage remote access → Enable remote Mac execution. On your phone, select the Mac and look for the execution notice by the message field. Send a message as usual and check the task card for progress and results.
+
+Mac execution requires separate approval even if you selected all permissions. Shared Bots can use their desktop capabilities, including files, commands, external services and delegation to other Bots. Enable this only for trusted phones. See the [authorization and compatibility guide](docs/mobile.md#协议-7-与电脑执行) in Chinese.
 
 ## Known limitations
 

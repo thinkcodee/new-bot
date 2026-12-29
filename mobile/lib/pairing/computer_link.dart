@@ -270,6 +270,10 @@ final class ComputerLink extends ChangeNotifier {
               _names = frame.bots;
               _profiles = frame.profiles;
               _groups = frame.groups;
+              if (can('execute') !=
+                  (frame.session?.permissions.contains('execute') == true)) {
+                _liveQueue.clear();
+              }
               _session = frame.session;
               _outgoing.removeWhere(
                 (id, _) =>

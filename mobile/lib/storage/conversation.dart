@@ -3,6 +3,26 @@ part of 'phone_store.dart';
 typedef MatchRow = ({String bot, int seq, String text});
 
 extension Conversation on PhoneStore {
+  Iterable<({String delivery, String key, String request})> pendingMessages(
+    String identity,
+    String id,
+    String key,
+  ) sync* {
+    final rows = _database.select(
+      'SELECT identity,bot,request FROM remote WHERE identity IN (?,?) AND bot IN (?,?) AND request IS NOT NULL',
+      [identity, '$identity/queued', id, key],
+    );
+    for (final row in rows) {
+      if (row case {
+        'identity': String delivery,
+        'bot': String bot,
+        'request': String request,
+      }) {
+        yield (delivery: delivery, key: bot, request: request);
+      }
+    }
+  }
+
   // Keep snippets small even when the match is in a long imported document.
   List<MatchRow> searchMessages(
     List<String> bots,

@@ -3,6 +3,7 @@ export const chat = {
     greeting: (name: string) => `你好，我是${name}。告诉我你希望我负责什么，需要执行时我会先向你确认。`,
     queued: (name: string) => `${name} 正忙，这一轮做完后一起看`,
     unsent: '排队时中断，这条消息未送达。需要的话请重新发送。',
+    mobileChat: '手机文字对话 · 本轮未启动任务或调用工具',
     error: (reason: string) => `出错了：${reason}`,
     routineStarted: (name: string) => `例行任务「${name}」开始运行`,
     unchanged: (count: number) => `连续 ${count} 轮无变化`,

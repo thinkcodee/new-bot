@@ -615,6 +615,7 @@ describe('App on a scripted bridge', () => {
       invite: vi.fn(),
       inviteRemote: vi.fn(),
       grantRemotePermissions: vi.fn(),
+      grantExecution: vi.fn(),
       setRemoteEnabled: vi.fn(),
       cancel: vi.fn(),
       answer: vi.fn(),

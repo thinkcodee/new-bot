@@ -88,20 +88,12 @@ export function createMobileConnections({ bots, recipient, session, emit, revoke
     const { id, botIds, recipient: approved } = phone
     const modern = versions.includes(2)
     const canRead = modern && phone.permissions?.includes('read')
-    const protocol =
-      canRead && versions.includes(5)
-        ? versions.includes(6) && phone.permissions?.includes('history')
-          ? 6
-          : 5
-        : versions.includes(4)
-          ? 4
-          : versions.includes(3)
-            ? 3
-            : 2
+    const protocol = sessionProtocol(versions, phone.permissions ?? [])
     if (canRead && botIds.length > MAX_MOBILE_THREADS && protocol < 5) return rejectMobile(response, 'upgrade')
-    const permissions = (phone.permissions ?? []).filter(
-      (item) => protocol >= 4 || (!isExtra(item) && (protocol === 3 || item !== 'handoff')),
-    )
+    const permissions = (phone.permissions ?? []).filter((item) => {
+      if (item === 'execute') return protocol >= 7
+      return protocol >= 4 || (!isExtra(item) && (protocol === 3 || item !== 'handoff'))
+    })
     const allowed = new Set(botIds)
     streams.get(id)?.end()
     streams.set(id, response)
@@ -124,7 +116,7 @@ export function createMobileConnections({ bots, recipient, session, emit, revoke
       if (canRead) {
         const snapshot = session.snapshot(
           permissions.includes('history') ? id : undefined,
-          protocol === 6 ? allowed : undefined,
+          protocol >= 6 ? allowed : undefined,
         )
         groups = snapshot.groups
         if (groups) contents.update(JSON.stringify(groups))
@@ -198,7 +190,19 @@ export function reply(response: ServerResponse, frame: MobileFrame) {
   response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(frame))
 }
 
+function sessionProtocol(versions: number[], permissions: Permissions) {
+  if (permissions.includes('read') && versions.includes(5)) {
+    if (versions.includes(7)) return 7
+    if (versions.includes(6) && permissions.includes('history')) return 6
+    return 5
+  }
+  if (versions.includes(4)) return 4
+  if (versions.includes(3)) return 3
+  return 2
+}
+
 function allows(permissions: Permissions, action: MobileAction) {
+  if ('desktop' in action && action.desktop && !permissions.includes('execute')) return false
   switch (action.kind) {
     case 'inspect': {
       const section = action.section

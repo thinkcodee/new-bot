@@ -178,6 +178,7 @@ void main() {
         {'kind': 'handoff', 'botId': 'chief'},
         {'kind': 'inspect', 'section': 'history', 'botId': 'chief'},
         {'kind': 'send', 'botId': 'private'},
+        {'kind': 'send', 'botId': 'chief', 'desktop': true},
       ]) {
         await expectLater(link.act(action), throwsA(Problem.denied));
       }
@@ -186,6 +187,49 @@ void main() {
       link.dispose();
     },
   );
+
+  test('Tailscale sends questions, replies and quotes through its own approved computer session', () async {
+    final transport = RoutedTransport()..saved = both;
+    final store = PhoneStore.open(':memory:');
+    addTearDown(store.close);
+    final link = ComputerLink(transport, store: store);
+    addTearDown(link.dispose);
+    await link.restore();
+    link.reconnect(tailscale: true);
+    final remoteSession = update('remote', 'Remote');
+    remoteSession.session!.permissions.addAll(['execute', 'decide', 'core']);
+    transport.feeds.last.add(remoteSession);
+    await Future<void>.delayed(Duration.zero);
+    final question = (seq: 1, at: 2, text: 'Ready?', answers: ['Yes', 'No']);
+    await link.send('chief', question: question, answer: 'Yes');
+    await link.send('chief', quote: 1, answer: 'Discuss');
+    await expectLater(
+      link.send('chief', question: question, answer: 'Wait', free: true),
+      throwsA(Problem.denied),
+    );
+    await expectLater(
+      link.send('chief', taskQuote: 't1', answer: 'Read'),
+      throwsA(Problem.denied),
+    );
+    expect(transport.sent, hasLength(2));
+    final more = update('remote', 'Remote', 1);
+    more.session!.permissions.addAll(['execute', 'decide', 'core', 'history']);
+    transport.feeds.last.add(more);
+    await Future<void>.delayed(Duration.zero);
+    await link.send('chief', question: question, answer: 'Wait', free: true);
+    await link.send('chief', taskQuote: 't1', answer: 'Read');
+    await link.send('chief', quote: 3, historical: true, answer: 'Earlier');
+    expect(transport.sent, everyElement(tunnel));
+    expect(transport.actions.map((action) => action['kind']), [
+      'answer',
+      'send',
+      'answer',
+      'send',
+      'send',
+    ]);
+    expect(transport.actions, everyElement(containsPair('desktop', true)));
+    expect(transport.actions, everyElement(isNot(contains('useDuty'))));
+  });
 
   test('LAN outages fall back, while identity errors block both routes until repaired', () async {
     final transport = RoutedTransport()..saved = both;

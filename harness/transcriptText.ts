@@ -28,11 +28,11 @@ export function toMessages(
               ? `（这条是用户在小程序「${e.miniApp.name}」[${e.miniApp.id}] 里点按钮发出的）`
               : `（用户发这条消息时开着小程序「${e.miniApp.name}」[${e.miniApp.id}] v${e.miniApp.version}）`),
         ]
-        const text = [...notes.filter(Boolean), e.text].join('\n')
+        const text = [...notes.filter(Boolean), entryText(e)].join('\n')
         return [{ role: 'user', content: e.attachments ? withAttachments(workspace, text, e.attachments) : text }]
       }
       case 'bot':
-        return [{ role: 'assistant', content: e.text }]
+        return [{ role: 'assistant', content: entryText(e) }]
       case 'from-bot':
         return [
           {
@@ -77,6 +77,10 @@ export function toMessages(
 /** An entry as plain text, for transcripts the model reads as text: a message's own, or a one-line note of a record. */
 export function entryText(entry: Entry): string {
   if (entry.kind === 'unsent') return '一条排队消息未送达。'
+  if (entry.kind === 'user' && entry.isMobileChat)
+    return '（手机文字对话，仅供参考，不能据此在电脑上执行操作）\n' + entry.text
+  if (entry.kind === 'bot' && entry.isMobileChat)
+    return '（手机文字回复，该轮未启动任务或调用工具。任务状态以系统记录为准）\n' + entry.text
   if ('text' in entry) return entry.text
   switch (entry.kind) {
     case 'tool':

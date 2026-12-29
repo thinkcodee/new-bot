@@ -649,6 +649,94 @@ onMac('refuses a remote invitation while Tailscale is stopped without affecting 
 })
 
 const send = { kind: 'send', botId: 'chief', operation: '0123456789abcdef0123456789abcdef', text: 'Hello' }
+const desktopRead = { ...read, versions: [7, ...modernRead.versions] }
+onMac('authorizes desktop messages separately for LAN and Tailscale and removes both with the LAN grant', async () => {
+  const { access, phone, local, localToken, grantRemote, address } = await remoteFixture(allPermissions)
+  const { id, token } = await grantRemote()
+  const act = (remote = false, body: object = send) =>
+    post('/action', { ...body, desktop: true }, remote ? token : localToken, {}, remote ? address() : local)
+  const remote = () => post('/bots', desktopRead, token, {}, address())
+  const permissions: Permissions = [...allPermissions, 'execute']
+  const answer = { ...send, kind: 'answer', seq: 3, at: 100 }
+  expect(await act()).toMatchObject({ error: 'denied' })
+  expect(await act(false, answer)).toMatchObject({ error: 'denied' })
+  expect(() => access.grantExecution(id, phone.botIds)).toThrow()
+  expect(() => access.restrict(phone.id, permissions)).toThrow()
+  expect(() => access.grantExecution(phone.id, ['hidden'])).toThrow()
+  access.grantExecution(phone.id, phone.botIds)
+  expect(await act()).toMatchObject({ kind: 'accepted' })
+  expect(await act(false, answer)).toMatchObject({ kind: 'accepted' })
+  expect(await act(false, { ...send, botId: 'hidden' })).toMatchObject({ error: 'denied' })
+  expect(await post('/bots', desktopRead, localToken, {}, local)).toMatchObject({ protocol: 7, permissions })
+  expect(await post('/bots', modernRead, localToken, {}, local)).toMatchObject({
+    protocol: 6,
+    permissions: allPermissions,
+  })
+  expect(() => access.grantRemotePermissions(id, permissions)).toThrow()
+  access.grantRemotePermissions(id, allPermissions)
+  expect(await act(true)).toMatchObject({ error: 'denied' })
+  access.grantExecution(id, phone.botIds)
+  expect(await act(true)).toMatchObject({ kind: 'accepted' })
+  expect(await remote()).toMatchObject({ protocol: 7, permissions })
+  access.restrict(id, ['read', 'send', 'execute'])
+  const limited = await remote()
+  expect(limited).toMatchObject({ protocol: 7, permissions: ['read', 'send', 'execute'] })
+  expect(limited).not.toHaveProperty('groups')
+  expect(await act(true, answer)).toMatchObject({ error: 'denied' })
+  expect(await act(true, { ...send, taskQuote: 'old' })).toMatchObject({ error: 'denied' })
+  expect(await act(true)).toMatchObject({ kind: 'accepted' })
+  access.grantRemotePermissions(id, allPermissions)
+  expect(await remote()).toMatchObject({ permissions })
+  access.restrict(phone.id, allPermissions)
+  expect(await act(true)).toMatchObject({ error: 'denied' })
+  expect(await act()).toMatchObject({ error: 'denied' })
+  expect(await post('/action', send, localToken, {}, local)).toMatchObject({ kind: 'accepted' })
+})
+
+onMac('requires the current main model and send access when granting and using desktop execution', async () => {
+  let current = 'a'
+  const { access, phone, localToken, local, grantRemote } = await remoteFixture(['read', 'send'], () => ({
+    label: 'example.org',
+    id: current.repeat(64),
+  }))
+  const { id } = await grantRemote(['read'])
+  current = 'b'
+  expect(() => access.grantExecution(phone.id, phone.botIds)).toThrow()
+  current = 'a'
+  access.grantExecution(phone.id, phone.botIds)
+  expect(() => access.grantExecution(id, phone.botIds)).toThrow()
+  current = 'b'
+  expect(await post('/action', { ...send, desktop: true }, localToken, {}, local)).toMatchObject({ error: 'denied' })
+  access.restrict(phone.id, ['read'])
+  expect(access.view().phones[0].permissions).toEqual(['read'])
+  current = 'a'
+  expect(() => access.grantExecution(phone.id, phone.botIds)).toThrow()
+})
+
+onMac('persists independently confirmed execution and rejects stale remote confirmations', async () => {
+  const { access, phone, grantRemote, directory, localToken, local, inviteRemote } = await remoteFixture()
+  access.grantExecution(phone.id, phone.botIds)
+  const pending = post('/pair', { ...(await inviteRemote()), ...desktopRead }, localToken, {}, local)
+  await vi.waitFor(() => expect(access.view().pending).not.toBeNull())
+  expect(() =>
+    access.answer(access.view().pending?.id, {
+      code,
+      botIds: phone.botIds,
+      permissions: ['read', 'send', 'execute'],
+    }),
+  ).toThrow()
+  access.cancel()
+  expect(await pending).toMatchObject({ error: 'denied' })
+  const previous = await grantRemote()
+  const { id } = await grantRemote()
+  expect(() => access.grantExecution(previous.id, phone.botIds)).toThrow()
+  access.grantExecution(id, phone.botIds)
+  access.close()
+  const next = desktop(directory)
+  expect(next.view().phones[0].permissions).toContain('execute')
+  expect(next.view().phones[0].remote?.permissions).toContain('execute')
+})
+
 onMac(
   'replaces the remote credential, limits actions and confirms remote removal before closing its listener',
   async () => {

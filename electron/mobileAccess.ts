@@ -260,19 +260,45 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
   function replace(previous: MobileGrant, next: MobileGrant) {
     identity().update(phones().map((item) => (item === previous ? next : item)))
   }
+  function grantExecution(value: unknown, confirmed: unknown) {
+    const id = z.uuid().parse(value)
+    const botIds = MobileBotIds.parse(confirmed)
+    const phone = phones().find((item) => item.id === id || item.remote?.id === id)
+    const grant = phone?.id === id ? phone : phone?.remote
+    if (
+      !phone ||
+      !grant ||
+      !grant.permissions?.includes('send') ||
+      grant.permissions.includes('execute') ||
+      (grant !== phone && !phone.permissions?.includes('execute')) ||
+      grant.botIds.length !== botIds.length ||
+      grant.botIds.some((botId, index) => botId !== botIds[index]) ||
+      !grant.recipient ||
+      grant.recipient !== recipient()?.id
+    )
+      throw new Error(strings().devices.mobile.executionChanged)
+    const permissions: Permissions = [...grant.permissions, 'execute']
+    if (phone.remote?.id === id) replace(phone, { ...phone, remote: { ...phone.remote, permissions } })
+    else replace(phone, { ...phone, permissions })
+    connections.disconnect(id)
+    emit()
+  }
   function grantRemotePermissions(value: unknown, confirmed: unknown) {
     const id = z.uuid().parse(value)
     const permissions = Permissions.parse(confirmed)
     const phone = phones().find((item) => item.remote?.id === id)
+    const ordinary = phone?.permissions?.filter((item) => item !== 'execute')
     const sends = canSendToModel(permissions)
     if (
       !phone?.remote ||
       !permissions.length ||
-      permissions.length !== phone.permissions?.length ||
+      permissions.includes('execute') ||
+      permissions.length !== ordinary?.length ||
       permissions.some((item) => !phone.permissions?.includes(item)) ||
       (sends && (!phone.recipient || phone.recipient !== recipient()?.id))
     )
       throw mismatch()
+    if (phone.remote.permissions?.includes('execute')) permissions.push('execute')
     const remote = { ...phone.remote, permissions, recipient: sends ? phone.recipient : undefined }
     replace(phone, { ...phone, remote })
     connections.disconnect(id)
@@ -396,6 +422,7 @@ export function createMobileAccess({ home, host, port, bots, changed, session, r
     invite: () => issue(),
     inviteRemote,
     grantRemotePermissions,
+    grantExecution,
     setRemoteEnabled,
     answer,
     revoke,

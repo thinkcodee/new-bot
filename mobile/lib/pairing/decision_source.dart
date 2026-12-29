@@ -87,8 +87,14 @@ final class ComputerDecisions extends DecisionSource {
   SharedThread? get _thread =>
       link.can('read') ? link.session?.threads[id] : null;
   @override
-  Object get identity =>
-      (link, id, link.generation, link.session?.grant, link.session?.recipient);
+  Object get identity => (
+    link,
+    id,
+    link.generation,
+    link.session?.grant,
+    link.session?.recipient,
+    link.can('execute'),
+  );
   @override
   List<Question> get questions => _thread?.questions ?? const [];
   @override

@@ -33,6 +33,7 @@ Message message(int seq, String text, {bool mine = true}) => (
 Snapshot snapshot(
   int seq,
   List<Message> messages, {
+  Set<String> permissions = const {'read', 'send'},
   List<Progress> tasks = const [],
   Reply? reply,
 }) => Snapshot(
@@ -40,8 +41,8 @@ Snapshot snapshot(
   {'chief': 'Main'},
   (
     grant: 'one',
-    recipient: 'example.org',
-    permissions: {'read', 'send'},
+    recipient: permissions.contains('send') ? 'example.org' : null,
+    permissions: permissions,
     threads: {
       'chief': (messages: messages, tasks: tasks, questions: [], reply: reply),
     },
@@ -79,6 +80,190 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Send'));
     await tester.pumpAndSettle();
   }
+
+  final textOnly = find.textContaining('To start tasks or use tools');
+  for (final permissions in [
+    {'read', 'send'},
+    {'read', 'send', 'core', 'handoff', 'reports'},
+  ]) {
+    testWidgets(
+      'A long chat still explains text-only sending with $permissions',
+      (tester) async {
+        final messages = List.generate(
+          maxRecentMessages,
+          (index) => message(index + 1, 'Earlier message\n' * 8, mine: false),
+        );
+        await open(tester, snapshot(0, messages, permissions: permissions));
+        expect(textOnly.hitTestable(), findsOneWidget);
+        await send(tester);
+        expect(transport.actions.single['kind'], 'send');
+        expect(transport.actions.single, isNot(contains('desktop')));
+        expect(
+          transport.actions.single['useDuty'],
+          permissions.contains('core') ? true : null,
+        );
+        transport.accepted.complete(Accepted('run'));
+        await tester.pumpAndSettle();
+        expect(textOnly.hitTestable(), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('Regular sending uses computer tools only with explicit access', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      snapshot(0, [], permissions: {'read', 'send', 'core', 'execute'}),
+    );
+    expect(textOnly, findsNothing);
+    expect(find.textContaining('run commands').hitTestable(), findsOneWidget);
+    await send(tester);
+    expect(transport.actions.single, containsPair('desktop', true));
+    expect(transport.actions.single, isNot(contains('useDuty')));
+    transport.accepted.complete(Accepted('run'));
+    await tester.pumpAndSettle();
+    feed.add(snapshot(1, []));
+    await tester.pumpAndSettle();
+    expect(textOnly.hitTestable(), findsOneWidget);
+  });
+
+  for (final before in [false, true]) {
+    testWidgets(
+      'A tap on the old composer never uses a new execution mode from $before',
+      (tester) async {
+        await open(
+          tester,
+          snapshot(0, [], permissions: {'read', 'send', if (before) 'execute'}),
+        );
+        await tester.enterText(find.byType(EditableText), 'Keep the draft');
+        final button = find.bySemanticsLabel('Send');
+        feed.add(
+          snapshot(
+            1,
+            [],
+            permissions: {'read', 'send', if (!before) 'execute'},
+          ),
+        );
+        await tester.idle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(transport.actions, isEmpty);
+        expect(link.computer!.thread(Bot.chief).draft, 'Keep the draft');
+      },
+    );
+
+    testWidgets(
+      'An unconfirmed message cannot switch execution mode from $before on retry',
+      (tester) async {
+        Set<String> access(bool enabled) => {
+          'read',
+          'send',
+          if (enabled) 'execute',
+        };
+        await open(tester, snapshot(0, [], permissions: access(before)));
+        await send(tester);
+        transport.accepted.completeError(Problem.offline);
+        await tester.pumpAndSettle();
+        link.pause();
+        link.resume();
+        transport.feeds.last.add(snapshot(0, [], permissions: access(!before)));
+        await tester.pumpAndSettle();
+        transport.accepted = Completer<Frame>();
+        await send(tester);
+        expect(transport.actions, hasLength(1));
+        expect(link.computer!.thread(Bot.chief).draft, '你好');
+        expect(
+          find.textContaining('Check the original message'),
+          findsOneWidget,
+        );
+        await tester.enterText(find.byType(EditableText), 'A new message');
+        await tester.tap(find.bySemanticsLabel('Send'));
+        transport.accepted.complete(Accepted('run'));
+        await tester.pumpAndSettle();
+        expect(transport.actions.last['desktop'], before ? null : true);
+      },
+    );
+
+    test(
+      'A queued draft is retained if computer execution changes from $before',
+      () async {
+        final store = PhoneStore.open(':memory:');
+        addTearDown(store.close);
+        final host = TestTransport();
+        final link = ComputerLink(host, store: store);
+        addTearDown(link.dispose);
+        await link.pair(invite);
+        final feed = host.feeds.single;
+        feed.add(
+          snapshot(
+            0,
+            [],
+            permissions: {'read', 'send', if (before) 'execute'},
+            reply: (id: 'run', text: '...'),
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        link.edit('chief', 'Do the work');
+        link.enqueue('chief');
+        feed.add(
+          snapshot(
+            1,
+            [],
+            permissions: {'read', 'send', if (!before) 'execute'},
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(link.waiting('chief'), isFalse);
+        expect(link.queued('chief'), 'Do the work');
+        expect(host.actions, isEmpty);
+      },
+    );
+  }
+
+  testWidgets('Read-only access shows why sending is unavailable', (
+    tester,
+  ) async {
+    await open(tester, snapshot(0, [], permissions: {'read'}));
+    expect(
+      find.textContaining('Check permissions and the main model').hitTestable(),
+      findsOneWidget,
+    );
+    expect(textOnly, findsNothing);
+    expect(find.byType(EditableText), findsNothing);
+  });
+
+  test('An answer and a task follow-up never overwrite an unconfirmed computer command', () async {
+    final store = PhoneStore.open(':memory:');
+    addTearDown(store.close);
+    final host = TestTransport();
+    final link = ComputerLink(host, store: store);
+    addTearDown(link.dispose);
+    await link.pair(invite);
+    host.feeds.single.add(
+      snapshot(
+        0,
+        [],
+        permissions: {'read', 'send', 'execute', 'decide', 'history'},
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    link.edit('chief', 'Review the PR');
+    host.error = Problem.offline;
+    await expectLater(link.send('chief'), throwsA(Problem.offline));
+    final command = host.actions.single;
+    host.error = null;
+    await link.send(
+      'chief',
+      question: (seq: 1, at: 2, text: 'Ready?', answers: ['Yes', 'No']),
+      answer: 'Yes',
+    );
+    await link.send('chief', taskQuote: 't1', answer: 'Summarize');
+    expect(link.computer!.thread(Bot.chief).draft, 'Review the PR');
+    await link.send('chief');
+    expect(host.actions.last, command);
+    expect(link.computer!.thread(Bot.chief).draft, isEmpty);
+  });
 
   testWidgets(
     'Reconnecting never shows the Wi-Fi error for an ordinary return to chat',
@@ -263,6 +448,7 @@ void main() {
       await send(tester);
       transport.accepted.completeError(Problem.denied);
       await tester.pumpAndSettle();
+      expect(find.textContaining('Unconfirmed.').hitTestable(), findsOneWidget);
       expect(bubbles(), findsNothing);
       expect(link.computer!.thread(Bot.chief).draft, '你好');
     },

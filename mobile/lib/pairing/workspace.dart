@@ -221,14 +221,16 @@ class _WorkspaceState extends State<Workspace> {
           if (!link.can('decide') || !link.can('send')) {
             return await notice(context, text);
           }
+          final desktop = link.can('execute');
+          bool current() => valid && desktop == link.can('execute');
           final answer = await choose(
             context,
             [...answers.cast<String>(), strings.draft, strings.ignore],
-            title: text,
+            title: desktop ? '$text\n${strings.remoteExecution}' : text,
             guard: link,
-            valid: () => valid,
+            valid: current,
           );
-          if (!mounted || !valid || answer == null) return;
+          if (!mounted || !current() || answer == null) return;
           final seq = int.parse(row.id), at = int.parse(row.title);
           if (answer == strings.ignore) {
             await link.act({
@@ -244,12 +246,13 @@ class _WorkspaceState extends State<Workspace> {
                     context,
                     text,
                     '',
+                    help: desktop ? strings.remoteExecution : null,
                     action: strings.generate,
                     guard: link,
-                    valid: () => valid,
+                    valid: current,
                   )
                 : answer;
-            if (input == null || !valid) return;
+            if (input == null || !current()) return;
             await link.send(
               id,
               question: (

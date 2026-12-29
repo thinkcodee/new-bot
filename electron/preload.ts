@@ -13,6 +13,7 @@ const bridge: AppBridge = {
           inviteRemote: (id) => ipcRenderer.invoke('app:mobileInviteRemote', id),
           grantRemotePermissions: (id, permissions) =>
             ipcRenderer.invoke('app:mobileGrantRemotePermissions', id, permissions),
+          grantExecution: (id, botIds) => ipcRenderer.invoke('app:mobileGrantExecution', id, botIds),
           setRemoteEnabled: (id, enabled) => ipcRenderer.invoke('app:mobileRemoteEnabled', id, enabled),
           cancel: () => ipcRenderer.invoke('app:mobileCancel'),
           answer: (requestId, approval) => ipcRenderer.invoke('app:mobileAnswer', requestId, approval),

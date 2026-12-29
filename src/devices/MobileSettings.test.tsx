@@ -54,6 +54,7 @@ async function requestAccess(options: Partial<NonNullable<MobileView['pending']>
     invite: vi.fn(),
     inviteRemote: vi.fn(),
     grantRemotePermissions: vi.fn(),
+    grantExecution: vi.fn(),
     setRemoteEnabled: vi.fn(),
     restrict: vi.fn(),
     revoke: vi.fn(),
@@ -70,7 +71,7 @@ it('requires a code and a deliberate per-bot choice on the computer', async () =
   await user.type(screen.getByLabelText('手机上的 6 位核对码'), '123456')
   expect(allow).toBeDisabled()
   await user.click(screen.getByRole('checkbox', { name: 'Bot 0' }))
-  const send = screen.getByRole('checkbox', { name: '发送文字给电脑主模型' })
+  const send = screen.getByRole('checkbox', { name: '发给电脑主模型（仅聊天，不启动任务或调用工具）' })
   const handoff = screen.getByRole('checkbox', { name: '接受手机委托的纯文字任务' })
   expect(handoff).toBeDisabled()
   expect(send).toBeDisabled()
@@ -121,7 +122,7 @@ it('selects only actions available for this phone and model and allows individua
   const { user, answer, allow } = await requestAccess({ recipient: null })
   await user.click(screen.getByRole('checkbox', { name: 'Bot 1' }))
   await user.click(screen.getByRole('button', { name: '全选权限' }))
-  expect(screen.getByRole('checkbox', { name: '发送文字给电脑主模型' })).not.toBeChecked()
+  expect(screen.getByRole('checkbox', { name: '发给电脑主模型（仅聊天，不启动任务或调用工具）' })).not.toBeChecked()
   expect(screen.getByRole('checkbox', { name: '接受手机委托的纯文字任务' })).not.toBeChecked()
   await user.click(screen.getByRole('button', { name: '取消全选权限' }))
   expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(1)
@@ -183,6 +184,7 @@ function pairedPhone() {
         invite: vi.fn(),
         inviteRemote: vi.fn(),
         grantRemotePermissions: vi.fn(),
+        grantExecution: vi.fn(),
         setRemoteEnabled: vi.fn(),
         cancel: vi.fn(),
         answer: vi.fn(),
@@ -203,7 +205,7 @@ it('summarizes large grants and reveals all shared names and permissions only fo
   await user.click(manage)
   expect(phone.getAllByRole('listitem')).toHaveLength(201)
   await waitFor(() => expect(phone.getByText('Shared assistant 200')).toBeVisible())
-  await user.click(phone.getByRole('checkbox', { name: '发送文字给电脑主模型' }))
+  await user.click(phone.getByRole('checkbox', { name: '发给电脑主模型（仅聊天，不启动任务或调用工具）' }))
   expect(restrict).toHaveBeenCalledWith('first', ['read'])
   await user.click(manage)
   await waitFor(() => expect(phone.queryByRole('checkbox')).not.toBeInTheDocument())
@@ -269,6 +271,7 @@ function remoteSettings(options: Partial<MobileView> = {}) {
     answer: vi.fn(async () => {}),
     inviteRemote: vi.fn(async (_id: string) => {}),
     grantRemotePermissions: vi.fn(async () => {}),
+    grantExecution: vi.fn(async () => {}),
     setEnabled: vi.fn(),
     setRemoteEnabled: vi.fn(async () => {}),
     restrict: vi.fn(async () => {}),
@@ -277,6 +280,50 @@ function remoteSettings(options: Partial<MobileView> = {}) {
   render(<MobileSettings bridge={bridge} />)
   return { user, bridge }
 }
+
+it('requires a separate local confirmation for the named phone and its shared bots', async () => {
+  const { user, bridge } = remoteSettings({ phones: [{ ...phone, remote }] })
+  await user.click(await screen.findByRole('button', { name: '管理远程权限' }))
+  expect(screen.getByText(/先在局域网开启电脑执行/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '开启远程电脑执行' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '管理' }))
+  await user.click(screen.getByRole('button', { name: '开启电脑执行' }))
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).toHaveTextContent(/iPhone.*局域网.*2 个 Bot/)
+  expect(dialog).toHaveTextContent(/命令.*文件.*联网.*其他 Bot.*模型.*费用/)
+  expect(bridge.grantExecution).not.toHaveBeenCalled()
+  await user.click(within(dialog).getByRole('button', { name: '确认开启' }))
+  expect(bridge.grantExecution).toHaveBeenCalledExactlyOnceWith(phone.id, phone.botIds)
+})
+
+it('keeps execution separate from remote permission copying and confirms the remote scope only', async () => {
+  const { user, bridge } = remoteSettings({
+    phones: [{ ...phone, permissions: [...allPermissions, 'execute'], remote: { ...remote, botIds: ['bot2'] } }],
+  })
+  await user.click(await screen.findByRole('button', { name: '管理远程权限' }))
+  await user.click(screen.getByRole('button', { name: '使用全部局域网权限' }))
+  const copy = screen.getByRole('dialog')
+  expect(copy).toHaveTextContent(/14 项权限.*电脑执行/)
+  await user.click(within(copy).getByRole('button', { name: '确认授权' }))
+  expect(bridge.grantRemotePermissions).toHaveBeenCalledWith(remote.id, allPermissions)
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await user.click(screen.getByRole('button', { name: '开启远程电脑执行' }))
+  const grant = screen.getByRole('dialog')
+  expect(grant).toHaveTextContent(/iPhone.*Tailscale.*1 个 Bot/)
+  expect(bridge.grantExecution).not.toHaveBeenCalled()
+  await user.click(within(grant).getByRole('button', { name: '确认开启' }))
+  expect(bridge.grantExecution).toHaveBeenCalledExactlyOnceWith(remote.id, ['bot2'])
+})
+
+it('can withdraw execution on its own or together with send access', async () => {
+  const { user, bridge } = remoteSettings({ phones: [{ ...phone, permissions: ['read', 'send', 'execute'] }] })
+  await user.click(await screen.findByRole('button', { name: '管理' }))
+  expect(screen.queryByRole('button', { name: '开启电脑执行' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('checkbox', { name: /电脑执行/ }))
+  expect(bridge.restrict).toHaveBeenLastCalledWith(phone.id, ['read', 'send'])
+  await user.click(screen.getByRole('checkbox', { name: /发送消息/ }))
+  expect(bridge.restrict).toHaveBeenLastCalledWith(phone.id, ['read'])
+})
 
 it('starts remote pairing only from the selected phone and explains Tailscale setup errors', async () => {
   const { user, bridge } = remoteSettings({ phones: [{ ...phone, id: 'other', phone: 'Android' }, phone] })
@@ -318,7 +365,7 @@ it('starts with no remote access and offers only locally approved bots and permi
   const allow = dialog.getByRole('button', { name: '允许远程访问' })
   expect(allow).toBeDisabled()
   await user.click(dialog.getByRole('checkbox', { name: 'Bot 2' }))
-  const send = dialog.getByRole('checkbox', { name: '发送文字给电脑主模型' })
+  const send = dialog.getByRole('checkbox', { name: '发给电脑主模型（仅聊天，不启动任务或调用工具）' })
   expect(send).toBeDisabled()
   await user.click(dialog.getByRole('checkbox', { name: '查看近期对话、任务与问题' }))
   await user.click(send)
@@ -332,8 +379,12 @@ it('starts with no remote access and offers only locally approved bots and permi
   })
 })
 
-it('allows all fourteen local permissions during remote pairing after code confirmation', async () => {
-  const { user, bridge } = remoteSettings({ tailscale, pending, phones: [{ ...phone, permissions: allPermissions }] })
+it('allows only the fourteen ordinary permissions when selecting all during remote pairing', async () => {
+  const { user, bridge } = remoteSettings({
+    tailscale,
+    pending,
+    phones: [{ ...phone, permissions: [...allPermissions, 'execute'] }],
+  })
   const dialog = within(await screen.findByRole('dialog'))
   await user.click(dialog.getByRole('button', { name: '全选 Bot 和权限' }))
   expect(dialog.getAllByRole('checkbox', { checked: true })).toHaveLength(16)
@@ -382,7 +433,7 @@ it('keeps sending disabled when the locally approved model is unavailable', asyn
   const { user, bridge } = remoteSettings({ tailscale, pending: { ...pending, recipient: null } })
   const dialog = within(await screen.findByRole('dialog'))
   await user.click(dialog.getByRole('checkbox', { name: '查看近期对话、任务与问题' }))
-  expect(dialog.getByRole('checkbox', { name: '发送文字给电脑主模型' })).toBeDisabled()
+  expect(dialog.getByRole('checkbox', { name: '发给电脑主模型（仅聊天，不启动任务或调用工具）' })).toBeDisabled()
   expect(dialog.getByRole('checkbox', { name: '接受手机委托的纯文字任务' })).toBeDisabled()
   expect(dialog.getByText(/请先在局域网重新配对/)).toBeInTheDocument()
   await user.click(dialog.getByRole('button', { name: '全选 Bot' }))
