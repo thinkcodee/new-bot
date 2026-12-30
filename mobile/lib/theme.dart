@@ -65,3 +65,8 @@ const menuShadow = [
 const overlayColor = Color(0x33000000);
 const menuDuration = Duration(milliseconds: 180);
 const menuCurve = Cubic(.165, .84, .44, 1);
+
+BoxDecoration fieldSurface(BuildContext context) => BoxDecoration(
+  color: Palette.surface.resolveFrom(context),
+  borderRadius: cardRadius,
+);

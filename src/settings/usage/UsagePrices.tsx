@@ -1,12 +1,12 @@
 import { type FormEvent, use, useState } from 'react'
-import { type ModelPrice, Price } from '../../shared/usage'
-import { ipcErrorMessage } from '../ipcErrorMessage'
+import { type ModelPrice, Price } from '../../../shared/usage'
+import { ipcErrorMessage } from '../../ipcErrorMessage'
 import { CNY_PER_USD, MEASURES, MeasureContext } from './measure'
-import { ModelLogo } from './ModelLogo'
-import { Button, PrimaryButton } from '../ui/Button'
-import { SettingsSection } from './SettingsSection'
+import { ModelLogo } from '../ModelLogo'
+import { Button, PrimaryButton } from '../../ui/Button'
+import { SettingsSection } from '../SettingsSection'
 import { tokenLabel, unitPrice } from './usageFormat'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 interface Props {
   prices: ModelPrice[] // of the models the range used

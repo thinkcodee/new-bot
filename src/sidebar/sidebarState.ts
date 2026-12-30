@@ -81,10 +81,13 @@ export const addUnread = (state: SidebarState, id: string): SidebarState => ({
 })
 
 /** The user is looking at these bots' chats at `at`: what failed until then is not news to them. */
-export const markSeen = (state: SidebarState, ids: string[], at: number): SidebarState => ({
+const markSeen = (state: SidebarState, ids: string[], at: number): SidebarState => ({
   ...state,
   seenAt: { ...state.seenAt, ...Object.fromEntries(ids.map((id) => [id, at])) },
 })
+
+export const markChatOpened = (state: SidebarState, previousId: string, openedId: string, at: number) =>
+  markSeen(setUnread(state, openedId, false), [previousId, openedId], at)
 
 /** Bots never looked at count as seen at `at`: the failures from before the sidebar showed them are old news. */
 export const markUnseenAsSeen = (state: SidebarState, at: number): SidebarState =>

@@ -1,5 +1,4 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/device_menu.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -9,6 +8,7 @@ import 'package:new_bot_mobile/pairing/shared_bots.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class DeviceSettings extends StatelessWidget {
   const DeviceSettings(this.links, this.current, {super.key});

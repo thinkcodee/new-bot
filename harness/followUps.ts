@@ -9,6 +9,7 @@ import { TIMEZONE } from '../shared/timezone'
 import { collaborationSource, notifyCollaboration } from './collaborationStore'
 import { describeError } from './describeError'
 import type { Store } from './store'
+import { taskConclusionText } from './taskTranscript'
 import { clip } from './textWindow'
 import type { Task } from './types'
 
@@ -55,15 +56,14 @@ export function createFollowUps(
     if (!task || task.botId !== item.to || task.requestedBy !== item.from)
       return update(item, { status: 'failed', problem: strings().harness.followUps.taskMissing })
     if (isUnfinished(task)) return
-    if (task.status === 'done') {
-      const conclusion = store.lastEntry(task.id)
-      if (conclusion?.kind === 'bot')
-        return update(item, {
-          status: 'review',
-          result: clip(conclusion.text, PREVIEW_CHARS) + (conclusion.text.length > PREVIEW_CHARS ? '…' : ''),
-        })
+    const conclusion = taskConclusionText(store, task)
+    if (conclusion !== undefined)
+      return update(item, {
+        status: 'review',
+        result: clip(conclusion, PREVIEW_CHARS) + (conclusion.length > PREVIEW_CHARS ? '…' : ''),
+      })
+    if (task.status === 'done')
       return update(item, { status: 'failed', problem: strings().harness.tasks.conclusionMissing })
-    }
     if (task.status === 'stopped') return update(item, { status: 'cancelled' })
     update(item, { status: 'failed', problem: task.failureReason ?? strings().harness.tasks.interrupted })
   }

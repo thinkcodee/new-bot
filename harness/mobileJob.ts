@@ -9,6 +9,7 @@ import type { Task } from './types'
 import type { Routine } from './routines'
 import { partChange } from './taskProcess'
 import type { createTaskRecorder } from './taskRecorder'
+import { taskInstruction } from './taskTranscript'
 import { runTurn } from './turn'
 import { webSearch, type SearchConfig } from './webSearch'
 
@@ -36,8 +37,8 @@ export function repeatJob(
     !canRepeat?.(source.mobileGrant, botId)
   )
     return
-  const first = store.range(source.id, 1, 1)[0]
-  if (first?.kind !== 'from-bot') return
+  const brief = taskInstruction(store, source.id)
+  if (brief === undefined) return
   const request = {
     kind: 'handoff',
     operation: randomBytes(16).toString('hex'),
@@ -45,7 +46,7 @@ export function repeatJob(
     text: source.title,
     work: source.mobileReport,
   } as const
-  return { brief: first.text, origin: { kind: 'handoff', grant: source.mobileGrant, request } as const }
+  return { brief, origin: { kind: 'handoff', grant: source.mobileGrant, request } as const }
 }
 
 interface PhoneTurn {

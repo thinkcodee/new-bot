@@ -7,7 +7,7 @@ import { latestVersion, type MiniApp } from '../shared/miniApp'
 import type { SidebarState } from '../shared/sidebar'
 import { AbilityDialog, type OpenedAbility, openedSkill } from './bot/AbilityDialog'
 import type { DutyPage } from './bot/DutyDialog'
-import { BotPanel, type PanelTab } from './bot/BotPanel'
+import { BotPanel } from './bot/BotPanel'
 import { CustomTab } from './bot/CustomTab'
 import { createPromptDrafts } from './bot/promptDrafts'
 import { asleepOf } from './asleep'
@@ -32,6 +32,7 @@ import { deleteMiniApp, EMPTY_RUNS, miniAppRuns, rectOf } from './miniApp/miniAp
 import { type MessageFocus, NavigationContext, type TaskRef } from './NavigationContext'
 import { TasksContext } from './TasksContext'
 import { Onboarding } from './onboarding/Onboarding'
+import type { PanelTab } from './panelTab'
 import { Preferences } from './preferences'
 import { SettingsDialog } from './settings/SettingsDialog'
 import { UpdatePopup } from './settings/UpdatePopup'
@@ -49,7 +50,7 @@ import {
   dismissBot,
   forgetBot,
   INITIAL_SIDEBAR,
-  markSeen,
+  markChatOpened,
   markUnseenAsSeen,
   placeBot,
   renameBot,
@@ -108,7 +109,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     setBotId(id)
     setFocusedMessage(null)
     panelNav.showList()
-    setSidebar((state) => markSeen(setUnread(state, id, false), [bot.id, id], now))
+    setSidebar((state) => markChatOpened(state, bot.id, id, now))
     notices.seen(id)
   }
   const fill = (id: string, text: string) => drafts.edit(id, fillWith(text))

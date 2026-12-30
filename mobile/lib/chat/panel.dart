@@ -14,6 +14,9 @@ import 'package:new_bot_mobile/pairing/workspace.dart';
 import 'package:new_bot_mobile/runtime/model_page.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/beijing_time.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 void showPanel(
   BuildContext context,
@@ -250,10 +253,7 @@ List<Widget> _local(
           icon: CupertinoIcons.doc_text,
           subtitle: [
             if (note.kind == 'unfinished') strings.unfinished,
-            DateTime.fromMillisecondsSinceEpoch(
-              note.at,
-              isUtc: true,
-            ).add(const Duration(hours: 8)).toString().substring(0, 16),
+            beijingTimeFromMilliseconds(note.at),
           ].join(' · '),
           open: () => openNote(context, local, bot, note),
         ),

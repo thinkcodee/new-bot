@@ -14,6 +14,8 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class RemoteChat extends StatefulWidget {
   const RemoteChat({

@@ -1,6 +1,6 @@
 import { use } from 'react'
 import { MeasureContext } from './measure'
-import { ModelSwatch } from './ModelSwatch'
+import { ModelSwatch } from '../ModelSwatch'
 import { byPeriod, type Periods } from './periods'
 import { UsageChart } from './UsageChart'
 import { dayLabel, tokenLabel } from './usageFormat'
@@ -16,7 +16,7 @@ import {
   totalsOf,
   type UsageNames,
 } from './usageStats'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 interface Props {
   view: MeasuredView

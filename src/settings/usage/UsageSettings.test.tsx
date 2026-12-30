@@ -1,9 +1,9 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MAIN_BOT } from '../../shared/bot'
-import { setLanguage } from '../../shared/language'
-import type { ModelPrice, Price, UsageRecord, UsageView } from '../../shared/usage'
+import { MAIN_BOT } from '../../../shared/bot'
+import { setLanguage } from '../../../shared/language'
+import type { ModelPrice, Price, UsageRecord, UsageView } from '../../../shared/usage'
 import { UsageSettings } from './UsageSettings'
 
 afterEach(() => {

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { UsageRecord, UsageView } from '../../shared/usage'
+import type { UsageRecord, UsageView } from '../../../shared/usage'
 import { periodsOf } from './periods'
 
 const TODAY = 20_000

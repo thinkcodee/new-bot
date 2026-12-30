@@ -1,10 +1,10 @@
 import { type ReactNode, use } from 'react'
-import type { UsageRecord } from '../../shared/usage'
+import type { UsageRecord } from '../../../shared/usage'
 import { type Measure, MeasureContext } from './measure'
-import { ModelSwatch } from './ModelSwatch'
+import { ModelSwatch } from '../ModelSwatch'
 import { tokenLabel, valueLabel } from './usageFormat'
 import { type Dimension, type Group, groupBy, type UsageNames } from './usageStats'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 interface Props {
   group: Group

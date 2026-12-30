@@ -212,6 +212,7 @@ void main() {
   ) async {
     await launch(tester);
     await press(tester, 'Load earlier');
+    expect(find.text('#21 · 2020-09-13 20:26'), findsOneWidget);
     await press(tester, 'Past');
     await press(tester, 'Quote');
     expect(find.text('Unabridged'), findsOneWidget);

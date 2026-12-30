@@ -15,7 +15,7 @@ import { ReleaseNotes } from './ReleaseNotes'
 import { RELEASES } from './releases'
 import { ConnectorsSettings } from './ConnectorsSettings'
 import type { UpdateProps } from './UpdateCheck'
-import { UsageSettings } from './UsageSettings'
+import { UsageSettings } from './usage/UsageSettings'
 import { strings } from '../../shared/strings'
 
 export type SettingsPage =

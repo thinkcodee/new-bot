@@ -1,12 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/theme.dart';
 
-/// Every form field resolves the surface and text against the same appearance.
-BoxDecoration fieldSurface(BuildContext context) => BoxDecoration(
-  color: Palette.surface.resolveFrom(context),
-  borderRadius: cardRadius,
-);
-
 class Field extends StatelessWidget {
   const Field(
     this.label,

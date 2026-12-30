@@ -514,6 +514,25 @@ it('waits for the first page before requesting an earlier search hit', () => {
   expect(onLoadEarlier).toHaveBeenCalledOnce()
 })
 
+it('returns through consecutive mentions one chat at a time without rereading cached history', async () => {
+  const [chief, secretary, repo] = DEMO_SIDEBAR.bots
+  const mention = (bot: Bot): Entry[] => [{ kind: 'bot', seq: 1, at: 1, text: `[助手](bot:${bot.id})` }]
+  const { user, update, navigation, onLoadEarlier } = renderChat(mention(secretary))
+  await user.click(screen.getByRole('button', { name: secretary.name }))
+  update(mention(repo), [], secretary)
+  await user.click(screen.getByRole('button', { name: repo.name }))
+  update([], [], repo)
+
+  await user.click(screen.getByRole('button', { name: `返回 ${secretary.name}` }))
+  expect(navigation.openBot).toHaveBeenLastCalledWith(secretary.id)
+  update(mention(repo), [], secretary)
+  await user.click(screen.getByRole('button', { name: `返回 ${chief.name}` }))
+  expect(navigation.openBot).toHaveBeenLastCalledWith(chief.id)
+  update(mention(secretary))
+  expect(screen.queryByRole('button', { name: /^返回/ })).not.toBeInTheDocument()
+  expect(onLoadEarlier).not.toHaveBeenCalled()
+})
+
 it('restores the earlier page on return from a mention even after a cache eviction', async () => {
   const other = DEMO_SIDEBAR.bots[1]
   const entries: Entry[] = [{ kind: 'bot', seq: 42, at: 42, text: `[助手](bot:${other.id})` }]

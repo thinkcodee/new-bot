@@ -12,6 +12,7 @@ import { EMPTY_THREAD, harnessState } from './harnessState'
 import type { Tasks } from './TasksContext'
 import { ipcErrorMessage } from './ipcErrorMessage'
 import { type Drafts, dropQuotes } from './chat/drafts'
+import { createSendQueue } from './chat/sendQueue'
 import { createStreamedReplies } from './chat/streamedReplies'
 import { createDebugContext } from './island/debugContext'
 import type { TaskRef } from './NavigationContext'
@@ -66,8 +67,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
       },
     )
   })
-  const preparing = useRef(new Map<string, Promise<void>>())
-  const pendingQuotes = useRef(new Set<{ botId: string; seq: number }>())
+  const [sendQueue] = useState(createSendQueue)
   const [histories] = useState(() => createChatHistories(dispatch))
   const panelReads = useRef(new Map<string, PanelRead>())
   const processReads = useRef(new Map<string, { hasUpdate: boolean; isCheckingEnd: boolean }>())
@@ -102,9 +102,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
       case 'deleted': {
         histories.changed(event)
         options.drafts.edit(event.botId, dropQuotes(event.seqs))
-        for (const pending of pendingQuotes.current) {
-          if (pending.botId === event.botId && event.seqs.includes(pending.seq)) pendingQuotes.current.delete(pending)
-        }
+        sendQueue.dropQuotes(event.botId, event.seqs)
         return dispatch(event)
       }
       case 'routine-reviews':
@@ -396,8 +394,6 @@ export function useHarness(bridge: AppBridge, options: Options) {
       }
       const isDuty = isDutyRequest(text, files, quoteSeq, miniAppId)
       dispatch({ kind: 'sent', botId, quoteSeq, isDutyRequest: isDuty })
-      const quote = quoteSeq === null ? null : { botId, seq: quoteSeq }
-      if (quote) pendingQuotes.current.add(quote)
       const finish = () => {
         if (isDuty) dispatch({ kind: 'duty-request-finished', botId })
       }
@@ -406,19 +402,14 @@ export function useHarness(bridge: AppBridge, options: Options) {
         dispatch({ kind: 'send-failed', botId, quoteSeq, message: ipcErrorMessage(error) })
         finish()
       }
-      const ready = (preparing.current.get(botId) ?? Promise.resolve())
-        .then(async () => {
-          const attachments = await Promise.all(
-            files.map(async (file) => ({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) })),
-          )
-          const seq = quote && pendingQuotes.current.has(quote) ? quote.seq : null
+      sendQueue.prepare({
+        botId,
+        files,
+        quoteSeq,
+        onReady(attachments, seq) {
           bridge.send(botId, text, attachments, seq, miniAppId).then(finish, fail)
-        })
-        .catch(fail)
-      preparing.current.set(botId, ready)
-      ready.then(() => {
-        if (quote) pendingQuotes.current.delete(quote)
-        if (preparing.current.get(botId) === ready) preparing.current.delete(botId)
+        },
+        onFailure: fail,
       })
       return true
     },

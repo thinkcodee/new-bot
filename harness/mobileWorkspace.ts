@@ -13,6 +13,7 @@ import { TIMEZONE } from '../shared/timezone'
 import { newId } from '../shared/newId'
 import { routineViews, patchRoutine, updateRoutines } from './routines'
 import type { Store } from './store'
+import { taskConclusionText, taskInstruction } from './taskTranscript'
 import type { BotBrain, Task } from './types'
 import type { Workspace } from './workspace'
 
@@ -231,10 +232,10 @@ export function mobileWorkspace(
       case 'source': {
         const task = taskFor(grant, botId, id ?? '')
         if (task.mobileGrant !== grant || !task.mobileReport) throw invalid()
-        const original = store.range(task.id, 1, 1)[0]
-        if (original?.kind !== 'from-bot') throw invalid()
+        const instruction = taskInstruction(store, task.id)
+        if (instruction === undefined) throw invalid()
         return page([
-          item('source', task.id, task.title, original.text),
+          item('source', task.id, task.title, instruction),
           ...(task.mobileEvidence
             ? [item('evidence', task.id, task.mobileReport.search?.query ?? '', task.mobileEvidence)]
             : []),
@@ -242,7 +243,7 @@ export function mobileWorkspace(
       }
       case 'task': {
         const task = taskFor(grant, botId, id ?? '')
-        const closing = store.lastEntry(task.id)
+        const result = taskConclusionText(store, task) ?? ''
         const process = store.process(task.id)
         const steps =
           process?.steps
@@ -256,7 +257,6 @@ export function mobileWorkspace(
               ),
             ) ?? []
         const last = task.endedAt ?? task.heardAt ?? task.startedAt ?? task.createdAt
-        const result = task.status === 'done' && closing?.kind === 'bot' ? closing.text : ''
         return page([
           item(task.status, task.id, task.title, result),
           ...steps,
@@ -335,15 +335,15 @@ export function mobileWorkspace(
       task.requestedBy !== task.botId
     )
       throw invalid()
-    const original = store.range(task.id, 1, 1)[0]
-    if (original?.kind !== 'from-bot') throw invalid()
+    const instruction = taskInstruction(store, task.id)
+    if (instruction === undefined) throw invalid()
     const cron = [minute, hour, '*', '*', day].join(' ')
     const times = new Cron(cron, { mode: '5-part', timezone: TIMEZONE }).nextRuns(3).map((date) => date.toISOString())
-    const key = stamp([taskId, grant, cron, original.text, times])
+    const key = stamp([taskId, grant, cron, instruction, times])
     if (!version)
       return page([
         item('schedule', key, task.title, times.join('\n')),
-        item('source', taskId, task.title, original.text),
+        item('source', taskId, task.title, instruction),
       ])
     if (key !== version) throw invalid()
     const routine = {

@@ -77,12 +77,16 @@ beforeEach(() => {
   events = []
 })
 
+interface SetupOptions {
+  limits?: () => Partial<Limits>
+  mcp?: Mcp
+  models?: ModelChoices
+  codingAgents?: CodingAgents
+}
+
 function setup(
   model: MockLanguageModelV4 | null,
-  limits: () => Partial<Limits> = () => ({}),
-  mcp = NO_MCP,
-  models = choicesOf(),
-  codingAgents = NO_CODING_AGENTS,
+  { limits = () => ({}), mcp = NO_MCP, models = choicesOf(), codingAgents = NO_CODING_AGENTS }: SetupOptions = {},
 ) {
   const store = createStore(path.join(dir, 'app.db'))
   store.syncRoster([
@@ -701,7 +705,7 @@ describe('harness turn', () => {
         throw new APICallError({ message: 'Unavailable', url: 'https://example.test', requestBodyValues: {} })
       },
     })
-    const { store, harness } = setup(main, undefined, undefined, choicesOf({ [KIMI.model]: chat }))
+    const { store, harness } = setup(main, { models: choicesOf({ [KIMI.model]: chat }) })
     store.updateBot('chief', { model: KIMI })
     store.append('chief', {
       kind: 'tool',
@@ -818,7 +822,7 @@ describe('harness turn', () => {
   it('allows a real question when there is too little to draft a first duty', async () => {
     const question = { question: '你主要想让我管什么？', answers: ['安排日程', '整理资料'] }
     const model = new MockLanguageModelV4({ doStream: [step(undefined, [{ name: 'ask_user', input: question }])] })
-    const { store, harness } = setup(model, () => ({ chatSteps: 1 }))
+    const { store, harness } = setup(model, { limits: () => ({ chatSteps: 1 }) })
     harness.setDebug(true)
     await harness.send('secretary', strings().bot.duty.planStarter)
     expect(store.decisions('secretary')).toMatchObject([{ ask: { kind: 'question', question } }])
@@ -1109,7 +1113,7 @@ describe('harness turn', () => {
         step('好了。'),
       ],
     })
-    const { store, harness } = setup(model, () => ({ maxFlows: 1 }))
+    const { store, harness } = setup(model, { limits: () => ({ maxFlows: 1 }) })
     withFlow(store)
     await harness.send('chief', '周报也存一个，发版那个不要了')
     expect(toolOutputs(store, 'save_flow')).toEqual([expect.stringContaining('最多 1 个流程')])
@@ -1327,7 +1331,7 @@ describe('harness turn', () => {
       },
       doStream: [step('好')],
     })
-    const { store, harness } = setup(model, () => ({ recentEntries: 1 }))
+    const { store, harness } = setup(model, { limits: () => ({ recentEntries: 1 }) })
     store.append('chief', { kind: 'unsent', text: '发布机密草稿' })
     store.append('chief', { kind: 'user', text: '继续整理周报' })
     await harness.send('chief', '继续')
@@ -1407,7 +1411,7 @@ describe('harness turn', () => {
           : step('停了以后不该说的话'),
     })
     const slowList: ModelChoices = { ...choicesOf(), listModels: () => released.then(() => ['kimi-k2']) }
-    const { store, harness } = setup(model, () => ({}), NO_MCP, slowList)
+    const { store, harness } = setup(model, { models: slowList })
     const reply = harness.send('chief', '有哪些模型')
     await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'activity' })))
     harness.stopReply('chief', startedRuns()[0])
@@ -1419,7 +1423,7 @@ describe('harness turn', () => {
 
   it('ends a reply whose model goes silent mid-answer with an error, instead of waiting forever', async () => {
     const model = new MockLanguageModelV4({ doStream: async ({ abortSignal }) => stalled(abortSignal, '写到一半') })
-    const { harness } = setup(model, () => ({ modelSilenceSeconds: 0.05 }))
+    const { harness } = setup(model, { limits: () => ({ modelSilenceSeconds: 0.05 }) })
     await harness.send('chief', '写首长诗')
     expect(events).toContainEqual(
       expect.objectContaining({ kind: 'error', message: expect.stringContaining('没有回应') }),
@@ -1429,7 +1433,7 @@ describe('harness turn', () => {
   it('tells the user a reply that used up its steps mid-work may be unfinished, instead of stopping quietly', async () => {
     const working = () => step('再记一条', [{ name: 'remember', input: { text: '喜欢简洁', scope: 'user' } }])
     const model = new MockLanguageModelV4({ doStream: [working(), working()] })
-    const { harness } = setup(model, () => ({ chatSteps: 2 }))
+    const { harness } = setup(model, { limits: () => ({ chatSteps: 2 }) })
     await harness.send('chief', '把我的偏好都记下来')
     expect(events).toContainEqual(
       expect.objectContaining({ kind: 'error', message: expect.stringContaining('用完了 2 步') }),
@@ -1605,7 +1609,7 @@ describe('harness turn', () => {
 
   it('shows the chat as many ended tasks as the limits say, past the panel', async () => {
     const model = new MockLanguageModelV4({ doStream: [step('好。')] })
-    const { store, harness } = setup(model, () => ({ endedTasksShown: 50 }))
+    const { store, harness } = setup(model, { limits: () => ({ endedTasksShown: 50 }) })
     const task = { botId: 'chief', requestedBy: 'chief', source: { kind: 'chat' as const }, statusText: '' }
     for (let n = 1; n <= 50; n++)
       store.saveTask({ ...task, id: `t${n}`, title: `调研 ${n}`, status: 'done', createdAt: n, endedAt: n })
@@ -1639,7 +1643,7 @@ describe('harness turn', () => {
         }
       },
     })
-    const { store, harness } = setup(model, () => ({ recentEntries: 2 }))
+    const { store, harness } = setup(model, { limits: () => ({ recentEntries: 2 }) })
     for (const text of ['旧地址', '保留的消息', '三', '四']) store.append('chief', { kind: 'user', text })
     await harness.send('chief', '继续')
     expect(JSON.stringify(model.doStreamCalls[0].prompt)).not.toContain('旧地址')
@@ -1658,7 +1662,7 @@ describe('harness turn', () => {
         warnings: [],
       },
     })
-    const { store, harness } = setup(model, () => ({ recentEntries: 10 }))
+    const { store, harness } = setup(model, { limits: () => ({ recentEntries: 10 }) })
     for (let index = 0; index < 21; index++) store.append('chief', { kind: 'user', text: '历史' })
     store.updateBot('chief', { summary: '之前的摘要', summarizedUpTo: 1 })
     await harness.send('chief', '接着说')
@@ -1677,7 +1681,7 @@ describe('harness turn', () => {
         warnings: [],
       },
     })
-    const { store, harness } = setup(model, () => ({ recentEntries: 10 }))
+    const { store, harness } = setup(model, { limits: () => ({ recentEntries: 10 }) })
     for (let index = 0; index < 20; index++) store.append('chief', { kind: 'user', text: '历史' })
     await harness.send('chief', '继续')
     expect(systemOf(model, 0)).toContain('完整摘要')
@@ -1693,7 +1697,7 @@ describe('harness turn', () => {
         warnings: [],
       },
     })
-    const { store, harness } = setup(model, () => ({ recentEntries: 10 }))
+    const { store, harness } = setup(model, { limits: () => ({ recentEntries: 10 }) })
     for (let index = 1; index <= 70; index++) store.append('chief', { kind: 'user', text: `msg-${index}-` })
     store.updateBot('chief', { summary: '旧摘要', summarizedUpTo: 60 })
     harness.deleteMessages('chief', [1])
@@ -1776,7 +1780,7 @@ describe('harness turn', () => {
         warnings: [],
       },
     })
-    const { store, harness } = setup(model, () => ({ recentEntries: 40 }))
+    const { store, harness } = setup(model, { limits: () => ({ recentEntries: 40 }) })
     for (let i = 0; i < 30; i++) {
       store.append('chief', { kind: 'user', text: `问 ${i}` })
       store.append('chief', { kind: 'tool', name: 'read_file', input: { path: 'a.md' }, output: 'q'.repeat(50) })
@@ -2122,7 +2126,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [weeklyOnKimi]), now('等新要求。'), now(undefined, [startTask('周报')]), now('不做了。')],
       task: [now('完成')],
     })
-    const { store, harness } = setup(model, () => ({}), NO_MCP, { ...choicesOf(), listModels })
+    const { store, harness } = setup(model, { models: { ...choicesOf(), listModels } })
     const first = harness.send('chief', '用 Kimi 写周报')
     await vi.waitFor(() => expect(listModels).toHaveBeenCalledOnce())
     const stop = harness.send('chief', '先别做周报了，不要创建文件')
@@ -2147,7 +2151,7 @@ describe('background tasks', () => {
       ],
       task: [task.held('旧稿'), now('新稿')],
     })
-    const { store, harness } = setup(model, () => ({}), NO_MCP, { ...choicesOf(), listModels })
+    const { store, harness } = setup(model, { models: { ...choicesOf(), listModels } })
     const first = harness.send('chief', '用 Kimi 写周报')
     await vi.waitFor(() => expect(listModels).toHaveBeenCalledOnce())
     const [running] = store.tasksOf('chief', 1)
@@ -2168,7 +2172,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [weeklyOnKimi])],
       task: [now('完成')],
     })
-    const { store, harness } = setup(model, () => ({}), NO_MCP, { ...choicesOf(), listModels })
+    const { store, harness } = setup(model, { models: { ...choicesOf(), listModels } })
     const first = harness.send('chief', '用 Kimi 写周报')
     await vi.waitFor(() => expect(listModels).toHaveBeenCalledOnce())
     const busy = events.find((event) => event.kind === 'busy' && event.busy)
@@ -2231,7 +2235,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('甲'), startTask('乙')]), now('开了。')],
       task: [now(undefined, [{ name: 'run_command', input: { command: 'echo ok' } }]), now('好了')],
     })
-    const { store, harness } = setup(model, () => ({ runningTasks: 1 }))
+    const { store, harness } = setup(model, { limits: () => ({ runningTasks: 1 }) })
     const commandExit = Promise.withResolvers<string>()
     const run = vi.spyOn(command, 'runCommand').mockReturnValueOnce(commandExit.promise)
     try {
@@ -2262,7 +2266,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('甲'), startTask('乙')]), now('开了。')],
       task: [now(undefined, [{ name: 'run_command', input: { command: 'echo ok' } }]), now('好了')],
     })
-    const { store, harness } = setup(model, () => ({ runningTasks: 1 }))
+    const { store, harness } = setup(model, { limits: () => ({ runningTasks: 1 }) })
     const commandExit = Promise.withResolvers<string>()
     const exited = Promise.withResolvers<void>()
     const run = vi.spyOn(command, 'runCommand').mockReturnValueOnce(commandExit.promise)
@@ -2309,7 +2313,7 @@ describe('background tasks', () => {
       ],
       task: [now(undefined, [{ name: 'run_command', input: { command: 'echo ready' } }])],
     })
-    const { store, harness } = setup(model, () => ({}), NO_MCP, { ...choicesOf(), listModels })
+    const { store, harness } = setup(model, { models: { ...choicesOf(), listModels } })
     const commandExit = Promise.withResolvers<string>()
     const run = vi.spyOn(command, 'runCommand').mockReturnValueOnce(commandExit.promise)
     const reply = harness.send('chief', '开始')
@@ -2411,7 +2415,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('甲'), startTask('乙')]), now('开了。')],
       task: ['one', 'two'].map((name) => now(undefined, [{ name: 'run_command', input: { command: name } }])),
     })
-    const { store, harness } = setup(model, () => ({ runningTasks: 2 }))
+    const { store, harness } = setup(model, { limits: () => ({ runningTasks: 2 }) })
     const first = Promise.withResolvers<string>()
     const second = Promise.withResolvers<string>()
     const run = vi.spyOn(command, 'runCommand').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
@@ -2507,7 +2511,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('调研')]), now('开了。')],
       task: [(abortSignal) => stalled(abortSignal, '查到一半')],
     })
-    const { store, harness } = setup(model, () => ({ modelSilenceSeconds: 0.05 }))
+    const { store, harness } = setup(model, { limits: () => ({ modelSilenceSeconds: 0.05 }) })
     await harness.send('chief', '调研一下')
     await reported(store)
     expect(store.tasksOf('chief', 10)).toMatchObject([
@@ -2542,7 +2546,7 @@ describe('background tasks', () => {
     const installed = [{ id: 'codex', name: 'Codex', canSetEffort: true }]
     const agents: CodingAgents = { installed: () => installed, found: async () => installed, run: vi.fn() }
     const model = scriptedModel({ chat: [now(undefined, [startTask('调研')]), now('开了。')], task: [now('好了')] })
-    const { store, harness } = setup(model, undefined, twoServers().mcp, choicesOf(), agents)
+    const { store, harness } = setup(model, { mcp: twoServers().mcp, codingAgents: agents })
     await harness.send('chief', '调研一下')
     await reported(store)
     const task = taskCalls(model)[0]
@@ -2574,7 +2578,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('修 bug')]), now('开了。')],
       task: [now(undefined, [handOff]), now('修好了，会话 s-1')],
     })
-    const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf(), agents)
+    const { store, harness } = setup(model, { codingAgents: agents })
     await harness.send('chief', '修个 bug')
     await reported(store)
     expect(run).toHaveBeenCalledWith(
@@ -2603,7 +2607,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('修 bug')]), now('开了。')],
       task: [now(undefined, [handOff]), now('修好了')],
     })
-    const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf(), agents)
+    const { store, harness } = setup(model, { codingAgents: agents })
     await harness.send('chief', '修个 bug')
     await reported(store)
     const [task] = store.tasksOf('chief', 1)
@@ -2643,7 +2647,7 @@ describe('background tasks', () => {
       ],
       task: [now(undefined, [handOff()]), now('修好了'), now(undefined, [handOff('s-1')]), now('改好了')],
     })
-    const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf(), agents)
+    const { store, harness } = setup(model, { codingAgents: agents })
     await harness.send('chief', '修登录页')
     await reported(store)
     await harness.send('chief', '注册页也照着改')
@@ -2851,7 +2855,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('调研')]), now('开了。')],
       task: Array.from({ length: 3 }, () => working),
     })
-    const { store, harness } = setup(model, () => ({ taskSteps: 3 }))
+    const { store, harness } = setup(model, { limits: () => ({ taskSteps: 3 }) })
     await harness.send('chief', '调研一下')
     await reported(store)
     expect(store.history('chief').at(-2)).toMatchObject({
@@ -2898,7 +2902,7 @@ describe('background tasks', () => {
       task: [tasks.held('好了'), tasks.held('好了')],
     })
     let runningTasks = 1
-    const { store, harness } = setup(model, () => ({ runningTasks }))
+    const { store, harness } = setup(model, { limits: () => ({ runningTasks }) })
     await harness.send('chief', '做两件事')
     const statuses = () =>
       store
@@ -2979,7 +2983,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('点按钮')]), now('开了。')],
       task: [now(undefined, [{ name: 'browser__click', input: {} }]), now('点好了')],
     })
-    const { store, harness } = setup(model, undefined, mcp)
+    const { store, harness } = setup(model, { mcp })
     await harness.send('chief', '帮我点一下按钮')
     await reported(store)
     expect(click).toHaveBeenCalledOnce()
@@ -2991,7 +2995,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('查资料', '查一下资料', 'secretary')]), now('开了。')],
       task: [],
     })
-    const { store, harness } = setup(model, undefined, twoServers().mcp)
+    const { store, harness } = setup(model, { mcp: twoServers().mcp })
     await harness.send('secretary', '查一下资料')
     await vi.waitFor(() => expect(store.tasksOf('secretary', 10)).toMatchObject([{ status: 'done' }]))
     expect(JSON.stringify(chatCalls(model)[0].prompt)).not.toContain('MCP')
@@ -3002,7 +3006,7 @@ describe('background tasks', () => {
   it('gives a bot only the MCP servers the main bot handed it, and names only those in its prompt', async () => {
     const script = { chat: [giveServers(['browser']), now('分好了。')], task: [] }
     const model = scriptedModel(script)
-    const { store, harness } = setup(model, undefined, twoServers().mcp)
+    const { store, harness } = setup(model, { mcp: twoServers().mcp })
     await harness.send('chief', '让秘书能用浏览器')
     script.chat.push(now(undefined, [startTask('点按钮', '点一下按钮', 'secretary')]), now('开了。'))
     await harness.send('secretary', '帮我点一下按钮')
@@ -3014,7 +3018,7 @@ describe('background tasks', () => {
 
   it('refuses to hand out an MCP server that is not configured, naming the ones that are', async () => {
     const model = scriptedModel({ chat: [giveServers(['playwright']), now('没分成。')], task: [] })
-    const { store, harness } = setup(model, undefined, twoServers().mcp)
+    const { store, harness } = setup(model, { mcp: twoServers().mcp })
     await harness.send('chief', '让秘书能用 playwright')
     expect(toolOutputs(store, 'set_mcp_servers')).toEqual([expect.stringContaining('browser、files')])
     expect(store.get().bots.secretary.mcpServers).toEqual([])
@@ -3022,7 +3026,7 @@ describe('background tasks', () => {
 
   it('shows the main bot which MCP servers each bot was handed', async () => {
     const model = scriptedModel({ chat: [giveServers(['files']), now('分好了。')], task: [] })
-    const { harness } = setup(model, undefined, twoServers().mcp)
+    const { harness } = setup(model, { mcp: twoServers().mcp })
     await harness.send('chief', '让秘书能读文件')
     await harness.send('chief', '现在谁能用什么？')
     expect(systemOf(model, 2)).toContain('秘书（secretary）：files')
@@ -3033,7 +3037,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('点按钮', '点一下按钮', 'secretary')]), now('开了。')],
       task: [],
     })
-    const { store, harness } = setup(model, undefined, twoServers().mcp)
+    const { store, harness } = setup(model, { mcp: twoServers().mcp })
     store.updateBot('secretary', { mcpServers: undefined })
     await harness.send('secretary', '帮我点一下按钮')
     await vi.waitFor(() => expect(store.tasksOf('secretary', 10)).toMatchObject([{ status: 'done' }]))
@@ -3227,7 +3231,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('调研')]), now('开了。')],
       task: [hangUntilAborted],
     })
-    const { store, harness } = setup(model, () => ({ taskTimeoutMinutes: 50 / 60_000 }))
+    const { store, harness } = setup(model, { limits: () => ({ taskTimeoutMinutes: 50 / 60_000 }) })
     await harness.send('chief', '调研一下')
     await reported(store)
     expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', status: 'failed' })
@@ -3449,7 +3453,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('日报'), startTask('周报')]), now('开始了')],
       task: [first.held('日报好了'), now('周报好了')],
     })
-    const { store, harness } = setup(model, () => ({ runningTasks: 1 }))
+    const { store, harness } = setup(model, { limits: () => ({ runningTasks: 1 }) })
     await harness.send('chief', '写日报和周报')
     const waiting = store.tasksOf('chief', 2).find((task) => task.status === 'waiting')
     if (!waiting) throw new Error('missing waiting task')
@@ -3465,7 +3469,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [startTask('日报')]), now('开始了')],
       task: [first.held('旧版')],
     })
-    const { store, harness } = setup(model, () => ({ taskSteps: 1 }))
+    const { store, harness } = setup(model, { limits: () => ({ taskSteps: 1 }) })
     await harness.send('chief', '写日报')
     const [running] = store.tasksOf('chief', 1)
     harness.amendTask('chief', running.id, '只要摘要', 0)
@@ -3546,7 +3550,7 @@ describe('background tasks', () => {
 
   it('runs a task on the model the bot names, and tells the chat which one it ran on', async () => {
     const model = scriptedModel({ chat: [now(undefined, [onKimi]), now('开了。')], task: [] })
-    const { store, harness } = setup(model, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimiModel([step('巡检完了')]) }))
+    const { store, harness } = setup(model, { models: choicesOf({ 'kimi-k2': kimiModel([step('巡检完了')]) }) })
     await harness.send('chief', '用 Kimi 巡检')
     await reported(store)
     expect(taskCalls(model)).toHaveLength(0)
@@ -3577,7 +3581,7 @@ describe('background tasks', () => {
       input: { title: '发版说明', brief: '写 0.8 的', botId: 'chief', flowId: 'f1' },
     }
     const model = scriptedModel({ chat: [now(undefined, [byFlow]), now('开了。')], task: [] })
-    const { store, harness } = setup(model, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimiModel([step('草稿')]) }))
+    const { store, harness } = setup(model, { models: choicesOf({ 'kimi-k2': kimiModel([step('草稿')]) }) })
     await harness.setBotModel('chief', 'tasks', { ...KIMI, model: 'kimi-k2-turbo' })
     store.updateBot('chief', { flows: [{ ...RELEASE_FLOW, model: KIMI }] })
     await harness.send('chief', '写发版说明')
@@ -3589,12 +3593,7 @@ describe('background tasks', () => {
   it('switches a routine to another model, telling the panel, and runs it there from then on', async () => {
     const toKimi = { name: 'set_model', input: { target: 'routine', id: 'r1', model: KIMI } }
     const model = scriptedModel({ chat: [now(undefined, [toKimi]), now('改好了。')], task: [] })
-    const { store, harness } = setup(
-      model,
-      undefined,
-      NO_MCP,
-      choicesOf({ 'kimi-k2': kimiModel([step('日报：三件事')]) }),
-    )
+    const { store, harness } = setup(model, { models: choicesOf({ 'kimi-k2': kimiModel([step('日报：三件事')]) }) })
     withRoutine(store, true)
     await harness.send('chief', '日报改用 Kimi')
     const views = events.flatMap((event) => (event.kind === 'routines' ? event.routines : []))
@@ -3608,7 +3607,7 @@ describe('background tasks', () => {
   it('uses the manual task default for a routine but keeps its custom prompt in chat', async () => {
     const main = scriptedModel({ chat: [now('日报好了。')], task: [] })
     const kimi = kimiModel([step('日报：三件事')])
-    const { store, harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimi }))
+    const { store, harness } = setup(main, { models: choicesOf({ 'kimi-k2': kimi }) })
     withRoutine(store, true)
     harness.setCustomPrompt('chief', '请在每句话前放一个星号')
     await harness.setBotModel('chief', 'tasks', KIMI)
@@ -3625,7 +3624,7 @@ describe('background tasks', () => {
       chat: [now(undefined, [toKimi]), now('改好了。'), now(undefined, [patrol]), now('开了。')],
       task: [],
     })
-    const { store, harness } = setup(model, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimiModel([step('巡检完了')]) }))
+    const { store, harness } = setup(model, { models: choicesOf({ 'kimi-k2': kimiModel([step('巡检完了')]) }) })
     await harness.setBotModel('chief', 'tasks', { ...KIMI, model: 'kimi-k2-turbo' })
     await harness.send('chief', '后台任务都用 Kimi')
     expect(store.get().bots.chief.taskModel).toEqual(KIMI)
@@ -3639,7 +3638,7 @@ describe('background tasks', () => {
 
   it('runs a task on the main model when its model cannot be reached, and tells the chat it fell back', async () => {
     const model = scriptedModel({ chat: [now(undefined, [onKimi]), now('开了。')], task: [now('巡检完了')] })
-    const { store, harness } = setup(model, undefined, NO_MCP, choicesOf({ 'kimi-k2': unreachableModel() }))
+    const { store, harness } = setup(model, { models: choicesOf({ 'kimi-k2': unreachableModel() }) })
     await harness.send('chief', '用 Kimi 巡检')
     await reported(store)
     expect(store.history('chief').at(-2)).toMatchObject({
@@ -3846,7 +3845,10 @@ describe('bot customization', () => {
       }),
     })
     const kimi = kimiModel()
-    const { store, harness } = setup(main, () => ({ recentEntries: 2 }), NO_MCP, choicesOf({ 'kimi-k2': kimi }))
+    const { store, harness } = setup(main, {
+      limits: () => ({ recentEntries: 2 }),
+      models: choicesOf({ 'kimi-k2': kimi }),
+    })
     for (const text of ['一', '二', '三', '四']) store.append('chief', { kind: 'user', text })
     harness.setDebug(true)
     harness.setCustomPrompt('chief', '先给三个例子')
@@ -3918,7 +3920,7 @@ describe('bot customization', () => {
   it('switches chat and task defaults independently, reporting the account and source to the panel', async () => {
     const kimi = kimiModel()
     const main = new MockLanguageModelV4({ doStream: [step('主模型的回复')] })
-    const { harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimi }))
+    const { harness } = setup(main, { models: choicesOf({ 'kimi-k2': kimi }) })
     const manual = { ...KIMI, isManual: true, isGone: false }
     await harness.setBotModel('chief', 'chat', KIMI)
     await harness.setBotModel('chief', 'tasks', KIMI)
@@ -3949,7 +3951,7 @@ describe('bot customization', () => {
 
   it('leaves the old choice in place if the account disconnects while listing models', async () => {
     const choices = choicesOf()
-    const { harness } = setup(null, undefined, NO_MCP, choices)
+    const { harness } = setup(null, { models: choices })
     const pending = harness.setBotModel('chief', 'chat', KIMI)
     choices.accounts = () => []
     await expect(pending).rejects.toThrow(KIMI.accountId)
@@ -3962,7 +3964,7 @@ describe('bot customization', () => {
     choices.listModels = vi.fn(choices.listModels).mockImplementationOnce(() => listing.promise)
     const change = { name: 'set_model', input: { target: 'tasks', model: KIMI } }
     const main = new MockLanguageModelV4({ doStream: [step(undefined, [change]), step('换好了')] })
-    const { store, harness } = setup(main, undefined, NO_MCP, choices)
+    const { store, harness } = setup(main, { models: choices })
     const earlier = harness.setBotModel('chief', 'tasks', { ...KIMI, model: 'kimi-k2-turbo' })
     await harness.send('chief', '后台任务改用 Kimi')
     listing.resolve(['kimi-k2-turbo'])
@@ -3973,7 +3975,7 @@ describe('bot customization', () => {
   it('supersedes only the pending change to the same bot and target, even when resetting to main', async () => {
     const listing = Promise.withResolvers<string[]>()
     const choices = { ...choicesOf(), listModels: () => listing.promise }
-    const { harness } = setup(null, undefined, NO_MCP, choices)
+    const { harness } = setup(null, { models: choices })
     const earlier = harness.setBotModel('chief', 'chat', KIMI)
     const tasks = harness.setBotModel('chief', 'tasks', KIMI)
     const secretary = harness.setBotModel('secretary', 'chat', KIMI)
@@ -3991,7 +3993,7 @@ describe('model choices', () => {
 
   it('replies on the model the user had it switch to', async () => {
     const main = new MockLanguageModelV4({ doStream: [step('主模型的回复')] })
-    const { store, harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimiModel() }))
+    const { store, harness } = setup(main, { models: choicesOf({ 'kimi-k2': kimiModel() }) })
     store.updateBot('chief', { model: KIMI })
     await harness.send('chief', '在吗')
     expect(main.doStreamCalls).toHaveLength(0)
@@ -4000,7 +4002,7 @@ describe('model choices', () => {
 
   it('replies on the main model when the chosen one cannot be reached, noting which one it stood in for', async () => {
     const main = new MockLanguageModelV4({ doStream: [step('主模型的回复')] })
-    const { store, harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': unreachableModel() }))
+    const { store, harness } = setup(main, { models: choicesOf({ 'kimi-k2': unreachableModel() }) })
     store.updateBot('chief', { model: KIMI })
     await harness.send('chief', '在吗')
     expect(store.history('chief').at(-1)).toMatchObject({
@@ -4025,7 +4027,7 @@ describe('model choices', () => {
     async ({ message, data }) => {
       const main = new MockLanguageModelV4({ doStream: [step('主模型的回复')] })
       const chosen = modelReturning404(message, data)
-      const { store, harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': chosen }))
+      const { store, harness } = setup(main, { models: choicesOf({ 'kimi-k2': chosen }) })
       store.updateBot('chief', { model: KIMI })
       await harness.send('chief', '在吗')
       expect(store.history('chief').at(-1)).toMatchObject({
@@ -4049,7 +4051,7 @@ describe('model choices', () => {
   ])('keeps a request off the main model when the chosen API says "$message"', async ({ message, data }) => {
     const main = new MockLanguageModelV4({ doStream: [step('主模型的回复')] })
     const chosen = modelReturning404(message, data)
-    const { store, harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': chosen }))
+    const { store, harness } = setup(main, { models: choicesOf({ 'kimi-k2': chosen }) })
     store.updateBot('chief', { model: KIMI })
     await harness.send('chief', '在吗')
     expect(main.doStreamCalls).toHaveLength(0)
@@ -4070,7 +4072,7 @@ describe('model choices', () => {
 
   it('switches its chat model when asked, telling the panel, and replies there from the next turn', async () => {
     const main = new MockLanguageModelV4({ doStream: [step(undefined, [switchChat(KIMI)]), step('换好了。')] })
-    const { store, harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimiModel() }))
+    const { store, harness } = setup(main, { models: choicesOf({ 'kimi-k2': kimiModel() }) })
     await harness.send('chief', '以后用 Kimi 跟我聊')
     expect(store.get().bots.chief.model).toEqual(KIMI)
     const shown = events.flatMap((event) => (event.kind === 'models' ? [event.models] : []))
@@ -4115,7 +4117,7 @@ describe('model choices', () => {
         warnings: [],
       },
     })
-    const { store, harness } = setup(main, undefined, NO_MCP, choicesOf({ 'kimi-k2': kimiModel() }))
+    const { store, harness } = setup(main, { models: choicesOf({ 'kimi-k2': kimiModel() }) })
     store.updateBot('chief', { model: KIMI })
     for (let i = 0; i < 170; i++) store.append('chief', { kind: i % 2 ? 'bot' : 'user', text: `msg ${i}` })
     await harness.send('chief', '继续')
@@ -4404,13 +4406,16 @@ describe('phone sessions', () => {
       createdAt: 1,
     } as const
     const inspect = () => harness.mobile.act(phone, { kind: 'inspect', section: 'task', botId: 'chief', id: task.id })
+    const lastEntry = vi.spyOn(store, 'lastEntry')
     store.saveTask({ ...task, status: 'running' })
     expect(JSON.stringify(inspect())).not.toContain('private-command')
     store.saveTask({ ...task, status: 'failed', failureReason: 'private-failure' })
     expect(JSON.stringify(inspect())).not.toContain('private-failure')
+    expect(lastEntry).not.toHaveBeenCalled()
     store.saveTask({ ...task, status: 'done' })
     store.append(task.id, { kind: 'bot', text: 'Build complete' })
     expect(inspect()).toMatchObject({ items: [{ kind: 'done', body: 'Build complete' }, { kind: 'time' }] })
+    expect(lastEntry).toHaveBeenCalledExactlyOnceWith(task.id)
     store.close()
   })
 
@@ -4444,7 +4449,7 @@ describe('phone sessions', () => {
         return step('Report saved')
       },
     })
-    const { store, harness } = setup(task, undefined, NO_MCP, choicesOf({ 'kimi-k2': chat }))
+    const { store, harness } = setup(task, { models: choicesOf({ 'kimi-k2': chat }) })
     harness.setCustomPrompt('chief', 'Desktop review instructions')
     await harness.setBotModel('chief', 'chat', KIMI)
     const submit = () => harness.mobile.act(phone, desktop)
@@ -4481,7 +4486,7 @@ describe('phone sessions', () => {
 
   it('rolls back an authorized desktop message receipt if recording the user entry fails', () => {
     const model = new MockLanguageModelV4({ doStream: [] })
-    const { store, harness } = setup(model, () => ({ runningTasks: 0 }))
+    const { store, harness } = setup(model, { limits: () => ({ runningTasks: 0 }) })
     const task = harness.mobile.act(phone, { ...request, kind: 'handoff', text: 'Review', operation: 'a'.repeat(32) })
     if (task.kind !== 'accepted') throw new Error('Missing receipt')
     vi.spyOn(store, 'append').mockImplementationOnce(() => {
@@ -4603,6 +4608,8 @@ describe('phone sessions', () => {
       createdAt: 1,
       statusText: '',
     })
+    store.append('t1', { kind: 'bot', text: 'x'.repeat(120001) })
+    expect(() => harness.mobile.act(phone, { ...desktop, taskQuote: 't1' })).toThrow()
     store.append('t1', { kind: 'bot', text: 'Reference answer' })
     expect(() => harness.mobile.act(phone, { ...desktop, botId: 'secretary', taskQuote: 't1' })).toThrow()
     harness.mobile.act(phone, { ...desktop, taskQuote: 't1' })
@@ -4895,6 +4902,9 @@ describe('phone sessions', () => {
     const schedule = harness.mobile.act(phone, repeat)
     if (schedule.kind !== 'page') throw new Error('Missing schedule')
     expect(schedule.items[0].body.split('\n')).toHaveLength(3)
+    const source = harness.mobile.act(phone, { kind: 'inspect', section: 'source', botId: 'chief', id: receipt.ref })
+    expect(schedule.items[1]).toMatchObject({ kind: 'source', body: expect.stringContaining('Selected text') })
+    expect(source).toMatchObject({ items: [schedule.items[1]] })
     expect(() => harness.mobile.act(phone, { ...repeat, version: 'stale' })).toThrow()
     const version = schedule.items[0].id
     const created = harness.mobile.act(phone, { ...repeat, version })
@@ -4913,7 +4923,7 @@ describe('phone sessions', () => {
   })
   const lookup = { kind: 'lookup', botId: 'chief', operation: request.operation } as const
   it('keeps a retried phone handoff separate from a desktop follow-up queued for the same bot', async () => {
-    const { store, harness } = setup(null, () => ({ runningTasks: 0 }))
+    const { store, harness } = setup(null, { limits: () => ({ runningTasks: 0 }) })
     const text = 'Check the release'
     const source = store.append('secretary', { kind: 'user', text })
     store.collaborations.save({
@@ -5029,7 +5039,7 @@ describe('phone sessions', () => {
   })
 
   it('recovers a queued handoff after a restart without running or reporting twice', () => {
-    const first = setup(null, () => ({ runningTasks: 0 }))
+    const first = setup(null, { limits: () => ({ runningTasks: 0 }) })
     const saved = first.harness.mobile.act(phone, submission)
     expect(first.store.tasksOf('chief', 1)[0]?.status).toBe('waiting')
     first.store.close()
@@ -5530,7 +5540,7 @@ describe('collaboration requests and clarifications', () => {
       }
       const other = new MockLanguageModelV4({ modelId: 'kimi-k2', doGenerate: reviewResult('null') })
       const model = new MockLanguageModelV4({ doStream: [step(undefined, [change]), step('请核对'), step('请核对')] })
-      const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf({ 'kimi-k2': other }))
+      const { store, harness } = setup(model, { models: choicesOf({ 'kimi-k2': other }) })
       store.syncRoster([
         { id: 'chief', name: 'CEO' },
         { id: 'secretary', name: otherName },

@@ -2,7 +2,6 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/chat_page.dart';
 import 'package:new_bot_mobile/chat/local_actions.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/welcome.dart';
@@ -15,6 +14,8 @@ import 'package:new_bot_mobile/runtime/phone_settings.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/settings/services.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 const isPhoneGuideVisible = false;
 

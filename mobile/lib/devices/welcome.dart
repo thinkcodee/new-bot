@@ -5,9 +5,9 @@ import 'package:new_bot_mobile/chat/section_reader.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
-import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class Welcome extends StatefulWidget {
   const Welcome({

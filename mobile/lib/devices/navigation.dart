@@ -19,6 +19,8 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/settings/preferences.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 part 'activity_alerts.dart';
 

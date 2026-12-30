@@ -1581,6 +1581,20 @@ describe('the message box', () => {
     expect(bridge.send).toHaveBeenNthCalledWith(3, 'chief', '有什么建议', [], null, null)
   })
 
+  it('sends the next queued message even when reading the previous attachment fails', async () => {
+    const user = userEvent.setup()
+    const file = image()
+    const read = Promise.withResolvers<ArrayBuffer>()
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(read.promise)
+    renderApp()
+    await user.upload(screen.getByLabelText('选择附件'), file)
+    await user.type(box(), '看图{enter}下一条{enter}')
+    expect(bridge.send).not.toHaveBeenCalled()
+    await act(async () => read.reject(new Error('附件读取失败')))
+    expect(bridge.send).toHaveBeenCalledExactlyOnceWith('chief', '下一条', [], null, null)
+    expect(screen.getByText('出错了：附件读取失败')).toBeInTheDocument()
+  })
+
   it('sends a waiting reply without its deleted quote but keeps the quote on a pending answer', async () => {
     const user = userEvent.setup()
     const file = image()

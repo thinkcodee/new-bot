@@ -235,7 +235,7 @@ To release, set `version` in `package.json` and push it, then open Release in th
 | `electron/` | Main process and preload |
 | `src/` | The interface (React); `src/demo/` is the fake data behind the browser demo |
 
-Dependencies point one way: `shared/` depends on nothing, `harness/` and `src/` depend only on `shared/`, and `electron/` depends on `harness/` and `shared/`. Code conventions, the glossary and the definition of done are in [AGENTS.md](AGENTS.md) (in Chinese).
+Dependencies point one way: `shared/` depends on nothing, `harness/` and `src/` depend only on `shared/`, and `electron/` depends on `harness/` and `shared/`. See [AGENTS.md](AGENTS.md) for coding and delivery requirements and the [glossary](docs/glossary.md) for domain terms (both in Chinese).
 
 The standalone mobile app lives in `mobile/`. The [mobile implementation and handover guide](docs/mobile.md) (in Chinese) covers Mac pairing, permissions, data isolation across computers and independent releases.
 

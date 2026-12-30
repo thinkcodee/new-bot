@@ -28,6 +28,7 @@ import { type ModelChoices, type ModelObject, type RunModel, runModel } from './
 import type { Skills } from './skills'
 import { skillTaskTools } from './skillTools'
 import type { Store } from './store'
+import { taskInstruction } from './taskTranscript'
 import { RECENT_TASKS, taskViews } from './taskViews'
 import { clip } from './textWindow'
 import { runTurn } from './turn'
@@ -265,8 +266,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const state = store.get()
     const bot = state.bots[task.botId]
     if (!bot) throw new Error(strings().harness.unknownBot(task.botId))
-    const [first] = store.range(task.id, 1, 1)
-    const instruction = first?.kind === 'from-bot' ? first.text : ''
+    const instruction = taskInstruction(store, task.id) ?? ''
     if (task.mobileGrant) {
       return runPhoneTurn({ store, task, model, active, current, recorder, emit, instruction, searchConfig })
     }

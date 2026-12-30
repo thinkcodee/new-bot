@@ -1,6 +1,6 @@
 import { type ReactNode, use } from 'react'
 import { MeasureContext } from './measure'
-import { ModelSwatch } from './ModelSwatch'
+import { ModelSwatch } from '../ModelSwatch'
 import type { Column } from './UsageChart'
 import { shareLabel, tokenLabel, valueLabel } from './usageFormat'
 import {
@@ -13,7 +13,7 @@ import {
   totalsOf,
   type UsageNames,
 } from './usageStats'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 const TIP_LINES = 4
 

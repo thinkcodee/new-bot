@@ -1,10 +1,7 @@
-import 'package:new_bot_mobile/settings/fields.dart';
-
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/chat/chrome.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/device_menu.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -12,6 +9,8 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 bool canReport(ComputerLink link) =>
     link.session?.recipient != null &&

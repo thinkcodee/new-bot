@@ -1,10 +1,10 @@
 import 'package:new_bot_mobile/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
 
 class DecisionPage extends StatefulWidget {
   const DecisionPage(this.link, this.bot, this.question, {super.key});

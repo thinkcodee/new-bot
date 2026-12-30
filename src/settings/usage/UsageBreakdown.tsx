@@ -1,11 +1,11 @@
 import { use } from 'react'
-import type { UsageRecord } from '../../shared/usage'
-import { BotAvatar } from '../bot/BotAvatar'
-import { Icon } from '../ui/Icon'
-import { Segmented } from '../ui/Segmented'
+import type { UsageRecord } from '../../../shared/usage'
+import { BotAvatar } from '../../bot/BotAvatar'
+import { Icon } from '../../ui/Icon'
+import { Segmented } from '../../ui/Segmented'
 import { MeasureContext } from './measure'
-import { ModelLogo } from './ModelLogo'
-import { ModelSwatch } from './ModelSwatch'
+import { ModelLogo } from '../ModelLogo'
+import { ModelSwatch } from '../ModelSwatch'
 import { byPeriod, type Periods } from './periods'
 import { UsageDetail } from './UsageDetail'
 import { shareLabel, tokenLabel, valueLabel } from './usageFormat'
@@ -21,7 +21,7 @@ import {
   totalsOf,
   type UsageNames,
 } from './usageStats'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 const DIMENSION_LABELS: Record<Dimension, string> = {
   bot: strings().usage.breakdown.bot,

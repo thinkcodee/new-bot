@@ -9,7 +9,7 @@ import {
   dismissBot,
   forgetBot,
   INITIAL_SIDEBAR,
-  markSeen,
+  markChatOpened,
   markUnseenAsSeen,
   moveSection,
   moveToSection,
@@ -187,12 +187,11 @@ describe('sidebar updates', () => {
     expect(withoutExpired(gone, 7 * day).dismissed.map(({ bot }) => bot.id)).toEqual(['repo'])
   })
 
-  it('remembers when the user last looked at each bot, keeping the others', () => {
-    expect(markSeen({ ...DEMO, seenAt: { repo: 1 } }, ['chief', 'support'], 5).seenAt).toEqual({
-      repo: 1,
-      chief: 5,
-      support: 5,
-    })
+  it('marks both chats seen on a switch but clears unread replies only in the opened chat', () => {
+    const state = { ...DEMO, seenAt: { repo: 1 }, unread: { chief: 1, support: 2, repo: 3 } }
+    const opened = markChatOpened(state, 'chief', 'support', 5)
+    expect(opened.seenAt).toEqual({ repo: 1, chief: 5, support: 5 })
+    expect(opened.unread).toEqual({ chief: 1, repo: 3 })
   })
 
   it('counts bots never looked at as seen now, and leaves the times it already has', () => {

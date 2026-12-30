@@ -259,7 +259,7 @@ class ReceiptPage extends StatelessWidget {
                   ], label: s.materials),
                 if (service.updated(operation) case final time?)
                   Caption(
-                    '${s.receiptTime} · ${DateTime.fromMillisecondsSinceEpoch(time, isUtc: true).add(const Duration(hours: 8)).toString().substring(0, 16)}',
+                    '${s.receiptTime} · ${beijingTimeFromMilliseconds(time)}',
                   ),
                 Caption('#$operation'),
               ],

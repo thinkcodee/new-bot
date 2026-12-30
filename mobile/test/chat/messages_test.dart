@@ -109,6 +109,8 @@ void main() {
     String time(DateTime stamp) =>
         messageTime(strings, stamp.millisecondsSinceEpoch ~/ 1000, now: now);
     expect(time(now), 'Today 00:08');
+    expect(time(DateTime.utc(2026, 12, 31, 15, 59, 59)), 'Yesterday 23:59');
+    expect(time(DateTime.utc(2026, 12, 31, 16)), 'Today 00:00');
     expect(time(now.subtract(const Duration(minutes: 10))), 'Yesterday 23:58');
     expect(time(now.subtract(const Duration(days: 2))), '2026/12/30 00:08');
   });

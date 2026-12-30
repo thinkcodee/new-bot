@@ -11,6 +11,8 @@ import 'package:new_bot_mobile/handoff/handoff_page.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class ConversationSearch extends StatefulWidget {
   const ConversationSearch(this.local, this.jobs, this.open, {super.key});

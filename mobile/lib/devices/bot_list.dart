@@ -6,7 +6,6 @@ import 'package:new_bot_mobile/devices/activity.dart';
 import 'package:new_bot_mobile/devices/bot_row.dart';
 import 'package:new_bot_mobile/chat/chrome.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/chat/conversation_search.dart';
 import 'package:new_bot_mobile/devices/home_bots.dart';
 import 'package:new_bot_mobile/devices/header_menu.dart';
@@ -26,6 +25,7 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/pairing/shared_bots.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class BotList extends StatefulWidget {
   const BotList({

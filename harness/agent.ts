@@ -31,6 +31,7 @@ import type { Skills } from './skills'
 import type { Store } from './store'
 import { prepareTaskControl, type TaskControl } from './taskControl'
 import { createTaskRunner } from './tasks'
+import { taskConclusionText } from './taskTranscript'
 import { taskView } from './taskViews'
 import { withRoutineReport } from './routineReports'
 import { streamingThrottle } from './streamingThrottle'
@@ -462,9 +463,9 @@ export function createHarness(options: HarnessOptions) {
       if (!store.get().roster.includes(botId)) throw new Error(strings().harness.unknownBot(botId))
       const [result] = store.range(botId, resultSeq, resultSeq)
       const task = result?.kind === 'task-result' && result.status === 'done' ? store.task(result.taskId) : undefined
-      const closing = task?.status === 'done' && task.requestedBy === botId ? store.lastEntry(task.id) : undefined
-      if (closing?.kind !== 'bot') throw new Error(strings().harness.tasks.conclusionMissing)
-      return closing.text
+      const conclusion = task?.requestedBy === botId ? taskConclusionText(store, task) : undefined
+      if (conclusion === undefined) throw new Error(strings().harness.tasks.conclusionMissing)
+      return conclusion
     },
     taskProcess(botId: string, taskId: string) {
       const task = store.task(taskId)

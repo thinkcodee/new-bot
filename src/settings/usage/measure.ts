@@ -1,8 +1,8 @@
 import { createContext } from 'react'
 import { z } from 'zod'
-import type { UsageRecord } from '../../shared/usage'
+import type { UsageRecord } from '../../../shared/usage'
 import { tokenLabel } from './usageFormat'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 export const MEASURE_IDS = ['CNY', 'USD', 'tokens', 'runs'] as const
 

@@ -1,10 +1,10 @@
 import { motion } from 'motion/react'
 import type { ReactElement } from 'react'
-import { z } from 'zod'
 import type { OutfitId } from '../../shared/outfit'
 import type { MiniApp } from '../../shared/miniApp'
 import type { Run } from '../miniApp/miniAppRuns'
 import type { TaskRef } from '../NavigationContext'
+import { PANEL_TABS, type PanelTab } from '../panelTab'
 import { TaskLive } from '../task/TaskLive'
 import { useTasks } from '../TasksContext'
 import type { IconName } from '../ui/Icon'
@@ -35,17 +35,13 @@ interface Props extends AbilitiesContextValue {
   onPickOutfit: (outfit: OutfitId[]) => void
 }
 
-export const PanelTab = z
-  .enum(['feed', 'abilities', 'custom', 'library'])
-  .catch(({ input }) => (input === 'miniApps' ? 'library' : 'feed'))
-export type PanelTab = z.infer<typeof PanelTab>
-
-const TABS = [
-  { id: 'feed', label: strings().bot.panel.tabs.feed, icon: 'pulse' },
-  { id: 'abilities', label: strings().bot.panel.tabs.abilities, icon: 'skill' },
-  { id: 'custom', label: strings().bot.panel.tabs.custom, icon: 'sliders' },
-  { id: 'library', label: strings().bot.panel.tabs.library, icon: 'folder' },
-] as const satisfies readonly { id: PanelTab; label: string; icon: IconName }[]
+const TAB_ICONS: Record<PanelTab, IconName> = {
+  feed: 'pulse',
+  abilities: 'skill',
+  custom: 'sliders',
+  library: 'folder',
+}
+const TABS = PANEL_TABS.map((id) => ({ id, label: strings().bot.panel.tabs[id], icon: TAB_ICONS[id] }))
 
 export function BotPanel({
   bot,

@@ -10,6 +10,7 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
 
 Map<String, String> themes(Strings s) => {
   'light': s.light,

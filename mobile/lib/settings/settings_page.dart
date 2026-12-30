@@ -1,6 +1,5 @@
 import 'package:new_bot_mobile/devices/phone_guide.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
@@ -14,6 +13,7 @@ import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/runtime/accounts.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({

@@ -1,5 +1,4 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/bot_avatar.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -12,6 +11,7 @@ import 'package:new_bot_mobile/settings/providers.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/settings/service_widgets.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 export 'package:new_bot_mobile/settings/providers.dart' show Providers;
 export 'package:new_bot_mobile/settings/service_widgets.dart' show serviceName;

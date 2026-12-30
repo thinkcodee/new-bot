@@ -1,5 +1,4 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/device_menu.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -12,6 +11,8 @@ import 'package:new_bot_mobile/settings/device_settings.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/settings/service_widgets.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class Providers extends StatefulWidget {
   const Providers(this.runtime, {super.key, this.links = const []});

@@ -1,5 +1,5 @@
 import { use, useRef, useState } from 'react'
-import { useElementSize } from '../ui/useElementSize'
+import { useElementSize } from '../../ui/useElementSize'
 import { ColumnTip } from './ColumnTip'
 import { MeasureContext } from './measure'
 import { byPeriod, type Period, type Periods } from './periods'
@@ -12,7 +12,7 @@ import {
   type Totals,
   type UsageNames,
 } from './usageStats'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 const HEIGHT_PX = 196
 const TOP_PX = 12

@@ -20,6 +20,8 @@ import 'package:new_bot_mobile/devices/device.dart';
 
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class ChatPage extends StatelessWidget {
   const ChatPage({

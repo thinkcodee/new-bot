@@ -14,6 +14,8 @@ import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/pairing/task_detail.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 List<(String, String)> reportParts(String body, String title) {
   final heading = RegExp(r'^#{1,4}\s+(.+)$');

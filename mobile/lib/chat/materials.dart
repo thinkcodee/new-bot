@@ -10,9 +10,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:pdfrx/pdfrx.dart' show PdfDocument, pdfrxFlutterInitialize;
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
 
 void appendDraft(PhoneRuntime runtime, String id, String value) {
   final existing = runtime.phone.thread(Bot(id, '')).draft;

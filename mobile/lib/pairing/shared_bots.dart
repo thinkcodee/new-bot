@@ -1,4 +1,3 @@
-import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/devices/bot_row.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';

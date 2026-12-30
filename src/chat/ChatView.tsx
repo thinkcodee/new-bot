@@ -31,6 +31,7 @@ import { MentionContext } from './MentionContext'
 import { MessageList } from './MessageList'
 import { SelectBar } from './SelectBar'
 import { useChatSelection } from './useChatSelection'
+import { useMentionNavigation } from './useMentionNavigation'
 import { useEarlierRows } from '../ui/useEarlierRows'
 import { ShareDialog } from './ShareDialog'
 import { type DraftChange, type Drafts, fillWith, recoverReply, switchDraft, useDraft } from './drafts'
@@ -64,15 +65,6 @@ interface Props {
   header?: ReactNode
 }
 
-/** A mention clicked in `from`'s chat, scrolled to `scrollTop`, that opened `to`. */
-interface Jump {
-  from: string
-  to: string
-  scrollTop: number
-  pages: ReadonlyMap<number, number>
-  first?: number
-}
-
 export function ChatView({
   bot,
   sidebar,
@@ -104,15 +96,11 @@ export function ChatView({
   const { openBot, openMessage, openTask } = useNavigation()
   const { receipts, pending } = useChatCollaborations(bot.id)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
-  const [jumps, setJumps] = useState<Jump[]>([]) // the mention clicks that led to this chat, latest last
-  const [returnTo, setReturnTo] = useState<Jump>()
   const [deleting, setDeleting] = useState<number[] | null>(null) // asking before these messages are deleted
   const [isSharing, setIsSharing] = useState(false)
   const [shownBotId, setShownBotId] = useState(bot.id)
-  const back = jumps.at(-1)
-  const backBot = back && sidebar.bots.find((candidate) => candidate.id === back.from)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const pages = useRef<ReadonlyMap<number, number>>(new Map())
+  const mentions = useMentionNavigation(bot.id, sidebar.bots, thread, openBot)
+  const { scrollRef, backBot, returnSeq } = mentions
   const inputRef = useRef<HTMLDivElement>(null)
   const now = useNow(ELAPSED_REFRESH_MS)
   const { messages, carded, history } = useChatMessages(thread, bot, sidebar.bots, now)
@@ -133,17 +121,15 @@ export function ChatView({
   const pickedSeqs = () => picked.map((message) => message.seq)
   if (shownBotId !== bot.id) {
     setShownBotId(bot.id)
-    if (returnTo && returnTo.from !== bot.id) setReturnTo(undefined)
-    if (jumps.at(-1)?.to !== bot.id) setJumps([]) // opened from the sidebar, a notice, the island: no way back
+    mentions.onBotChange()
     dispatchSelection({ kind: 'end' })
     setDeleting(null) // its seqs belong to the chat that was open
     setIsSharing(false)
   }
   const addFiles = (added: File[]) => editDraft(({ files }) => ({ files: [...files, ...added] }))
-  const returning = returnTo?.from === bot.id ? returnTo.first : undefined
-  const isRestoring = before !== undefined && returning !== undefined && returning < before
+  const isRestoring = before !== undefined && returnSeq !== undefined && returnSeq < before
   const scroll = useStickToBottom(scrollRef, bot.id, thread.hasHistory && !isRestoring, before)
-  useEarlierRows(scrollRef, bot.id, before, focus?.seq ?? returning, loadEarlier, focus?.nonce)
+  useEarlierRows(scrollRef, bot.id, before, focus?.seq ?? returnSeq, loadEarlier, focus?.nonce)
   const decisions = useDecisions({
     botId: bot.id,
     entries: useMemo(() => decisionEntries(thread), [thread]),
@@ -169,28 +155,6 @@ export function ChatView({
     editDraft(() => ({ text: '', files: [], quote: null, examples: undefined }))
     scroll.stick()
     return true
-  }
-
-  const jumpTo = (botId: string) => {
-    if (botId !== bot.id)
-      setJumps([
-        ...jumps,
-        {
-          from: bot.id,
-          to: botId,
-          scrollTop: scrollRef.current?.scrollTop ?? 0,
-          pages: pages.current,
-          first: thread.hasHistory ? (before ?? 0) : undefined,
-        },
-      ])
-    openBot(botId)
-  }
-
-  const goBack = (jump: Jump) => {
-    setJumps(jumps.slice(0, -1))
-    setReturnTo(jump)
-    scroll.startNextAt(jump.scrollTop)
-    openBot(jump.from)
   }
 
   const startQuote = (seq: number, text: string) => {
@@ -251,7 +215,7 @@ export function ChatView({
           {/* the island opens over the messages instead of pushing them down, so its slot keeps the compact height */}
           <div className="pointer-events-none sticky top-3 z-[2] mt-3 flex h-[30px] items-start justify-center">
             <div className="relative">
-              {back && backBot && <BackButton bot={backBot} onClick={() => goBack(back)} />}
+              {backBot && <BackButton bot={backBot} onClick={() => mentions.goBack(scroll.startNextAt)} />}
               {island(decisions)}
             </div>
           </div>
@@ -259,7 +223,7 @@ export function ChatView({
             value={{
               chatBotId: bot.id,
               bots: sidebar.bots,
-              open: jumpTo,
+              open: mentions.jumpTo,
               flows: thread.panel.flows,
               miniApps: thread.panel.miniApps,
               thumbUrl,
@@ -272,8 +236,8 @@ export function ChatView({
             <MessageList
               key={bot.id}
               scrollRef={scrollRef}
-              snapshot={pages}
-              initialPages={returnTo?.pages}
+              snapshot={mentions.pages}
+              initialPages={mentions.initialPages}
               hasHistory={thread.hasHistory}
               before={before}
               onLoadEarlier={loadEarlier}

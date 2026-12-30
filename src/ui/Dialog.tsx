@@ -56,7 +56,7 @@ export function Dialog({ labelledBy, onClose, onCancel = onClose, className, isS
     })
   }, [isNested])
 
-  // AGENTS.md「动画」: without its own AnimatePresence the owner unmounts the dialog before it can animate out
+  // docs/conventions.md「动画」: without its own AnimatePresence the owner unmounts the dialog before it can animate out
   if (!presence || presence.id === enclosingPresenceId) throw new Error(strings().ui.dialogOutsidePresence)
   const isClosing = !presence.isPresent
   const moves = isSheet

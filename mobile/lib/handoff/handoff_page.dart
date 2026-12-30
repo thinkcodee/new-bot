@@ -3,7 +3,6 @@ import 'package:new_bot_mobile/devices/device.dart';
 import 'package:new_bot_mobile/chat/conversation_search.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
-import 'package:new_bot_mobile/settings/fields.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/pairing/task_detail.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
@@ -15,6 +14,9 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 
 import 'package:new_bot_mobile/storage/phone_store.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/beijing_time.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 part 'receipt.dart';
 

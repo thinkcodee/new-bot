@@ -1,7 +1,7 @@
-import type { UsageRecord, UsageView } from '../../shared/usage'
+import type { UsageRecord, UsageView } from '../../../shared/usage'
 import { dayLabel, weekdayLabel } from './usageFormat'
 import { type Measured, type Range, type Totals, totalsOf } from './usageStats'
-import { strings } from '../../shared/strings'
+import { strings } from '../../../shared/strings'
 
 const WEEK_DAYS = 7
 const DAY_HOURS = 24

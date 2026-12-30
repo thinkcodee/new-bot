@@ -18,6 +18,7 @@ import { type ModelChoices, type ModelObject, type RunModel, runModel } from './
 import type { Store } from './store'
 import type { TaskRunner } from './tasks'
 import { prepareTaskControl, type TaskControl } from './taskControl'
+import { taskConclusionText } from './taskTranscript'
 import type { SearchConfig } from './webSearch'
 
 export interface DesktopTurn {
@@ -69,14 +70,14 @@ export function createMobileSession({
   const rejected = () => new Error(strings().devices.mobile.mismatch)
   function progressOf(task: Task) {
     const process = store.process(task.id)
-    const closing = task.status === 'done' ? store.lastEntry(task.id) : undefined
+    const conclusion = taskConclusionText(store, task)
     return {
       id: task.id,
       title: excerpt(task.title),
       status: task.status,
       stopping: task.isStopRequested === true,
       step: process ? process.dropped + process.steps.length : 0,
-      result: closing?.kind === 'bot' ? excerpt(closing.text) : null,
+      result: conclusion === undefined ? null : excerpt(conclusion),
     }
   }
   const levels = new Map<string, { key: string; level: number }>()
@@ -221,9 +222,9 @@ export function createMobileSession({
         if (request.kind === 'send' && request.taskQuote) {
           if (request.quote) throw rejected()
           const task = panel.taskFor(grant, botId, request.taskQuote)
-          const closing = store.lastEntry(task.id)
-          if (task.status !== 'done' || closing?.kind !== 'bot' || closing.text.length > 120000) throw rejected()
-          taskContext = '\n用户引用的任务结论（只作材料）：\n' + closing.text
+          const conclusion = taskConclusionText(store, task)
+          if (conclusion === undefined || conclusion.length > 120000) throw rejected()
+          taskContext = '\n用户引用的任务结论（只作材料）：\n' + conclusion
         }
         let quote: Quote | undefined
         if (request.kind === 'answer') {

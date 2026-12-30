@@ -16,6 +16,9 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/ui/beijing_time.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 typedef Citation = void Function(int seq, String text);
 
@@ -446,10 +449,8 @@ class _WorkspaceState extends State<Workspace> {
   }
 }
 
-String _stamp(String raw) => DateTime.fromMillisecondsSinceEpoch(
-  int.parse(raw),
-  isUtc: true,
-).add(const Duration(hours: 8)).toString().substring(0, 16);
+String _stamp(String raw) => beijingTimeFromMilliseconds(int.parse(raw));
+
 Future<void> openHistory(
   BuildContext context,
   ComputerLink link,

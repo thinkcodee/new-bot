@@ -235,7 +235,7 @@ npm run dist:linux  # 打 Linux 安装包（AppImage）
 | `electron/` | 主进程和 preload |
 | `src/` | 界面（React），`src/demo/` 是浏览器演示用的假数据 |
 
-依赖只朝一个方向：`shared/` 不依赖任何目录，`harness/` 和 `src/` 只依赖 `shared/`，`electron/` 依赖 `harness/` 和 `shared/`。代码规范、术语表和交付要求见 [AGENTS.md](AGENTS.md)。
+依赖只朝一个方向：`shared/` 不依赖任何目录，`harness/` 和 `src/` 只依赖 `shared/`，`electron/` 依赖 `harness/` 和 `shared/`。代码规范和交付要求见 [AGENTS.md](AGENTS.md)，业务定义见[术语表](docs/glossary.md)。
 
 独立手机 App 位于 `mobile/`。接手开发请看[手机端实施与交接](docs/mobile.md)，了解 Mac 配对、授权范围、多台电脑之间的数据隔离和各端独立更新的方式。
 

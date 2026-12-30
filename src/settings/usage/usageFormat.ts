@@ -1,5 +1,5 @@
-import { locale } from '../../shared/language'
-import { strings } from '../../shared/strings'
+import { locale } from '../../../shared/language'
+import { strings } from '../../../shared/strings'
 import type { Measure } from './measure'
 import { isUnpricedOnly, type Totals } from './usageStats'
 

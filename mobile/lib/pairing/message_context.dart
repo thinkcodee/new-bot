@@ -4,6 +4,8 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
+import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 Future<void> showConversation(
   BuildContext context,

@@ -1,7 +1,6 @@
 import 'package:new_bot_mobile/devices/phone_guide.dart';
 import 'package:new_bot_mobile/devices/welcome.dart';
 import 'package:new_bot_mobile/devices/device.dart';
-import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
 import 'package:new_bot_mobile/handoff/handoffs.dart';
 
@@ -12,6 +11,7 @@ import 'package:new_bot_mobile/devices/bot_list.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/phone_transport.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
+import 'package:new_bot_mobile/ui/navigation.dart';
 
 class PhoneHome extends StatefulWidget {
   const PhoneHome({

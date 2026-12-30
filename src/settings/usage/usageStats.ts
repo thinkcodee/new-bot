@@ -1,7 +1,7 @@
-import { type Bot, StoredBot } from '../../shared/bot'
-import { type TokenCounts, USAGE_DAYS, type UsageRecord, type UsageSource, type UsageView } from '../../shared/usage'
-import type { IconName } from '../ui/Icon'
-import { strings } from '../../shared/strings'
+import { type Bot, StoredBot } from '../../../shared/bot'
+import { type TokenCounts, USAGE_DAYS, type UsageRecord, type UsageSource, type UsageView } from '../../../shared/usage'
+import type { IconName } from '../../ui/Icon'
+import { strings } from '../../../shared/strings'
 
 export type Dimension = 'bot' | 'source' | 'model'
 export type Range = 1 | 7 | 30 // 1: today, hour by hour

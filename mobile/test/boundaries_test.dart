@@ -5,7 +5,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('Only the demo entry can depend on demo data and device state stays independent of widgets', () {
+  test('Demo data, device state and shared UI stay within their boundaries', () {
     final violations = <String>[];
     for (final file in Directory(
       'lib',
@@ -27,9 +27,10 @@ void main() {
         for (final target in imports) {
           final uri = target.stringValue;
           if (uri == null || !allowed(path, uri)) {
-            violations.add(
-              '$path imports $uri: keep demo, test and UI dependencies behind their entry points',
-            );
+            final hint = uri?.endsWith('chat/reading.dart') == true
+                ? 'use ui/navigation.dart for routes and ui/dialogs.dart for prompts'
+                : 'keep demo, test and UI dependencies behind their entry points';
+            violations.add('$path imports $uri: $hint');
           }
         }
       }
@@ -82,6 +83,14 @@ bool allowed(String source, String uri) {
     return false;
   }
   final relative = target.path.substring(root.path.length);
+  if (source == 'settings/device_settings.dart' &&
+      relative == 'chat/reading.dart') {
+    return false;
+  }
+  if (source.startsWith('ui/') &&
+      (relative.startsWith('chat/') || relative.startsWith('settings/'))) {
+    return false;
+  }
   if (relative == 'main_demo.dart') return false;
   return !relative.startsWith('demo/') ||
       source == 'main_demo.dart' ||
