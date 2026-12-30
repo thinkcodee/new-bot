@@ -134,6 +134,7 @@ export function ChatView({
     botId: bot.id,
     entries: useMemo(() => decisionEntries(thread), [thread]),
     answering: thread.answering,
+    answerDraft: (decision) => ({ ...drafts.answer(bot.id, decision), sendKey }),
     onReply: (text, quoteSeq) => {
       if (!onSend(text, [], quoteSeq)) return false
       scroll.stick()

@@ -155,6 +155,7 @@ export function BotIsland(props: Props) {
         bots={bots}
         chatBotId={bot.id}
         onShow={decisions.show}
+        draft={decisions.answerDraft(decision)}
         onAnswer={(answer) => {
           if (decisions.answer(decision.seq, answer) && pending.length === 1) flashAllSettled(bot.id)
         }}

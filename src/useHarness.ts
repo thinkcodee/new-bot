@@ -8,6 +8,7 @@ import { isDutyRequest } from '../shared/duty'
 import { BYTES_PER_MB, DEFAULT_LIMITS, type Limits, MESSAGE_MAX_CHARS } from '../shared/limits'
 import type { SidebarState } from '../shared/sidebar'
 import { createChatHistories, decisionEntries } from './chatHistories'
+import { decisionKey } from './decisionKey'
 import { EMPTY_THREAD, harnessState } from './harnessState'
 import type { Tasks } from './TasksContext'
 import { ipcErrorMessage } from './ipcErrorMessage'
@@ -94,6 +95,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
         const { botId, entry } = event
         const entries = threads[botId]?.entries ?? []
         const pending = entriesSinceRender.get(botId) ?? []
+        options.drafts.recorded(botId, entry)
         options.onEntry(botId, entry, pending.length ? entries.concat(pending) : entries)
         entriesSinceRender.set(botId, [...pending, entry])
         dispatch(event)
@@ -101,6 +103,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
       }
       case 'deleted': {
         histories.changed(event)
+        options.drafts.dropAnswers(event.botId, event.seqs)
         options.drafts.edit(event.botId, dropQuotes(event.seqs))
         sendQueue.dropQuotes(event.botId, event.seqs)
         return dispatch(event)
@@ -355,7 +358,7 @@ export function useHarness(bridge: AppBridge, options: Options) {
         .catch((error) => dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.delete, error) }))
     },
     ignoreAsk(botId: string, seq: number, isIgnored: boolean): Promise<boolean> {
-      const ref = `${botId}#${seq}`
+      const ref = decisionKey(botId, seq)
       const failure = isIgnored ? strings().app.failures.ignoreAsk : strings().app.failures.unignoreAsk
       const call = (ignoreCalls.current.get(ref) ?? Promise.resolve(true))
         .then(() => bridge.ignoreAsk(botId, seq, isIgnored))

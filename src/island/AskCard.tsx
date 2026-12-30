@@ -1,13 +1,17 @@
-import type { ReactNode } from 'react'
+import { useIsPresent } from 'motion/react'
+import { type ReactNode, useId, useState } from 'react'
 import type { Bot } from '../../shared/bot'
 import type { Decision } from '../../shared/decisions'
 import { strings } from '../../shared/strings'
 import { ASK_KINDS, askTitle } from '../askLabels'
+import { isSendKey } from '../isSendKey'
 import { timeLabel } from '../timeLabel'
+import type { AnswerDraft } from '../useDecisions'
 import { Icon, type IconName } from '../ui/Icon'
 
 interface Props {
   decision: Decision
+  draft: AnswerDraft
   pending: Decision[] // every ask waiting, oldest first: where this one is among them
   bots: Bot[] // whose duty or skills a card is about
   chatBotId: string // whose chat it is in
@@ -22,11 +26,14 @@ interface Props {
  * The island opened on one ask: whose kind and when, what it asks, and its answers in a row; ignoring it is one more
  * choice at the end, quiet. Several waiting: the head pages through them.
  */
-export function AskCard({ decision, pending, bots, chatBotId, onShow, onAnswer, onLook, onIgnore, onUndo }: Props) {
+export function AskCard(props: Props) {
+  const { decision, draft, pending, bots, chatBotId, onShow, onAnswer, onLook, onIgnore, onUndo } = props
   const words = strings().island.asks
   const { ask } = decision
+  const titleId = useId()
+  const isPresent = useIsPresent()
   return (
-    <div className="w-[412px] max-w-[calc(100vw-24px)] pt-2.5 pr-3 pb-3.5 pl-4 text-left">
+    <div inert={!isPresent} className="w-[412px] max-w-[calc(100cqw-6rem)] pt-2.5 pr-3 pb-3.5 pl-4 text-left">
       <div className="flex h-[26px] items-center gap-2 text-sm whitespace-nowrap text-white/60">
         {onUndo ? (
           <>
@@ -50,7 +57,9 @@ export function AskCard({ decision, pending, bots, chatBotId, onShow, onAnswer, 
         <span className="flex-1" />
         {pending.length > 1 && <Pager decision={decision} pending={pending} onShow={onShow} />}
       </div>
-      <p className="mt-1.5 mr-1 text-md leading-normal font-medium">{askTitle(ask, bots, chatBotId)}</p>
+      <p id={titleId} className="mt-1.5 mr-1 text-md leading-normal font-medium">
+        {askTitle(ask, bots, chatBotId)}
+      </p>
       <Detail decision={decision} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {ask.kind === 'question' ? (
@@ -74,6 +83,7 @@ export function AskCard({ decision, pending, bots, chatBotId, onShow, onAnswer, 
           {words.ignore}
         </button>
       </div>
+      {ask.kind === 'question' && <AnswerInput key={chatBotId} draft={draft} titleId={titleId} onAnswer={onAnswer} />}
     </div>
   )
 }
@@ -147,9 +157,55 @@ function Choice({ isPrimary, onClick, children }: { isPrimary: boolean; onClick:
       type="button"
       data-primary={isPrimary || undefined}
       onClick={onClick}
-      className="inline-flex h-[30px] shrink-0 items-center gap-0.5 rounded-full bg-white/12 px-3.5 text-sm whitespace-nowrap data-primary:bg-white data-primary:text-black"
+      className="inline-flex min-h-[30px] max-w-full items-center gap-0.5 rounded-2xl bg-white/12 px-3.5 py-1 text-left text-sm wrap-anywhere data-primary:bg-white data-primary:text-black"
     >
       {children}
     </button>
+  )
+}
+
+function AnswerInput({ draft, titleId, onAnswer }: Pick<Props, 'draft' | 'onAnswer'> & { titleId: string }) {
+  const words = strings().island.asks
+  const [text, setText] = useState(draft.text)
+  const answer = text.trim()
+  return (
+    <form
+      className="mt-3 mr-1 flex items-end gap-2 rounded-2xl bg-white/11 p-1.5 pl-3 text-white/55 ring-1 ring-white/14 ring-inset transition-shadow duration-150 focus-within:ring-white/38"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (answer) onAnswer(answer)
+      }}
+    >
+      <label className="flex min-w-0 flex-1 items-end gap-2">
+        <span className="my-1.5">
+          <Icon name="pencil" size={16} />
+        </span>
+        <textarea
+          aria-label={words.answer}
+          aria-describedby={titleId}
+          placeholder={words.answer}
+          rows={1}
+          value={text}
+          onChange={(event) => {
+            setText(event.currentTarget.value)
+            draft.onChange(event.currentTarget.value)
+          }}
+          onKeyDown={(event) => {
+            if (!isSendKey(event, draft.sendKey)) return
+            event.preventDefault()
+            if (!event.repeat) event.currentTarget.form?.requestSubmit()
+          }}
+          className="my-[3px] field-sizing-content max-h-[110px] min-w-0 flex-1 resize-none overflow-y-auto text-md leading-[22px] text-white outline-none placeholder:text-white/55"
+        />
+      </label>
+      <button
+        type="submit"
+        disabled={!answer}
+        aria-label={words.sendAnswer}
+        className="grid size-7 shrink-0 place-items-center rounded-full bg-white text-black disabled:bg-white/12 disabled:text-white/42"
+      >
+        <Icon name="arrowUp" size={18} />
+      </button>
+    </form>
   )
 }

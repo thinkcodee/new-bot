@@ -1818,6 +1818,39 @@ describe('replying to a message', () => {
       },
     })
 
+  it('keeps each answer on its question and only pages when the arrow keys are outside the editor', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await ask(1, '明天发吗？', [])
+    await ask(2, '发到群里吗？', [])
+    const answer = () => screen.getByRole('textbox', { name: '写下你的回答…' })
+    await user.click(messages().getByRole('button', { name: /^明天发吗/ }))
+    await user.type(answer(), '周发{ArrowLeft}五{ArrowRight}')
+    expect(answer()).toHaveValue('周五发')
+    await user.click(screen.getByRole('button', { name: '下一件' }))
+    expect(answer()).toHaveValue('')
+    await user.type(answer(), '私发')
+    await user.click(screen.getByRole('button', { name: '上一件' }))
+    expect(answer()).toHaveValue('周五发')
+    await user.click(screen.getByRole('button', { name: '发送回答' }))
+    expect(bridge.send).toHaveBeenCalledWith('chief', '周五发', [], 1, null)
+    expect(answer()).toHaveValue('私发')
+  })
+
+  it('keeps unfinished card text recoverable when a new question replaces it', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const chat = screen.getByRole('textbox', { name: '跟 小满 说点什么' })
+    await user.type(chat, '另一件事')
+    await ask(1, '明天发吗？', [])
+    await user.type(screen.getByRole('textbox', { name: '写下你的回答…' }), '等我看过再发')
+    await ask(2, '周五发吗？', [1])
+    expect(chat).toHaveTextContent('另一件事')
+    await user.click(screen.getByRole('button', { name: /切换草稿/ }))
+    expect(screen.getByRole('textbox', { name: '回复…' })).toHaveTextContent('等我看过再发')
+    expect(bridge.send).not.toHaveBeenCalled()
+  })
+
   it('keeps a draft for a replaced question until the user chooses where to send it', async () => {
     const user = userEvent.setup()
     renderApp()

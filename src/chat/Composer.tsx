@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom'
 import { imageType } from '../../shared/attachment'
 import type { Bot } from '../../shared/bot'
 import type { SidebarState } from '../../shared/sidebar'
+import { isSendKey } from '../isSendKey'
 import type { SendKey } from '../preferences'
 import type { MenuEntry } from '../ui/ContextMenu'
 import { Icon } from '../ui/Icon'
@@ -388,19 +389,6 @@ function insertPlainText(text: string) {
 // the draft is sent as plain text; bold, italic and underline in the box would only mislead
 function isFormatShortcut(event: KeyboardEvent): boolean {
   return (event.metaKey || event.ctrlKey) && ['b', 'i', 'u'].includes(event.key.toLowerCase())
-}
-
-function isSendKey(event: KeyboardEvent, sendKey: SendKey): boolean {
-  // isComposing: this Enter confirms a candidate in a Chinese input method, it does not send
-  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return false
-  switch (sendKey) {
-    case 'enter':
-      return !event.shiftKey
-    case 'mod-enter':
-      return event.metaKey || event.ctrlKey
-    default:
-      return sendKey satisfies never
-  }
 }
 
 function PendingFile({ file, onRemove }: { file: File; onRemove: () => void }) {

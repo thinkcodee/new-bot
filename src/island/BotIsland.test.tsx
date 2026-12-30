@@ -100,6 +100,7 @@ const NOTHING_WAITS: Decisions = {
   shown: undefined,
   ignored: undefined,
   show: vi.fn(),
+  answerDraft: () => ({ text: '', onChange: vi.fn(), sendKey: 'enter' }),
   answer: vi.fn(() => true),
   ignore: vi.fn(),
   undoIgnore: vi.fn(),
