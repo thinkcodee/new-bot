@@ -43,7 +43,7 @@ export const DeviceEntry = memo(function DeviceEntry({ bridge, roster }: Props) 
   return (
     <MotionConfig reducedMotion="user">
       <RailButton
-        icon="phone"
+        icon="devices"
         popup="dialog"
         label={strings().deviceManager.entry(status.label)}
         isExpanded={Boolean(dialog)}
@@ -56,12 +56,6 @@ export const DeviceEntry = memo(function DeviceEntry({ bridge, roster }: Props) 
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.17, ease: EASE_SWIFT }}
             className="absolute top-2.5 right-[9px] size-2 rounded-full bg-online ring-2 ring-side group-hover/tip:ring-hover group-has-aria-expanded/tip:ring-hover"
-          />
-        )}
-        {status.mark === 'off' && (
-          <span
-            aria-hidden
-            className="absolute h-[1.6px] w-6 rotate-45 rounded-full bg-current ring-1 ring-side group-hover/tip:ring-hover group-has-aria-expanded/tip:ring-hover"
           />
         )}
         {status.mark === 'issue' && (

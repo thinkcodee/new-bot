@@ -326,10 +326,11 @@ const PATHS = {
   ),
   pause: <path d="M8.5 5v14m7-14v14" />,
   play: <path d="M6 5q0-2 2-1l12 7q1.7 1 0 2L8 20q-2 1-2-1z" />,
-  phone: (
+  devices: (
     <>
-      <rect x="7" y="3" width="10" height="18" rx="2.5" />
-      <path d="M11 18h2" />
+      <path d="M10 16H4.3a1.8 1.8 0 0 1-1.8-1.8V6.3a1.8 1.8 0 0 1 1.8-1.8h12.4a1.8 1.8 0 0 1 1.8 1.8v.2M6 19.5h4m-1-3.4v3.4" />
+      <rect x="13.2" y="9" width="8.3" height="12" rx="1.8" />
+      <path d="M16.7 18.4H18" />
     </>
   ),
   laptop: (

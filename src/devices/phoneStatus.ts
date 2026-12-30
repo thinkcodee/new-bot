@@ -48,7 +48,7 @@ export function deviceStatus(view?: Pick<MobileView, 'isOn' | 'phones'>) {
     deviceManager,
     devices: { mobile },
   } = strings()
-  if (!view?.isOn) return { label: mobile.remoteOff, mark: 'off', count: 0 }
+  if (!view?.isOn) return { label: mobile.remoteOff, mark: null, count: 0 }
   let count = 0
   let remoteCount = 0
   let hasIssue = false
