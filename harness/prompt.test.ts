@@ -236,8 +236,19 @@ it.each(['chief', 'secretary'])('tells %s which botId to pass for every task', (
 
 it('tells the chat to start a task before saying it has, and never to promise work it started no task for', () => {
   const system = chatSystem(state, null, bot, [], [], MODELS, false)
-  expect(system).toContain('先调用 start_task，拿到 taskId 后再用一句话告诉用户你开了任务')
+  expect(system).toContain('只有本轮为这件事调用的 start_task 返回有效的 taskId，才能用一句话告诉用户任务已创建')
+  expect(system).toContain('不能拿历史任务或其他调用的回执作凭据')
   expect(system).toContain('没调用 start_task 就不要说')
+})
+
+it('tells the chat to distinguish a queued task from one already running', () => {
+  const system = chatSystem(state, null, bot, [], [], MODELS, false)
+  expect(system).toContain('status 为 waiting 时，说明任务已创建、正在排队，不要说已经开始执行')
+})
+
+it('tells the chat to explain a creation failure unless it was corrected successfully', () => {
+  const system = chatSystem(state, null, bot, [], [], MODELS, false)
+  expect(system).toContain('创建失败后，除非已纠正并成功创建该任务，否则要明确告诉用户任务没建成，并说明原因')
 })
 
 it('tells a task it cannot hand work to another bot, and to say in its result who should do what', () => {

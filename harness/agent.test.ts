@@ -23,6 +23,7 @@ import type { HarnessEvent } from '../shared/bridge'
 import { CUSTOM_PROMPT_MAX_CHARS, DEFAULT_LIMITS, type Limits } from '../shared/limits'
 import { SidebarState } from '../shared/sidebar'
 import { strings } from '../shared/strings'
+import { taskCardOf } from '../shared/taskCard'
 
 const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -45,7 +46,11 @@ const NO_CODING_AGENTS: CodingAgents = {
 const NO_CLI_TOOLS: CliTools = { rules: async () => [] }
 
 /** One model step: optional text, then optional tool calls. */
-function step(text?: string, calls: { name: string; input: object }[] = []) {
+function step(
+  text?: string,
+  calls: { name: string; input: object }[] = [],
+  finishReason: 'stop' | 'tool-calls' | 'interrupted' = calls.length ? 'tool-calls' : 'stop',
+) {
   const chunks = [
     { type: 'stream-start' as const, warnings: [] },
     ...(text
@@ -63,7 +68,7 @@ function step(text?: string, calls: { name: string; input: object }[] = []) {
     })),
     {
       type: 'finish' as const,
-      finishReason: { unified: calls.length ? ('tool-calls' as const) : ('stop' as const), raw: undefined },
+      finishReason: { unified: finishReason, raw: undefined },
       usage,
     },
   ]
@@ -1587,15 +1592,7 @@ describe('harness turn', () => {
   })
 
   it('reports an error when the model stream ends without finishing, instead of staying silent', async () => {
-    const interrupted = {
-      stream: simulateReadableStream({
-        chunks: [
-          { type: 'stream-start' as const, warnings: [] },
-          { type: 'finish' as const, finishReason: { unified: 'interrupted' as const, raw: undefined }, usage },
-        ],
-      }),
-    }
-    const { harness } = setup(new MockLanguageModelV4({ doStream: [interrupted] }))
+    const { harness } = setup(new MockLanguageModelV4({ doStream: [step(undefined, [], 'interrupted')] }))
     await harness.send('chief', '你都会些什么？')
     expect(events).toContainEqual(expect.objectContaining({ kind: 'error', message: expect.stringContaining('/v1') }))
   })
@@ -1857,6 +1854,106 @@ describe('background tasks', () => {
     vi.waitFor(() => expect(kinds(store).slice(-2)).toEqual(['task-result', 'bot']), { interval: 10 })
   const userText = (call: MockLanguageModelV4['doStreamCalls'][number]) =>
     JSON.stringify(call.prompt.filter((message) => message.role === 'user'))
+
+  const liveEntries = () =>
+    events.flatMap((event) => (event.kind === 'entry' && event.botId === 'chief' ? [event.entry] : []))
+  const firstChatTrace = () =>
+    events.filter((event) => event.kind === 'trace').find(({ trace }) => trace.id === 'chief' && trace.endedAt !== null)
+      ?.trace
+
+  function expectTaskReceipts(store: Store, ...taskIds: string[]) {
+    expect(store.tasksRequestedBy('chief', 10).map((task) => task.id)).toEqual(taskIds)
+    for (const entries of [liveEntries(), store.history('chief'), store.historyPage('chief').entries]) {
+      const cards = entries.map(taskCardOf).filter((card) => card?.name === 'start_task')
+      expect(cards.map((card) => card.output.taskId)).toEqual(taskIds)
+    }
+  }
+
+  it('reproduces a text-only promise without a task or receipt', async () => {
+    const text = '好的，我开始执行了。'
+    const model = scriptedModel({ chat: [now(text)], task: [] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '帮我整理下载目录')
+
+    expect(model.doStreamCalls).toHaveLength(1)
+    expect(store.range('chief', 1)).toContainEqual(expect.objectContaining({ kind: 'bot', text }))
+    expect(store.toolEntries('chief', 'start_task')).toEqual([])
+    expectTaskReceipts(store)
+  })
+
+  it('keeps the promise and reports an interrupted stream without a task receipt', async () => {
+    const text = '好的，我开始执行了。'
+    const model = new MockLanguageModelV4({ doStream: [step(text, [], 'interrupted')] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '帮我整理下载目录')
+
+    expect(liveEntries().at(-1)).toMatchObject({ kind: 'bot', text })
+    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text })
+    expect(events).toContainEqual({
+      kind: 'error',
+      botId: 'chief',
+      message: strings().harness.brokenFinish.interrupted,
+    })
+    expectTaskReceipts(store)
+  })
+
+  it('shows one receipt when text precedes start_task in the same step', async () => {
+    const text = '好的，我开始执行了。'
+    const start = startTask('整理下载目录')
+    const model = scriptedModel({ chat: [now(text, [start]), now('任务开好了。')], task: [now('整理完了。')] })
+    const { store, harness } = setup(model)
+    harness.setDebug(true)
+    await harness.send('chief', '帮我整理下载目录')
+    await reported(store)
+
+    const [task] = store.tasksOf('chief', 10)
+    expectTaskReceipts(store, task.id)
+    expect(taskCalls(model)).toHaveLength(1)
+    expect(firstChatTrace()).toMatchObject({
+      finishReason: 'stop',
+      steps: [{ text, calls: [{ name: start.name, isError: false }] }, { text: '任务开好了。' }],
+    })
+    expect(store.range('chief', 1, 3)).toMatchObject([
+      { kind: 'user' },
+      { kind: 'bot', text },
+      { kind: 'tool', ...start, output: { taskId: task.id, status: 'running' } },
+    ])
+    expect(events.filter((event) => event.kind === 'error')).toEqual([])
+  })
+
+  it('records a text-only task as done even when it never wrote the requested file', async () => {
+    const conclusion = '日报写好了。'
+    const start = startTask('日报', '把日报写入 report.md')
+    const model = scriptedModel({ chat: [now(undefined, [start]), now('开好了。')], task: [now(conclusion)] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', start.input.brief)
+    await reported(store)
+
+    const [task] = store.tasksOf('chief', 10)
+    expectTaskReceipts(store, task.id)
+    expect(store.task(task.id)).toMatchObject({ status: 'done' })
+    expect(store.range(task.id, 1)).toMatchObject([
+      { kind: 'from-bot', text: start.input.brief },
+      { kind: 'bot', text: conclusion },
+    ])
+    expect(fs.existsSync(path.join(dir, 'library', 'report.md'))).toBe(false)
+    expect(store.history('chief').at(-2)).toMatchObject({
+      kind: 'task-result',
+      taskId: task.id,
+      status: 'done',
+      text: conclusion,
+    })
+  })
+
+  it('traces a text-only promise as a normal stop with no tool calls', async () => {
+    const text = '好的，我开始执行了。'
+    const { store, harness } = setup(scriptedModel({ chat: [now(text)], task: [] }))
+    harness.setDebug(true)
+    await harness.send('chief', '帮我整理下载目录')
+
+    expect(firstChatTrace()).toMatchObject({ finishReason: 'stop', error: null, steps: [{ text, calls: [] }] })
+    expectTaskReceipts(store)
+  })
 
   it('replies right after starting a task, before the task ends', async () => {
     const task = gate()
@@ -3127,7 +3224,34 @@ describe('background tasks', () => {
     },
   )
 
-  it('starts only the delegated task when the model corrects a missing botId', async () => {
+  it.each([
+    { reason: 'missing', target: {}, error: '必须填写 botId' },
+    { reason: 'unknown', target: { botId: 'ghost' }, error: '没有 id 为 ghost 的 Bot' },
+  ])('reproduces a success claim after start_task fails ($reason botId)', async ({ target, error }) => {
+    const input = { title: '查日程', brief: '查明天的日程', ...target }
+    const text = '已经安排好了，稍等。'
+    const model = scriptedModel({
+      chat: [now('好的，我开始执行了。', [{ name: 'start_task', input }]), now(text)],
+      task: [],
+    })
+    const { store, harness } = setup(model)
+    harness.setDebug(true)
+    await harness.send('chief', '让秘书查明天的日程')
+
+    expect(chatCalls(model)).toHaveLength(2)
+    expect(taskCalls(model)).toHaveLength(0)
+    expect(store.tasksOf('chief', 10)).toEqual([])
+    expectTaskReceipts(store)
+    expect(store.range('chief', 1).filter((entry) => entry.kind === 'tool')).toMatchObject([
+      { name: 'start_task', output: { error: expect.stringContaining(error) } },
+    ])
+    expect(firstChatTrace()).toMatchObject({
+      finishReason: 'stop',
+      steps: [{ calls: [{ name: 'start_task', isError: true, output: expect.stringContaining(error) }] }, { text }],
+    })
+  })
+
+  it('keeps the failed attempt and shows only the delegated task when the model corrects a missing botId', async () => {
     const input = { title: '查日程', brief: '查明天的日程' }
     const model = scriptedModel({
       chat: [
@@ -3138,11 +3262,27 @@ describe('background tasks', () => {
       task: [now('明天 10 点开会')],
     })
     const { store, harness } = setup(model)
+    harness.setDebug(true)
     await harness.send('chief', '让秘书查明天的日程')
     await reported(store)
     const feedback = chatCalls(model)[1].prompt.filter((message) => message.role === 'tool')
     expect(JSON.stringify(feedback)).toContain('必须填写 botId')
-    expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ botId: 'secretary', requestedBy: 'chief' }])
+    const [task] = store.tasksOf('secretary', 10)
+    expectTaskReceipts(store, task.id)
+    expect(store.task(task.id)).toMatchObject({ botId: 'secretary', requestedBy: 'chief', status: 'done' })
+    expect(taskCalls(model)).toHaveLength(1)
+    expect(store.range('chief', 1).filter((entry) => entry.kind === 'tool')).toMatchObject([
+      { name: 'start_task', output: { error: expect.stringContaining('必须填写 botId') } },
+      { name: 'start_task', input: { ...input, botId: 'secretary' }, output: { taskId: task.id } },
+    ])
+    expect(firstChatTrace()).toMatchObject({
+      steps: [
+        { calls: [{ name: 'start_task', isError: true }] },
+        { calls: [{ name: 'start_task', isError: false, output: expect.stringContaining(task.id) }] },
+        { text: '交给秘书了。' },
+      ],
+    })
+    expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', taskId: task.id, status: 'done' })
   })
 
   it('refuses to start a task as a bot that does not exist', async () => {

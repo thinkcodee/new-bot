@@ -77,7 +77,7 @@ export const models: Strings['models'] = {
     test: 'Test connection',
     testModel: 'Test model',
     testHint:
-      'This sends one test message to the model and may incur a small charge. Your chat history stays private and your main model stays the same.',
+      'This sends one test message and may incur a small charge. It won’t send your chat history or change your main model. This test only checks for a text reply. It does not test tool calls.',
     sendTest: 'Send test',
     testing: 'Testing…',
     testSuccess: (model) => `${model} replied to the test message`,

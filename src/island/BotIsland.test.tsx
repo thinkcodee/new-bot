@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MAIN_BOT } from '../../shared/bot'
 import type { Entry } from '../../shared/bridge'
 import type { ContextView, Trace } from '../../shared/debug'
+import { strings } from '../../shared/strings'
 import { type Navigation, NavigationContext } from '../NavigationContext'
 import type { Decision } from '../../shared/decisions'
 import type { Decisions } from '../useDecisions'
@@ -208,6 +209,53 @@ it('counts the steps of a running turn and opens on them', async () => {
   await user.click(screen.getByRole('button', { name: /步 1 · 调用 search_history/ }))
   expect(screen.getByText('{"query":"结论"}', { selector: 'pre' })).toBeInTheDocument()
   expect(screen.getByText('进行中')).toBeInTheDocument()
+})
+
+it('labels a failed start_task before expansion even if a later attempt succeeds and the turn ends normally', async () => {
+  const user = userEvent.setup()
+  const words = strings().debug.trace
+  const failed = { id: 'c2', name: 'start_task', input: '{}', output: 'Missing botId', outputChars: 13, isError: true }
+  const corrected = {
+    ...failed,
+    id: 'c3',
+    input: '{"botId":"chief"}',
+    output: '{"taskId":"t1"}',
+    outputChars: 15,
+    isError: false,
+  }
+  const steps = [
+    { ...turn.steps[0], calls: [...turn.steps[0].calls, failed] },
+    { ...turn.steps[1], endedAt: 3500, calls: [corrected] },
+    { ...turn.steps[1], startedAt: 3600, endedAt: 4000, text: 'Started.' },
+  ]
+  island({ traces: [{ ...turn, steps, endedAt: 4000, finishReason: 'stop' }] })
+  await user.click(screen.getByRole('button', { name: /CEO/ }))
+  await user.click(screen.getByRole('tab', { name: strings().debug.tabs.trace }))
+
+  const first = screen.getByRole('button', { name: /Missing botId/ })
+  await waitFor(() => expect(first).toBeVisible())
+  expect(first).toHaveAttribute('aria-expanded', 'false')
+  expect(first).toHaveTextContent(words.step(1, words.failedWith('start_task')))
+  expect(first).toHaveTextContent('search_history')
+  expect(screen.getByText(words.step(2, words.calls(['start_task'])))).toBeVisible()
+  expect(screen.getByText(`${words.ends.finished} · stop`)).toBeVisible()
+  await user.click(first)
+  expect(screen.getByText(failed.output, { selector: 'pre' })).toBeVisible()
+})
+
+it('does not label start_task as failed when only a different tool failed in the same step', async () => {
+  const user = userEvent.setup()
+  const words = strings().debug.trace
+  const search = { ...turn.steps[0].calls[0], isError: true, output: 'No query', outputChars: 8 }
+  const start = { id: 'c2', name: 'start_task', input: '{}', output: null, outputChars: 0, isError: false }
+  const steps = [{ ...turn.steps[0], calls: [start, search] }]
+  island({ traces: [{ ...turn, steps, endedAt: 2800 }] })
+  await user.click(screen.getByRole('button', { name: /CEO/ }))
+  await user.click(screen.getByRole('tab', { name: strings().debug.tabs.trace }))
+
+  const row = screen.getByRole('button', { name: /No query/ })
+  expect(row).toHaveTextContent(words.step(1, words.calls([start.name, search.name])))
+  expect(row).toHaveTextContent(words.failedWith(search.output))
 })
 
 it('opens on the context again once the turn it was opened on is over', async () => {
