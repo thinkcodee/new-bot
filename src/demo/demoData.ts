@@ -43,6 +43,7 @@ export const DEMO_SIDEBAR: SidebarState = {
     ledger: 's3',
   },
   pinned: [MAIN_BOT.id, secretary().id],
+  botOrder: [],
   hidden: [],
   archived: [],
   unread: {},

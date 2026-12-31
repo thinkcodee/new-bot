@@ -136,6 +136,7 @@ it('lists the other bots under their sidebar sections, empty ones too, and says 
       { id: 's2', name: '产品部门', collapsed: false },
     ],
     placement: { chief: 's1', lead: 's1' },
+    botOrder: [],
     pinned: [],
     hidden: [],
     archived: [],

@@ -11,6 +11,7 @@ import {
   INITIAL_SIDEBAR,
   markChatOpened,
   markUnseenAsSeen,
+  moveBot,
   moveSection,
   moveToSection,
   placeBot,
@@ -63,6 +64,36 @@ describe('sidebar updates', () => {
     expect(ids(sidebarView(moveToSection(moved, 'repo', null)).ungrouped)).toContain('repo')
     const last = sidebarView(createSectionWith(moved, 'travel', 'sNew')).sections.slice(-1)[0]
     expect([last.id, last.name, ids(last.bots)]).toEqual(['sNew', '未命名分组', ['travel']])
+  })
+
+  it('reorders ungrouped bots without changing the roster, including when the main bot is unpinned', () => {
+    const start = togglePin(DEMO, 'chief')
+    const moved = moveBot(start, 'chief', 'ideas')
+    expect(ids(sidebarView(moved).ungrouped)).toEqual(['ideas', 'chief'])
+    expect(moved.bots).toBe(start.bots)
+    expect(moved.placement).toBe(start.placement)
+  })
+
+  it('preserves the order in other sections and appends newly created bots after a move', () => {
+    const moved = moveBot(moveBot(DEMO, 'fitness', 'travel'), 'repo', 'support')
+    const added = createBot(moved, { ...DEMO.bots[2], id: 'added', section: DEMO.sections[0] })
+    const view = sidebarView(added)
+    expect(ids(view.sections[0].bots)).toEqual(['content', 'support', 'repo', 'release', 'added'])
+    expect(ids(view.sections[1].bots)).toEqual(['fitness', 'travel'])
+    expect(ids(view.pinned)).toEqual(DEMO.pinned)
+    expect(dismissBot(added, 'support', 1).botOrder).not.toContain('support')
+  })
+
+  it('ignores stale drops if either row is no longer in the same visible group', () => {
+    for (const state of [
+      moveToSection(DEMO, 'content', 's2'),
+      setHidden(DEMO, 'repo', true),
+      setArchived(DEMO, 'content', true),
+      togglePin(DEMO, 'repo'),
+      dismissBot(DEMO, 'content', 1),
+    ]) {
+      expect(moveBot(state, 'repo', 'content')).toBe(state)
+    }
   })
 
   it('renames (ignoring blanks), reorders within bounds and collapses sections', () => {
