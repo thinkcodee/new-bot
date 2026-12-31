@@ -162,9 +162,15 @@ function buildMenu(dataDir: string) {
   )
 }
 
-// a name ending in Template makes macOS tint it for a light or dark menu bar; electron-builder.yml packs build/tray*
+// Windows uses tray-win.png, Linux uses tray.png, and macOS tints trayTemplate.png to match the menu bar.
 function createTray() {
-  tray = new Tray(path.join(__dirname, '../build', process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png'))
+  tray = new Tray(
+    path.join(
+      __dirname,
+      '../build',
+      process.platform === 'darwin' ? 'trayTemplate.png' : process.platform === 'win32' ? 'tray-win.png' : 'tray.png',
+    ),
+  )
   tray.setToolTip(APP_NAME)
   tray.setContextMenu(trayMenu())
   tray.on('click', showWindow)
