@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Entry } from './bridge'
+import { readableReply } from './replyChartText'
 import { DutyOffer } from './duty'
 import { isSkillOfferFresh, SkillOffer } from './skill'
 import { strings } from './strings'
@@ -47,6 +48,7 @@ export function askFromTool(name: string, output: unknown): Ask | undefined {
 
 /** What a reply to an entry quotes: a message's own text, or the question a bot asked; undefined when it has neither. */
 export function quotedText(entry: Entry, pending: Decision[]): string | undefined {
+  if (entry.kind === 'bot') return readableReply(entry.text)
   const ask = askOf(entry)
   if (ask?.kind !== 'question') return 'text' in entry ? entry.text : undefined
   if (!pending.some(({ seq }) => seq === entry.seq)) throw new Error(strings().harness.askNotWaiting)

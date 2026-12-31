@@ -8,6 +8,7 @@ import type { Entry, HarnessEvent, Quote } from '../shared/bridge'
 import type { MobileAction, MobileGroup, SharedThread } from '../shared/mobileSession'
 import type { Limits } from '../shared/limits'
 import { newId } from '../shared/newId'
+import { readableReply, readableStream } from '../shared/replyChartText'
 import { strings } from '../shared/strings'
 import { quotePreview } from './chatTranscript'
 import { runTurn } from './turn'
@@ -120,7 +121,7 @@ export function createMobileSession({
     const last = store.lastSeq(id)
     const messages = recentMessages(id, last).map((entry) => ({
       seq: entry.seq,
-      text: excerpt(entry.text || strings().harness.chat.attachment),
+      text: messagePreview(entry),
       isUser: entry.kind === 'user',
     }))
     const progress = store
@@ -134,7 +135,7 @@ export function createMobileSession({
       ...(bot && { profile: profileOf(bot, last) }),
       questions: questionsOf(id),
       tasks: progress,
-      reply: reply ? { id: reply.runId, text: excerpt(reply.text) } : null,
+      reply: reply ? { id: reply.runId, text: replyExcerpt(reply.text, readableStream) } : null,
     }
   }
   function question(request: Extract<MobileAction, { seq: number }>) {
@@ -236,9 +237,14 @@ export function createMobileSession({
             ? store
                 .range(botId, request.quote, request.quote)
                 .find((entry) => entry.kind === 'bot' || entry.kind === 'user')
-            : thread(botId).messages.find((message) => message.seq === request.quote)
+            : recentMessages(botId).find((message) => message.seq === request.quote)
           if (!previous) throw rejected()
-          quote = { seq: previous.seq, text: previous.text }
+          const text = request.historical
+            ? previous.kind === 'bot'
+              ? readableReply(previous.text)
+              : previous.text
+            : messagePreview(previous)
+          quote = { seq: previous.seq, text }
         }
         const runId = newId('run')
         const { entry, control } = store.mobile.accept(grant, request, runId, () => {
@@ -377,4 +383,15 @@ function accepted(ref: string) {
 }
 function excerpt(text: string) {
   return text.length > 2000 ? text.slice(0, 1998).replace(/[\uD800-\uDBFF]$/, '') + '…' : text
+}
+
+function messagePreview(entry: Extract<Entry, { kind: 'bot' | 'user' }>) {
+  const text = entry.kind === 'bot' ? replyExcerpt(entry.text, readableReply) : excerpt(entry.text)
+  return text || strings().harness.chat.attachment
+}
+
+function replyExcerpt(text: string, render: (text: string) => string) {
+  const preview = excerpt(text)
+  if (preview === text) return excerpt(render(text))
+  return excerpt(readableStream(preview.slice(0, -1)) + '…')
 }

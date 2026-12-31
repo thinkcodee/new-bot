@@ -1,4 +1,20 @@
 export const chat = {
+  chart: {
+    below: '偏低',
+    within: '范围内',
+    above: '偏高',
+    scale: '量程',
+    reference: '参考范围',
+    remaining: '剩余',
+    used: '已用',
+    total: '共',
+    current: '当前',
+    simulate: (label: string) => `模拟${label}`,
+    ranges: '指标区间',
+    drawing: '正在绘图…',
+    showText: '查看图表数据',
+    showChart: '查看图表',
+  },
   messages: {
     greeting: (name: string) => `你好，我是${name}。告诉我你希望我负责什么，需要执行时我会先向你确认。`,
     queued: (name: string) => `${name} 正忙，这一轮做完后一起看`,

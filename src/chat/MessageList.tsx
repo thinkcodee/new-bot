@@ -3,6 +3,7 @@ import { Fragment, type RefObject, useState } from 'react'
 import { imageType } from '../../shared/attachment'
 import type { Collaboration } from '../../shared/collaboration'
 import { plainText } from '../../shared/plainText'
+import { readableReply } from '../../shared/replyChartText'
 import { CollaborationCard } from '../CollaborationCard'
 import { Icon } from '../ui/Icon'
 import { MiniAppCard } from '../miniApp/MiniAppCard'
@@ -190,9 +191,9 @@ function SingleMessage({
     enter,
     onSelection,
   })
-  const actions = (seq: number, text: string) => ({
+  const actions = (seq: number, text: () => string) => ({
     text,
-    onQuote: () => onQuote(seq, text),
+    onQuote: () => onQuote(seq, text()),
     onStartSelection: () => onSelection({ kind: 'start', seq }),
     onDelete: () => onDelete(seq),
   })
@@ -236,7 +237,10 @@ function SingleMessage({
             className="group relative flex flex-col items-end gap-1.5 data-queued:opacity-60"
           >
             {message.kind === 'user' && (
-              <MessageActions {...actions(message.seq, message.text)} className="absolute top-0 right-full pr-1" />
+              <MessageActions
+                {...actions(message.seq, () => message.text)}
+                className="absolute top-0 right-full pr-1"
+              />
             )}
             {message.kind === 'user' && message.sentBy && (
               <span className="flex items-center gap-1 text-xs text-muted">
@@ -279,7 +283,7 @@ function SingleMessage({
             />
             {seq !== undefined && (
               <MessageActions
-                {...actions(seq, message.text)}
+                {...actions(seq, () => readableReply(message.text))}
                 model={message.model}
                 fallbackFrom={message.fallbackFrom}
                 at={message.at}

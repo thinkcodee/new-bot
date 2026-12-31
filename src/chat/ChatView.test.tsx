@@ -559,3 +559,39 @@ it('keeps the current picks and allows retry if reading earlier messages fails',
   update(transcript)
   expect(bar).toHaveTextContent('已选 120 条')
 })
+
+const chartMessage = {
+  kind: 'bot',
+  seq: 1,
+  at: 1,
+  text: '延迟偏高。\n\n```nb-chart\n{"kind":"range","rows":[{"label":"首字延迟","unit":"ms","value":680,"min":0,"max":1000,"low":0,"high":500}]}\n```',
+} satisfies Entry
+
+it('copies the readable values of an illustrated bot reply', async () => {
+  const { user } = renderChat([chartMessage])
+  await user.click(screen.getByRole('button', { name: '更多' }))
+  await user.click(screen.getByRole('menuitem', { name: '复制' }))
+  const copied = await navigator.clipboard.readText()
+  expect(copied).toContain('首字延迟 680 ms')
+  expect(copied).not.toContain('nb-chart')
+})
+
+it('keeps user code verbatim when copying a selection that includes a bot chart', async () => {
+  const { user } = renderChat([chartMessage, { ...chartMessage, kind: 'user', seq: 2 }])
+  await user.click(screen.getAllByRole('button', { name: '更多' })[0])
+  await user.click(screen.getByRole('menuitem', { name: '多选' }))
+  await user.click(screen.getByRole('button', { name: '全选' }))
+  await user.click(screen.getByRole('button', { name: '复制' }))
+  const copied = await navigator.clipboard.readText()
+  expect(copied).toContain('首字延迟 680 ms')
+  expect(copied).toContain(chartMessage.text)
+  expect(copied.match(/nb-chart/g)).toHaveLength(1)
+})
+
+it('quotes the readings instead of the chart markup', async () => {
+  const { user, drafts } = renderChat([chartMessage])
+  await user.click(screen.getByRole('button', { name: '回复' }))
+  const quote = drafts.of(MAIN_BOT.id).quote
+  expect(quote?.text).toContain('首字延迟 680 ms')
+  expect(quote?.text).not.toContain('nb-chart')
+})

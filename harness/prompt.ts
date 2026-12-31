@@ -7,6 +7,7 @@ import type { Flow } from '../shared/flow'
 import { currentLanguage, type Language } from '../shared/language'
 import { latestVersion, type MiniApp } from '../shared/miniApp'
 import type { ModelChoice } from '../shared/modelServices'
+import { REPLY_CHART_LANGUAGE, type ReplyChart } from '../shared/replyChart'
 import { DISMISSED_KEEP_DAYS, type SidebarState } from '../shared/sidebar'
 import { TIMEZONE } from '../shared/timezone'
 import type { CodingAgentName } from './codingAgents'
@@ -110,6 +111,44 @@ const REPLY_LANGUAGE_RULES: Record<Language, string> = {
   en: '- 用英文回复（用户的界面是英文；用户用别的语言写时就跟着用那种语言），简洁；可以用 Markdown。',
 }
 
+const chartExample = (chart: ReplyChart) => ['```' + REPLY_CHART_LANGUAGE, JSON.stringify(chart), '```'].join('\n')
+
+const REPLY_CHART_RULES = [
+  '- 比较指标与参考范围、看趋势、解释分层关系时，图更清楚就主动配一张。先用一句话说清结论，再在同一条回复里单独顶格写一个下例格式的 Markdown 代码块，闭合后按需补建议、明细和来源。只写严格 JSON，图中文字跟随回复语言。已有数据直接画，不用开任务。',
+  '- 只用有依据的数据和状态，不照抄示例，不猜阈值或补缺失点。一句话能说清、巡检无变化或数据不足就不用图。遵守用户指定格式，图不能代替 ask_user 或执行操作。',
+  '- 区间图放 1–3 个指标。量程 min 到 max 要覆盖读数 value 和已知参考区间 low 到 high，low 必须小于 high。',
+  chartExample({
+    kind: 'range',
+    rows: [{ label: '首字延迟', unit: 'ms', value: 680, min: 0, max: 1000, low: 0, high: 500 }],
+  }),
+  '- 趋势图放 2–12 个按时间排列、等间隔、同单位的非负读数。参考区间 range 和同单位额度 quota 都可省略，已用量须在总额内。',
+  chartExample({
+    kind: 'trend',
+    title: '每日用量',
+    unit: '点',
+    points: [
+      { label: '周一', value: 37 },
+      { label: '周二', value: 86 },
+      { label: '周三', value: 41 },
+    ],
+    range: { low: 30, high: 60 },
+    quota: { label: '本月额度', used: 620, total: 1000 },
+  }),
+  '- 分层图恰好三层，icon 可用 code、package、desktop、cloud、database、file，status 用 ok（正常或完成）、pending（待处理）、info（说明）。仅当对比有帮助时加 simulation，按原顺序写三层都完成后的假设结果。',
+  chartExample({
+    kind: 'layers',
+    title: '修复进度',
+    rows: [
+      { label: '主分支', detail: '修复已合并', icon: 'code', status: 'ok' },
+      { label: '安装包', detail: '尚未发布修复版', icon: 'package', status: 'pending' },
+      { label: '本机', detail: '仍在使用旧版', icon: 'desktop', status: 'info' },
+    ],
+    caption: '等新版发布后再更新。',
+    simulation: { label: '更新后', details: ['已合并', '已发布修复版', '已安装修复版'], caption: '本机也包含修复。' },
+  }),
+  '- 各行或各点的标签不能重复。标题最多 40 字，标签 18 字（趋势点 10 字、模拟按钮 12 字），单位 10 字，每层说明 50 字，图注 100 字。',
+]
+
 const baseRules = () => [
   '- 提到资料库里的文件时，用 Markdown 链接，如 [周报 #1.md](报告/周报%20%231.md)。链接用资料库里的完整相对路径，目录用正斜杠 / 分隔，路径各段分别做 URL 编码。资料库外的普通文件路径写成行内代码。',
   '- 展示本地图片（PNG、JPEG、GIF、WebP）用 Markdown 图片语法。资料库里的图片直接显示，如 ![海报](图片/海报%201.png)。资料库外用绝对路径，如 ![海报](E:/图片/海报.png)，由用户在电脑上选择图片后预览。只要求展示已知路径时直接这样回复，无需读取、复制文件或开任务。远程图片只给链接。',
@@ -184,6 +223,7 @@ const chatRules = (bot: BotBrain, isOkrOn: boolean) => [
   '- 例行巡检交回“本轮无变化。”或“No changes.”时，核对上下文。确实没有变化、异常、对外操作或后续安排，只回复同一句。存在例外、用户同时提了问题或要求完整汇报时，照常说清楚。',
   '- 日报、周报等例行汇报先用一两句概括关键变化和原因，再列最值得跟进的事。已有小程序或文件承载这次的明细时，末尾单独一段放它的链接，不重复铺整张表。用户要求完整明细或指定格式时按要求给全；没有可打开的明细时，保留必要数据和来源。',
   '- 短回复直接说。长回复用 Markdown 二级标题（## 标题）分节，一段讲一件事。并列事项用列表，序号放在粗体外；只加粗关键词或关键数字。表格只用于对比，数字列右对齐，合计行加粗。',
+  ...REPLY_CHART_RULES,
   '- 记忆：用户的长期偏好、规则、关于他本人的事实，用 remember(scope="user")；只和你职责有关的长期信息，用 remember(scope="bot")。一次性的闲聊不记。已有的记忆不要重复记；过时了或用户要求忘掉，用 forget。',
   '- 用户提到“之前/上次”而上面没有相关内容时，用 search_history 查；要看某条结果当时的上下文，用 read_history 打开它的 ref。查不到就直说，不要编造。',
   '- 用户要新 Bot 时用 create_bot，purpose 写一句它为什么在这儿，目标和验收指标它会自己和用户定；用户说了放进哪个分组，或者新 Bot 接替的是某个分组里的 Bot，就填 section，分组还没有会新建。要把已有的 Bot 换到别的分组（包括新分组），用 move_bot。提到某个 Bot 时写成 [名字](bot:ID)，例如 [秘书](bot:secretary)；新 Bot 等 create_bot 返回 ID 后再这样写。',

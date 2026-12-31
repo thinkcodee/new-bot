@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { HarnessEvent } from '../shared/bridge'
 import type { MobileAction, MobilePage, Submission } from '../shared/mobileSession'
+import { readableReply } from '../shared/replyChartText'
 import { strings } from '../shared/strings'
 import { libraryItems, libraryVersions, readLibraryFile } from './library'
 import { miniAppDataPath } from './miniApps'
@@ -118,15 +119,11 @@ export function mobileWorkspace(
     const items: Item[] = []
     for (const entry of store.range(botId, start, last).reverse()) {
       if (entry.kind !== 'user' && entry.kind !== 'bot') continue
-      if (query && !entry.text.toLowerCase().includes(query.toLowerCase())) continue
+      const text = entry.kind === 'bot' ? readableReply(entry.text) : entry.text
+      if (query && !text.toLowerCase().includes(query.toLowerCase())) continue
       if (items.length === 40) return page(items, entry.seq + 1)
       items.push(
-        item(
-          entry.kind,
-          String(entry.seq),
-          String(entry.at),
-          section === 'message' ? entry.text : entry.text.slice(0, 2000),
-        ),
+        item(entry.kind, String(entry.seq), String(entry.at), section === 'message' ? text : text.slice(0, 2000)),
       )
     }
     if (section === 'message' && !items.length) throw invalid()

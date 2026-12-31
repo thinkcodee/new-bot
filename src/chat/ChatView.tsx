@@ -4,6 +4,7 @@ import type { Bot } from '../../shared/bot'
 import { type AppBridge, isUnfinished } from '../../shared/bridge'
 import type { MiniApp } from '../../shared/miniApp'
 import { plainText } from '../../shared/plainText'
+import { readableReply } from '../../shared/replyChartText'
 import type { SidebarState } from '../../shared/sidebar'
 import type { SkillUploadKind } from '../../shared/skill'
 import type { SendKey } from '../preferences'
@@ -337,7 +338,9 @@ export function ChatView({
           copyText={() =>
             picked
               .map((message) =>
-                words.copiedLine(message.kind === 'bot' ? bot.name : words.me, message.text || words.attachment),
+                message.kind === 'bot'
+                  ? words.copiedLine(bot.name, readableReply(message.text))
+                  : words.copiedLine(words.me, message.text || words.attachment),
               )
               .join('\n\n')
           }

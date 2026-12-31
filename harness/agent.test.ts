@@ -4534,6 +4534,59 @@ describe('phone sessions', () => {
     store.close()
   })
 
+  const chart =
+    '```nb-chart\n{"kind":"range","rows":[{"label":"延迟","unit":"ms","value":680,"min":0,"max":1000,"low":0,"high":500}]}\n```'
+
+  it('shares readable chart values for bot replies without rewriting user code or stored entries', () => {
+    const { store, harness } = setup(null)
+    store.append('chief', { kind: 'user', text: chart })
+    store.append('chief', { kind: 'bot', text: chart })
+    const [user, bot] = harness.mobile.snapshot(phone).thread('chief').messages
+    expect(user.text).toBe(chart)
+    expect(bot.text).toContain('延迟 680 ms')
+    expect(bot.text).not.toContain('nb-chart')
+    expect(store.lastEntry('chief')).toMatchObject({ text: chart })
+    store.close()
+  })
+
+  it('keeps phone previews inside the original excerpt even when the chart shrinks or straddles the cutoff', () => {
+    const { store, harness } = setup(null)
+    store.append('chief', { kind: 'bot', text: (chart + '\n').padEnd(2000, '.') + 'private' })
+    store.append('chief', { kind: 'bot', text: 'a'.repeat(1950) + '\n' + chart })
+    const [shortened, cut] = harness.mobile.snapshot(phone).thread('chief').messages
+    expect(shortened.text).toContain('延迟 680 ms')
+    expect(shortened.text).not.toContain('private')
+    expect(cut.text).toBe('a'.repeat(1950) + '\n…')
+    store.close()
+  })
+
+  it('searches and opens readable bot chart data in phone history', () => {
+    const { store, harness } = setup(null)
+    const { seq } = store.append('chief', { kind: 'bot', text: chart })
+    const inspect = { kind: 'inspect', botId: 'chief' } as const
+    const history = harness.mobile.act(phone, { ...inspect, section: 'history', query: '680 ms' })
+    const full = harness.mobile.act(phone, { ...inspect, section: 'message', id: String(seq) })
+    expect(history).toMatchObject({ items: [{ body: expect.stringContaining('延迟 680 ms') }] })
+    expect(full).toEqual(history)
+    store.close()
+  })
+
+  it('hides unfinished chart data while streaming a desktop reply to a phone', async () => {
+    const partial = '正在检查\n' + chart.slice(0, -3)
+    const model = new MockLanguageModelV4({ doStream: async ({ abortSignal }) => stalled(abortSignal, partial) })
+    const { store, harness } = setup(model)
+    const receipt = harness.mobile.act(phone, desktop)
+    if (receipt.kind !== 'accepted') throw new Error('Missing receipt')
+    const current = () => harness.mobile.snapshot(phone).thread('chief').reply
+    try {
+      await vi.waitFor(() => expect(current()?.text).toBe('正在检查\n'))
+    } finally {
+      harness.stopReply('chief', receipt.ref)
+      await vi.waitFor(() => expect(current()).toBeNull())
+      store.close()
+    }
+  })
+
   it('shares task conclusions without exposing desktop commands or failure details to the phone', () => {
     const { store, harness } = setup(null)
     const task = {
@@ -4639,6 +4692,18 @@ describe('phone sessions', () => {
       events.some((event) => event.kind === 'tasks' && event.tasks.some((task) => task.status === 'stopped')),
     ).toBe(false)
     expect(model.doStreamCalls).toHaveLength(0)
+    store.close()
+  })
+
+  it.each([false, true])('quotes readable chart data sent from a phone (historical %s)', async (historical) => {
+    const model = new MockLanguageModelV4({ doStream: [step('Done')] })
+    const { store, harness } = setup(model)
+    const original = store.append('chief', { kind: 'bot', text: chart })
+    harness.mobile.act(phone, { ...desktop, quote: original.seq, ...(historical && { historical }) })
+    await vi.waitFor(() => expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: 'Done' }))
+    expect(store.history('chief').at(-2)).toMatchObject({
+      quote: { seq: original.seq, text: expect.stringContaining('延迟 680 ms') },
+    })
     store.close()
   })
 

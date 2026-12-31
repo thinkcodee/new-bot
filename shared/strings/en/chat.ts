@@ -2,6 +2,22 @@ import { plural } from '../../language'
 import type { Strings } from '../../strings'
 
 export const chat: Strings['chat'] = {
+  chart: {
+    below: 'Low',
+    within: 'In range',
+    above: 'High',
+    scale: 'Scale',
+    reference: 'Reference range',
+    remaining: 'Remaining',
+    used: 'Used',
+    total: 'Total',
+    current: 'Current',
+    simulate: (label) => `Simulate ${label}`,
+    ranges: 'Metric ranges',
+    drawing: 'Drawing chart…',
+    showText: 'View chart data',
+    showChart: 'View chart',
+  },
   messages: {
     greeting: (name) =>
       `Hi, I'm ${name}. Tell me what you'd like me to take care of; I'll check with you before I act.`,

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { joinSections } from '../shared/debug'
 import type { MiniApp } from '../shared/miniApp'
+import { parseReplyChart } from '../shared/replyChart'
 import type { SidebarState } from '../shared/sidebar'
 import { CLI_TOOLS } from './cliTools'
 import { systemSections, taskSystem, turnNote } from './prompt'
@@ -66,6 +67,16 @@ it('shows chat and task models how to display local images in replies without re
     expect(system).toContain('![海报](E:/图片/海报.png)')
     expect(system).toContain('无需读取')
   }
+})
+
+it('shows the chat how to include each chart in a complete top-level block', () => {
+  const system = chatSystem(state, null, bot, [], [], MODELS, false)
+  const examples = [...system.matchAll(/^```nb-chart\n(.+?)\n```$/gms)]
+  expect(examples.map(([, source]) => parseReplyChart(source)?.kind)).toEqual(['range', 'trend', 'layers'])
+})
+
+it('keeps chart syntax out of background task instructions', () => {
+  expect(taskSystem(state, bot, [], [], [], undefined, undefined, false)).not.toContain('nb-chart')
 })
 
 it('keeps the clock and the tasks out of the chat system prompt, which the API caches from its first word on', () => {
