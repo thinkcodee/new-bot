@@ -25,10 +25,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh auth setup-git
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git clone --branch main --single-branch "https://github.com/${GITHUB_REPOSITORY}.git" .
+          gh auth setup-git
           git remote add upstream https://github.com/zhukunpenglinyutong/new-bot.git
           git fetch upstream main
           AHEAD=$(git rev-list --count HEAD..upstream/main)
