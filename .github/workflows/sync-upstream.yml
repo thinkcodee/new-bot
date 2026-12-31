@@ -1,0 +1,52 @@
+name: Sync upstream NewBot
+
+# 每小时检查上游 zhukunpenglinyutong/newbot 的 main 分支；
+# 一旦有新提交，自动合并并推送到本 fork 的 main。
+# 如需立即同步，可在 Actions 页面手动运行 Sync upstream NewBot。
+on:
+  schedule:
+    - cron: '15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout fork main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch and merge upstream/main
+        run: |
+          git remote add upstream https://github.com/zhukunpenglinyutong/new-bot.git || true
+          git fetch upstream main
+          AHEAD=$(git rev-list --count HEAD..upstream/main)
+          if [ "$AHEAD" -eq 0 ]; then
+            echo "Already up to date with upstream/main ($(git rev-parse --short upstream/main))."
+            exit 0
+          fi
+          echo "Upstream has $AHEAD new commit(s); merging..."
+          if git merge --no-edit upstream/main; then
+            git push origin main
+            echo "Synced main to upstream/main ($(git rev-parse --short upstream/main))."
+          else
+            echo "::error::Merge conflict while syncing upstream/main; resolve manually."
+            git merge --abort || true
+            exit 1
+          fi
