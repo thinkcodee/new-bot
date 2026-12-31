@@ -20,6 +20,37 @@ async function environment(): Promise<ReactNode> {
     const { Migration } = await import('./Migration')
     return <Migration />
   }
+  if (import.meta.env.VITE_UGNAS === 'true') {
+    const { createUgnasBridge, ugnasSession } = await import('./ugnas/ugnasBridge')
+    show(browserLanguage())
+    // tab 模式无法使用 UGOS 桌面登录态，先完成应用自身的访问口令校验再建立事件流
+    const session = await ugnasSession()
+    if (session.required && !session.authenticated) {
+      const { UgnasLogin } = await import('./ugnas/UgnasLogin')
+      return <UgnasLogin onSuccess={() => location.reload()} />
+    }
+    const { bridge, connection, isPhone } = createUgnasBridge()
+    const [language, saved, needsOnboarding] = await Promise.all([
+      bridge.getLanguage(),
+      bridge.getSidebar(),
+      bridge.needsOnboarding(),
+    ])
+    show(language)
+    // 手机端使用精简的 PhoneApp，PC 端使用完整的 App（含设置、资料库等）
+    if (isPhone) {
+      if (needsOnboarding) {
+        const { UgnasSetupNotice } = await import('./ugnas/UgnasSetupNotice')
+        return <UgnasSetupNotice onRetry={() => location.reload()} />
+      }
+      const [{ PhoneApp }, { INITIAL_SIDEBAR }] = await Promise.all([
+        import('./PhoneApp'),
+        import('./sidebar/sidebarState'),
+      ])
+      return <PhoneApp bridge={bridge} connection={connection} initialSidebar={saved ?? INITIAL_SIDEBAR} />
+    }
+    const { App } = await import('./App')
+    return <App bridge={bridge} initialSidebar={saved ?? undefined} needsOnboarding={needsOnboarding} />
+  }
   if (window.appBridge) {
     const [language, saved, needsOnboarding] = await Promise.all([
       window.appBridge.getLanguage(),

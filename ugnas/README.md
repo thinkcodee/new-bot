@@ -1,0 +1,63 @@
+# NewBot for UGOS（绿联 NAS 原生应用）
+
+本目录将 NewBot 移植为绿联 NAS 原生 UPK 应用，支持 **amd64 / arm64 双架构**与 **PC 端 / 手机端**访问。
+移植代码集中在 `ugnas/` 与 `src/ugnas/`，对上游 Electron 源码仅改动 `src/main.tsx` 一个分支，便于持续合并上游更新。
+
+## 架构
+
+```
+UGOS 网关 (proxy_path: api, UGREENlink 远程访问)
+   ├── www/                     # rootfs_common/www：Vite 构建的 React 前端
+   │     ├── 宽屏 -> App         # PC 完整版（含设置、资料库、定时任务）
+   │     └── 窄屏 -> PhoneApp    # 手机端精简版
+   └── /api/* -> 127.0.0.1:$APP_HTTP_PORT
+         ├── GET/POST /api/auth/*      # 访问口令登录、会话查询与登出
+         ├── POST /api/call/<method>   # AppBridge 全量 RPC
+         ├── GET  /api/events          # SSE 事件流
+         ├── GET  /api/attachment|app|library/*
+         └── bin/app_serv -> bin/node bin/server.mjs
+```
+
+- 目录结构遵循官方打包规范：`rootfs_common/` 放 `icon.png` 与 `www/`，`rootfs_amd64/`、`rootfs_arm64/` 各自放 `bin/app_serv`、`bin/node`、`bin/server.mjs`（权限 0755）。
+- 后端复用上游 `electron/handlers.ts`、`harness/*`、`shared/*`；构建时用 rolldown alias 将 `electron` / `electron-updater` 替换为 `ugnas/backend/*-shim.ts`，因此上游核心逻辑无需 fork 修改。
+- `safeStorage` 兼容层使用 `UGAPP_DATA_DIR/.credential.key`（AES-256-GCM，0600）保护模型服务 API Key。
+- `project.yaml` 使用 `dynamic_port`（系统分配 `APP_HTTP_PORT`）+ `proxy_path: api` + `open_type: tab`：PC 浏览器、手机浏览器与 UGREENlink 远程访问共用同一入口。
+- 按官方《应用打开方式》与《登录认证》文档，`tab` 模式不能使用 UGOS Core 的 `getThirdToken` 鉴权，因此应用自行实现访问口令与会话管理。
+
+## 构建（Debian 12）
+
+官方要求用于安装测试或上架的 UPK 在 **Linux（Debian 12）** 上打包，以保证 Unix 文件权限正确。
+
+```bash
+# 1. 安装 ugcli（https://developer.ugnas.com/cn/doc/tools/ugcli）
+curl -fsSL https://osswaf.ugnas.com/pro/ugcli/download/ugcli-v1.1.0.31-linux-amd64 -o /usr/local/bin/ugcli
+chmod +x /usr/local/bin/ugcli
+
+# 2. 构建（自动完成后端打包、前端构建、双架构 Node 24 运行时下载、校验与打包）
+cd new-bot
+BUILD=1 ./ugnas/scripts/build.sh
+```
+
+产物：`ugnas/build_dir/pkgs/upk/{amd64,arm64}_nasync_com.personal.thinkcodee.newbot_1.0.4.0001.upk`
+同一 `version` 下再次打包必须递增 `BUILD`。
+
+在 macOS 上执行 `build.sh` 会完成构建与 `ugcli check`，但跳过 `ugcli pack`。
+
+## 设备安装测试
+
+1. 登录绿联云开发者中心 →「设备签名申请」，提交设备管理员用户名、设备序列号与**内置网卡 1** 的 MAC 地址。
+2. 下载授权文件，重命名为 `ugdev.sig`，放到设备管理员用户的 `个人文件夹/ugdev.sig`（不要放子目录）。
+3. UGOS 1.16.0.0000+ 还需在「应用中心 > 设置 > 应用开发设置」点击**授权**完成整机授权。
+4. 在应用中心手动安装与设备架构匹配的 `.upk`（x86_64 NAS 用 amd64，ARM NAS 用 arm64）。
+5. 打开应用：PC 端在桌面/浏览器打开；手机端可通过 UGOS 手机客户端或 UGREENlink 域名打开。
+6. 若需要访问口令保护，在「应用中心 → 应用设置 → 访问口令」中设置并重启应用；此后浏览器首次打开需输入口令，登录状态通过 `HttpOnly` Cookie 保持 7 天。脚本调用也可继续携带 `X-Ugnas-Token` 请求头。
+7. 首次使用在 PC 端「设置 → 模型服务」配置 API Key；随后手机端即可共享同一份数据对话。
+
+日志：`/var/packages/com.personal.thinkcodee.newbot/log/com.personal.thinkcodee.newbot.log`
+
+## 已知限制与注意事项
+
+- `open_type: tab` 不使用 UGOS JS-SDK（`getThirdToken` 不可用），不能依赖系统桌面登录态；访问口令通过 `project.yaml` 的 `parameters` 配置并注入 `UGNAS_ACCESS_TOKEN` 环境变量，未配置时不对应用内数据做口令校验，请按需设置。会话 Cookie 因局域网可能使用 HTTP 访问而未加 `Secure` 标志，仅建议在可信局域网或 UGREENlink HTTPS 入口下使用。
+- 原生文件选择对话框（`pickChatImage`、`pickSkill`）、桌面通知与 Electron 自动更新在 NAS 上不可用；应用升级由绿联应用中心管理。
+- 手机端以 `PhoneApp` 呈现，模型服务与系统设置请在 PC 端配置（后续可按需增加手机端设置页）。
+- 数据存放在 `UGAPP_DATA_DIR`（即 `/volumeN/@appdata/com.personal.thinkcodee.newbot`），包含 NewBot 的 `app.db`、`data/library` 与凭证密钥；卸载应用会删除该目录，请提前导出备份。

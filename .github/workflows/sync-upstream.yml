@@ -5,7 +5,7 @@ name: Sync upstream NewBot
 # 如需立即同步，可在 Actions 页面手动运行 Sync upstream NewBot。
 on:
   schedule:
-    - cron: '15 * * * *'
+    - cron: "15 * * * *"
   workflow_dispatch:
 
 permissions:

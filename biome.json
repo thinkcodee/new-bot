@@ -56,11 +56,21 @@
   },
   "overrides": [
     {
-      "includes": ["vite.config.ts", "vite.electron.config.ts"],
+      "includes": ["vite.config.ts", "vite.electron.config.ts", "vite.ugnas.config.ts"],
       "linter": {
         "rules": {
           "style": {
             "noDefaultExport": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["ugnas/backend/**", "ugnas/scripts/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "off"
           }
         }
       }

@@ -1,0 +1,69 @@
+# UGOS 原生应用配置（绿联 NAS UPK）
+# 文档：https://developer.ugnas.com/cn/doc/tools/project-yaml
+spec_version: 2.1
+app_id: com.personal.thinkcodee.newbot
+version: 1.0.4
+support_arch:
+  - amd64
+  - arm64
+product_series:
+  - nasync
+supports:
+  - app
+  - pc
+start_cmd: bin/app_serv
+dynamic_port:
+  - key: http
+    protocol: tcp
+    scope: loopback
+    inject:
+      - type: env
+        name: APP_HTTP_PORT
+proxy_path: api
+open_type: tab
+permissions:
+  - NETWORK.ACCESS_INTERNET
+tag_types:
+  - utility
+  - devtool
+depend_fw_version: "1.18.0.0000"
+support_migration: true
+allow_add_access_path: true
+# tab 模式无法使用 UGOS 桌面 JS-SDK 鉴权，访问口令由用户在应用设置页配置，
+# 运行时以同名环境变量注入后端，前端通过登录页换取 HttpOnly 会话 Cookie。
+parameters:
+  - key: UGNAS_ACCESS_TOKEN
+    type: password
+    required: false
+    changeable: true
+    i18n:
+      en-US:
+        name: Access Password
+        description: Optional. When set, visitors must enter this password in the browser to access NewBot.
+      zh-CN:
+        name: 访问口令
+        description: 可选。设置后，通过浏览器打开 NewBot 时需输入该口令才能访问对话数据。
+install_risk:
+  en-US: NewBot connects to the AI model services you configure over the internet.
+  zh-CN: NewBot 需要访问您自行配置的 AI 模型服务，请确认已了解相关网络访问风险。
+license_agreement_link:
+  - https://github.com/thinkcodee/new-bot/blob/ugnas-upk/LICENSE
+source_code_link:
+  - https://github.com/thinkcodee/new-bot
+technical_support_link:
+  - https://github.com/thinkcodee/new-bot/issues
+i18n:
+  en-US:
+    name: NewBot
+    description: A team of AI assistants running on your UGREEN NAS. Desktop and mobile ready.
+    author: thinkcodee (based on NewBot by Zhu Kunpeng)
+    official: https://github.com/thinkcodee/new-bot
+    help: https://github.com/thinkcodee/new-bot/blob/ugnas-upk/ugnas/README.md
+    publisher: thinkcodee
+  zh-CN:
+    name: NewBot
+    description: 运行在绿联 NAS 上的 AI 助手团队，支持 PC 与手机端访问。
+    author: thinkcodee（基于 Zhu Kunpeng 的 NewBot）
+    official: https://github.com/thinkcodee/new-bot
+    help: https://github.com/thinkcodee/new-bot/blob/ugnas-upk/ugnas/README.md
+    publisher: thinkcodee

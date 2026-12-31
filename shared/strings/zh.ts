@@ -26,6 +26,7 @@ import { sidebar } from './zh/sidebar'
 import { skills } from './zh/skills'
 import { task } from './zh/task'
 import { ui } from './zh/ui'
+import { ugnas } from './zh/ugnas'
 import { usage } from './zh/usage'
 
 /** The interface's words in Chinese, by domain: the source of truth for every key. */
@@ -58,5 +59,6 @@ export const zh = {
   skills,
   task,
   ui,
+  ugnas,
   usage,
 }

@@ -27,6 +27,7 @@ import { sidebar } from './en/sidebar'
 import { skills } from './en/skills'
 import { task } from './en/task'
 import { ui } from './en/ui'
+import { ugnas } from './en/ugnas'
 import { usage } from './en/usage'
 
 /** The interface's words in English: the same keys as the Chinese, which the type holds it to. */
@@ -59,5 +60,6 @@ export const en: Strings = {
   skills,
   task,
   ui,
+  ugnas,
   usage,
 }
