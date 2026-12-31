@@ -1,8 +1,9 @@
 name: Sync upstream NewBot
 
-# 每小时检查上游 zhukunpenglinyutong/newbot 的 main 分支；
+# 每小时检查上游 zhukunpenglinyutong/new-bot 的 main 分支；
 # 一旦有新提交，自动合并并推送到本 fork 的 main。
 # 如需立即同步，可在 Actions 页面手动运行 Sync upstream NewBot。
+# 不使用任何远程 Action，兼容 fork 默认的 local_only Actions 策略。
 on:
   schedule:
     - cron: "15 * * * *"
@@ -20,21 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout fork main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Configure git identity
+      - name: Fetch and merge upstream/main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          gh auth setup-git
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Fetch and merge upstream/main
-        run: |
-          git remote add upstream https://github.com/zhukunpenglinyutong/new-bot.git || true
+          git clone --branch main --single-branch "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git remote add upstream https://github.com/zhukunpenglinyutong/new-bot.git
           git fetch upstream main
           AHEAD=$(git rev-list --count HEAD..upstream/main)
           if [ "$AHEAD" -eq 0 ]; then
