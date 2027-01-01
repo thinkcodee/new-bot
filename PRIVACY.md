@@ -20,6 +20,7 @@ This notice covers the desktop and standalone mobile apps in this repository. In
 | Pairing and handoffs | The phone and authorized computer exchange device identity, shared Bot information, chats or task status over the local network. The computer may submit your messages and selected excerpts to configured models or tools. Revoke access in the computer's device settings. |
 | Mac execution (optional) | Once approved, messages and answers from your phone work like desktop chat. Configured models and tools may receive history, memory, files and tool results. Bots can run commands, read or write files outside the Library, use external services and delegate to other Bots. Only enable this for trusted phones. Local and remote execution require separate approval. Work already accepted may continue after you withdraw approval. |
 | Tailscale remote access (optional) | A paired phone needs separate approval. By default it receives only selected Bot names. Remote access can include all permissions granted to that phone locally. Depending on your choices, the phone can view chat history, groups and Library text, assign tasks or manage routines. Text-only chat shares the message and recent chat with the Mac’s main model. Tasks may use configured models and tools. [Tailscale](https://tailscale.com/privacy-policy) may collect device names, IP addresses, node public keys and connection logs. NewBot uses HTTPS. [Tailscale relays](https://tailscale.com/docs/reference/derp-servers) may forward encrypted traffic. Pause or revoke remote access separately on your Mac. |
+| Android updates | By default, NewBot checks `www.newbot.app` for updates when you open or return to the app, at most once every 24 hours. You can turn off automatic checks or check manually in Settings → NewBot → What’s new. NewBot downloads the APK from GitHub Releases only when you choose to update. Each service can see your IP address. NewBot sends no chats, pairing details or device identifiers with these requests. |
 | Updates, backups and links | Desktop checks GitHub for updates and may download the LiteLLM model catalog. Release follow-ups and skill installs may also contact GitHub. Backups go to selected locations. Synced folders can upload copies. External sites and feedback recipients receive the requests or material you submit. |
 
 Providers may log requests, IP addresses and times. Check custom endpoints and provider retention terms. To limit outbound requests, review routines, models, search, tools and device grants.
@@ -27,6 +28,8 @@ Providers may log requests, IP addresses and times. Check custom endpoints and p
 ## Phone permissions
 
 Camera access enables scanning and photos. The photo and file pickers supply selected materials. Dictation uses the microphone and system speech service, which may process audio online. Local network access connects to computers. Notifications may appear on the lock screen. Manage permissions and previews in system settings. Sharing, copying and exporting can create external copies.
+
+When you choose to update from NewBot, Android may ask you to allow installs from this source. You still confirm installation in the system dialog. Checking for updates requires no installation permission.
 
 ## Retention and deletion
 

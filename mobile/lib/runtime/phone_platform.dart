@@ -57,4 +57,24 @@ abstract final class PhonePlatform {
 
   static Future<void> openAndroidDownload() =>
       _phone.invokeMethod<void>('openAndroidDownload');
+
+  static Future<void> installAndroidUpdate(
+    Map<String, Object> package,
+    void Function(int) progress,
+  ) async {
+    _phone.setMethodCallHandler((call) async {
+      if (call.method != 'androidUpdateProgress') return;
+      if (call.arguments case int percent when percent >= 0 && percent <= 100) {
+        progress(percent);
+      }
+    });
+    try {
+      await _phone.invokeMethod<void>('installAndroidUpdate', package);
+    } finally {
+      _phone.setMethodCallHandler(null);
+    }
+  }
+
+  static Future<void> cancelAndroidUpdate() =>
+      _phone.invokeMethod<void>('cancelAndroidUpdate');
 }

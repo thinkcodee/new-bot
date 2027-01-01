@@ -13,14 +13,28 @@ final class AndroidUpdates extends ChangeNotifier {
   UpdateResult? _result;
   bool _closed = false;
   bool _restored = false;
+  bool _prompt = false;
   HttpClient? _client;
 
   UpdateResult? get result => _result;
   bool get hasUpdate => _result is AndroidRelease;
-  bool get isAutomatic => _store.option('updates/automatic') == 'on';
+  bool get isAutomatic => _store.option('updates/automatic') != 'off';
+
+  AndroidRelease? takePrompt() {
+    if (!_prompt) return null;
+    _prompt = false;
+    return switch (_result) {
+      AndroidRelease release => release,
+      _ => null,
+    };
+  }
+
+  void defer(AndroidRelease release) =>
+      _store.setOption('updates/later', release.versionCode.toString());
 
   void setAutomatic(bool enabled) {
     _store.setOption('updates/automatic', enabled ? 'on' : 'off');
+    if (!enabled) _prompt = false;
     notifyListeners();
     if (enabled) unawaited(resume());
   }
@@ -31,7 +45,9 @@ final class AndroidUpdates extends ChangeNotifier {
       if (!isAutomatic) return;
       final now = DateTime.now().millisecondsSinceEpoch;
       final previous = int.tryParse(_store.option('updates/attempt') ?? '');
-      if (previous != null && now - previous < Duration.millisecondsPerDay) {
+      if (previous != null &&
+          now >= previous &&
+          now - previous < Duration.millisecondsPerDay) {
         if (_restored) return;
         final saved = _store.option('updates/latest');
         if (saved != null && saved.isNotEmpty) {
@@ -51,6 +67,7 @@ final class AndroidUpdates extends ChangeNotifier {
 
   Future<void> _check({required bool automatic, String? saved}) async {
     if (_closed || _result == UpdateStatus.checking) return;
+    _prompt = false;
     _restored = true;
     _result = UpdateStatus.checking;
     notifyListeners();
@@ -58,7 +75,7 @@ final class AndroidUpdates extends ChangeNotifier {
       final build = await PhonePlatform.androidBuild();
       if (_closed || (automatic && !isAutomatic)) return;
       final source = saved ?? await _fetch();
-      if (_closed) return;
+      if (_closed || (automatic && !isAutomatic)) return;
       final next = _parse(source, build);
       if (saved == null && isAutomatic) {
         _store.setOption(
@@ -67,6 +84,10 @@ final class AndroidUpdates extends ChangeNotifier {
         );
       }
       _result = next;
+      _prompt =
+          next is AndroidRelease &&
+          (!automatic ||
+              _store.option('updates/later') != next.versionCode.toString());
     } on TimeoutException {
       _result = UpdateStatus.timeout;
     } on SocketException {
@@ -135,8 +156,27 @@ enum UpdateStatus implements UpdateResult {
 }
 
 final class AndroidRelease implements UpdateResult {
-  AndroidRelease(this.version, this.chinese, this.english);
-  final String version, chinese, english;
+  AndroidRelease._(
+    this.versionName,
+    this.versionCode,
+    this.bytes,
+    this.sha256,
+    this.chinese,
+    this.english,
+  );
+  final String versionName, sha256, chinese, english;
+  final int versionCode, bytes;
+
+  String get version => '$versionName ($versionCode)';
+  String notes(String language) => language == 'zh' ? chinese : english;
+
+  Future<void> install(ValueChanged<int> progress) =>
+      PhonePlatform.installAndroidUpdate({
+        'versionName': versionName,
+        'versionCode': versionCode,
+        'bytes': bytes,
+        'sha256': sha256,
+      }, progress);
 }
 
 UpdateResult _parse(String source, AndroidBuild build) {
@@ -158,33 +198,34 @@ UpdateResult _parse(String source, AndroidBuild build) {
         'minSdk': int sdk,
         'abi': 'arm64-v8a',
         'bytes': int bytes,
+        'sha256': String digest,
         'notes':
             {'zh-Hans': String chinese, 'en': String english} && final notes,
       }
-      when _validFields(manifest) &&
+      when manifest.length == 10 &&
+          RegExp(r'^[0-9a-f]{64}$').hasMatch(digest) &&
           notes.length == 2 &&
           code > 0 &&
           code <= 2100000000 &&
           sdk > 0 &&
           bytes > 0 &&
+          bytes <= 128 * 1024 * 1024 &&
           RegExp(r'^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$').hasMatch(name) &&
           _validNote(chinese) &&
           _validNote(english)) {
     if (!build.arm64 || sdk > build.sdk) return UpdateStatus.incompatible;
     if (code == build.versionCode) return UpdateStatus.current;
     if (code < build.versionCode) return UpdateStatus.older;
-    return AndroidRelease('$name ($code)', chinese.trim(), english.trim());
+    return AndroidRelease._(
+      name,
+      code,
+      bytes,
+      digest,
+      chinese.trim(),
+      english.trim(),
+    );
   }
   throw const FormatException();
-}
-
-bool _validFields(Map<String, dynamic> manifest) {
-  if (manifest.length == 9) return true;
-  return manifest.length == 10 &&
-      switch (manifest['sha256']) {
-        String digest => RegExp(r'^[0-9a-f]{64}$').hasMatch(digest),
-        _ => false,
-      };
 }
 
 bool _validNote(String value) =>

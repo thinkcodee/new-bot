@@ -23,6 +23,12 @@ class MainActivity : FlutterActivity() {
     private val active = mutableListOf<MobileConnection>()
     private var alerts: TaskAlerts? = null
     private var scanner: InvitationScanner? = null
+    private var installer: ApkInstaller? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (installer?.permissionResult(requestCode) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == InvitationScanner.PERMISSION) {
@@ -81,7 +87,10 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        MethodChannel(messenger, "newbot/phone").setMethodCallHandler { call, result ->
+        val phone = MethodChannel(messenger, "newbot/phone")
+        val updates = ApkInstaller(this, scope, phone)
+        installer = updates
+        phone.setMethodCallHandler { call, result ->
             when (call.method) {
                 "version", "androidBuild" -> {
                     @Suppress("DEPRECATION")
@@ -97,6 +106,11 @@ class MainActivity : FlutterActivity() {
                             "arm64" to Build.SUPPORTED_ABIS.contains("arm64-v8a"),
                         ))
                     }
+                }
+                "installAndroidUpdate" -> updates.install(call.arguments, result)
+                "cancelAndroidUpdate" -> {
+                    updates.cancel()
+                    result.success(null)
                 }
                 "openAndroidDownload" -> {
                     val page = Uri.parse("https://www.newbot.app/m/android/")
@@ -168,6 +182,8 @@ class MainActivity : FlutterActivity() {
         alerts = null
         inbox?.setMethodCallHandler(null)
         inbox = null
+        installer?.close()
+        installer = null
         scope.cancel()
         super.cleanUpFlutterEngine(flutterEngine)
     }

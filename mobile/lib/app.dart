@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/theme.dart';
+import 'package:new_bot_mobile/settings/android_update_prompt.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 
 class NewBot extends StatelessWidget {
@@ -19,7 +20,9 @@ class NewBot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final store = PhoneScope.of(context)?.store;
+    final runtime = PhoneScope.of(context);
+    final store = runtime?.store;
+    final updates = runtime?.updates;
     final brightness = switch (store?.option('theme')) {
       'dark' => Brightness.dark,
       'light' => Brightness.light,
@@ -62,7 +65,9 @@ class NewBot extends StatelessWidget {
         primaryColor: Palette.accent,
         scaffoldBackgroundColor: Palette.canvas,
       ),
-      home: home,
+      home: updates == null
+          ? home
+          : AndroidUpdatePrompt(updates: updates, child: home),
     );
   }
 }

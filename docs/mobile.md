@@ -6,7 +6,7 @@
 
 | 项目 | 当前记录 |
 | --- | --- |
-| Android 第 29 号构建 | 2026-12-31，`463e82f`，`0.1.0+29` 已在[官网](https://www.newbot.app/m/android/)开放下载。Android 16 模拟器验证首装和覆盖。新应用 ID `app.newbot.mobile` 与旧开发包可并存，数据独立。见[分发与更新](mobile-distribution.md#android-通过-github-releases-分发) |
+| Android 第 30 号构建 | 2026-12-31，[第 30 号体验版](https://github.com/zhukunpenglinyutong/newbot/releases/tag/android-v0.1.0-b30)，`0.1.0+30`。沿用 `app.newbot.mobile` 和[官网下载页](https://www.newbot.app/m/android/)。默认自动检查，用户点「立即更新」后下载并校验 APK，在系统窗口确认安装。电脑配对和授权范围不变。见[分发与更新](mobile-distribution.md#android-通过-github-releases-分发) |
 | iPhone 第 27 号构建 | 2026-12-31，`53bef9c` 工作区，`0.1.0+27` 已通过外部测试审核，[NewBot 体验版邀请](https://testflight.apple.com/join/cmEG8mfk)可打开。未提交上架。主程序和灵动岛扩展签名、图标及包内容检查通过。数据库和设备协议 1–7 不变。见[内测归档](#内测归档) |
 | Mac 设备管理 | 2026-12-31，工作区实现，尚未发版。点左侧栏「设置」上方的「设备」按钮（电脑和手机图标）。局域网与远程授权沿用原来的 `mobile.bin` 和协议 1–7。iPhone 下载码默认直达 TestFlight，Android 下载码默认打开官网下载页。配对可独立使用。见[设备窗口和分发配置](#mac-设备窗口) |
 | 电脑执行 | 2026-12-29，协议 7，手机第 25 号测试构建和对应 Mac 测试包，未发版。两端更新后，在 Mac 为已配对且有发送权限的手机单独开启。局域网与 Tailscale 分别确认。手机直接发给电脑 Bot，沿用桌面模型、上下文、工具和任务。见[授权、使用与验证](#协议-7-与电脑执行) |
@@ -878,7 +878,7 @@ Flutter 界面随 App 安装，电脑只返回数据。平台通道按操作限�
 
 **各端独立升级。** 独立手机 App 的页面随自己的安装包更新。设备间同步数据不负责更新应用代码。
 
-iOS 使用 TestFlight。Android 由官网提供版本信息，GitHub Releases 托管签名 APK。自动检查默认关闭，可在「设置 → NewBot → 更新记录」开启，安装由用户确认。下载入口、热更新范围、旧测试包迁移和异常恢复见[手机端分发与更新方案](mobile-distribution.md)。实际发布状态以交接表为准。
+iOS 使用 TestFlight。Android 由官网提供版本信息，GitHub Releases 托管签名 APK。第 29 号用户可在「设置 → NewBot → 更新记录」手动检查，或从官网下载并覆盖安装。第 30 号起默认自动检查，保留用户明确关闭的选择，也可随时手动检查。下载入口、热更新范围、旧测试包迁移和异常恢复见[手机端分发与更新方案](mobile-distribution.md)。实际发布状态以交接表为准。
 
 | 改动 | 发布哪端 | 没升级的一端会看到什么 |
 | --- | --- | --- |
@@ -890,7 +890,9 @@ iOS 使用 TestFlight。Android 由官网提供版本信息，GitHub Releases �
 
 ### 内测归档
 
-**Android 第 29 号。** 已发布为 [GitHub 预发布附件](https://github.com/zhukunpenglinyutong/newbot/releases/tag/android-v0.1.0-b29)，对应源码 `463e82f`。第 28 号包含其他架构的部分插件库，已排除该包。第 29 号仅声明 ARM64，v2 和 v3 签名、16 KiB 对齐、包内容、权限、签名摘要和官网清单校验通过。Android 16 ARM64 隔离模拟器从第 28 号覆盖到第 29 号，首次安装时间、中文设置和自动检查开关保留，设备内 APK 与本机摘要一致。另验第 29 号独立首装、冷启动。官网更新清单与签名包对应，匿名下载的 APK 与本机文件逐字节一致。真机、真实更新提示及授权安装待验。
+**Android 第 30 号。** 沿用第 29 号应用 ID 与签名，数据库和协议 1–7 不变。在 Android 16 ARM64 隔离模拟器分别验证首装和第 29 号覆盖安装，首装时间和语言设置保留。默认开启自动检查，手动关闭后重启仍关闭，可手动检查。另用包含新版更新器的本地低构建号测试包验证官网检查、延后、重试、从 GitHub 下载和系统确认，拒绝授权或取消安装后原版仍可用。未测实体设备或中国大陆网络。
+
+**Android 第 29 号。** 对应[源码标签](https://github.com/zhukunpenglinyutong/newbot/tree/android-v0.1.0-b29) `463e82f`。第 28 号包含其他架构的部分插件库，已排除该包。第 29 号仅声明 ARM64，v2 和 v3 签名、16 KiB 对齐、包内容、权限、签名摘要和官网清单校验通过。Android 16 ARM64 隔离模拟器从第 28 号覆盖到第 29 号，首次安装时间、中文设置和自动检查开关保留，设备内 APK 与本机摘要一致。另验第 29 号独立首装、冷启动。官网更新清单与签名包对应，匿名下载的 APK 与本机文件逐字节一致。真机、真实更新提示及授权安装待验。
 
 **iPhone 外测。** 2026-12-31 公开邀请页返回 NewBot。已从隔离运行的 Mac 安装包和[官网](https://www.newbot.app/docs/start/#mobile)的截图解码，核对 iPhone 邀请与 Android 下载地址。
 

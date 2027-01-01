@@ -1,11 +1,10 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/android_updates.dart';
-import 'package:new_bot_mobile/runtime/phone_platform.dart';
+import 'package:new_bot_mobile/settings/android_update_prompt.dart';
 import 'package:new_bot_mobile/settings/preferences.dart';
 import 'package:new_bot_mobile/settings/sections.dart';
 import 'package:new_bot_mobile/theme.dart';
-import 'package:new_bot_mobile/ui/dialogs.dart';
 
 class AndroidUpdatePanel extends StatelessWidget {
   const AndroidUpdatePanel(this.updates, {super.key});
@@ -72,7 +71,7 @@ class _Available extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Strings.of(context);
-    final chinese = Localizations.localeOf(context).languageCode == 'zh';
+    final language = Localizations.localeOf(context).languageCode;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -80,20 +79,12 @@ class _Available extends StatelessWidget {
         children: [
           Text('${s.updateAvailable} · ${release.version}', style: Font.name),
           const SizedBox(height: 8),
-          Text(chinese ? release.chinese : release.english, style: Font.body),
+          Text(release.notes(language), style: Font.body),
           const SizedBox(height: 12),
           Caption(s.androidInstallHelp),
           CupertinoButton.filled(
-            onPressed: () async {
-              try {
-                await PhonePlatform.openAndroidDownload();
-              } on Exception {
-                if (context.mounted) {
-                  await notice(context, s.androidBrowserFailed);
-                }
-              }
-            },
-            child: Text(s.openAndroidDownload),
+            onPressed: () => installAndroidUpdate(context, release),
+            child: Text(s.updateNow),
           ),
         ],
       ),

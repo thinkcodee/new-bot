@@ -1,6 +1,6 @@
 # NewBot 手机端分发与更新方案
 
-iPhone 的 [TestFlight 公开邀请](https://testflight.apple.com/join/cmEG8mfk)已通过外测审核。Android 已开放[官网下载](https://www.newbot.app/m/android/)，签名 APK 由 [GitHub Releases](https://github.com/zhukunpenglinyutong/newbot/releases/tag/android-v0.1.0-b29) 提供，支持检查更新。Mac 负责展示入口和配对。手机可以脱离 Mac 完成安装、检查和升级。实际构建和分发记录以[手机端交接表](mobile.md#交接表)为准。
+iPhone 的 [TestFlight 公开邀请](https://testflight.apple.com/join/cmEG8mfk)已通过外测审核。Android 已开放[官网下载](https://www.newbot.app/m/android/)，签名 APK 由 [GitHub Releases](https://github.com/zhukunpenglinyutong/newbot/releases) 提供。Mac 负责展示入口和配对。手机可以脱离 Mac 完成安装、检查和升级。实际构建和分发记录以[手机端交接表](mobile.md#交接表)为准。
 
 ## 用户会经历什么
 
@@ -8,7 +8,7 @@ iPhone 的 [TestFlight 公开邀请](https://testflight.apple.com/join/cmEG8mfk)
 | --- | --- | --- |
 | 首次安装 | 用相机扫 Mac 上的下载码，安装 Apple 的 TestFlight，回到邀请页，加入测试并安装 NewBot | 用相机扫下载码，在官网核对系统、架构、版本和大小，下载并打开 APK，按系统提示安装 |
 | 第一次连 Mac | 在 NewBot 里打开「这台手机 → 连接电脑 → 扫描二维码」。用新的两分钟邀请配对，在 Mac 核对六码并选择授权 | 同左 |
-| 日常更新 | TestFlight 通知或自动更新。也可在 TestFlight 中选 NewBot，点「更新」 | 在「设置 → NewBot → 更新记录」手动检查或开启自动检查。发现新版后从官网进入 GitHub 下载，打开 APK，在系统窗口点「更新」 |
+| 日常更新 | TestFlight 通知或自动更新。也可在 TestFlight 中选 NewBot，点「更新」 | 第 30 号起默认自动检查。看到新版说明后点「立即更新」，按系统提示确认安装。也可在「设置 → NewBot → 更新记录」手动检查或关闭自动检查 |
 | 更新后 | 正常原位升级重新打开原应用，沿用原有数据和配对。若授权已撤销，仍须重新配对 | 同左。签名冲突时保留旧版，先核对渠道 |
 
 Mac 在「设备」左下保留单行「下载 App」入口。未配对时先展示下载页。选择手机系统后，只显示对应的下载码、简短安装提示和「已安装，去配对」。后续更新在手机上完成。配对页单独生成一次性邀请，邀请内容不经过下载站。
@@ -43,25 +43,26 @@ Mac 在「设备」左下保留单行「下载 App」入口。未配对时先展
 在已配置 Flutter、Android SDK、Node 和发行签名的 Mac 上，从仓库根目录执行。示例仅在本机生成文件，复用已有输出目录会停止。
 
 ```sh
-bash mobile/tool/release_android.sh 0.1.0 29 '首个 Android 体验版。' 'First Android beta.'
+bash mobile/tool/release_android.sh 0.1.0 30 '默认自动检查更新，支持在应用内下载新版。' 'NewBot now checks for updates by default and lets you download new versions in the app.'
 ```
 
-[打包脚本](../mobile/tool/release_android.sh)在临时目录构建当前工作区的手机源码，包含未提交改动。它从系统钥匙串读取口令，经管道交给 `apksigner`。脚本核对应用 ID、版本、权限、架构、签名证书和对齐。输出目录 `mobile/build/delivery/android-v0.1.0-b29/` 在 Git 忽略范围内，执行 `flutter clean` 前另存要保留的产物。
+[打包脚本](../mobile/tool/release_android.sh)在临时目录构建当前工作区的手机源码，包含未提交改动。它从系统钥匙串读取口令，经管道交给 `apksigner`。脚本核对应用 ID、版本、权限、架构、签名证书和对齐。输出目录 `mobile/build/delivery/android-v0.1.0-b30/` 在 Git 忽略范围内，执行 `flutter clean` 前另存要保留的产物。
 
-- `NewBot-0.1.0-29-arm64.apk` 是给测试者的签名包。
+- `NewBot-0.1.0-30-arm64.apk` 是给测试者的签名包。
 - `android.json` 是从该 APK 生成的官网候选清单，含实际大小和 SHA-256。仅在对应 APK 可下载并完成回读校验后启用。
 
 ### 对外开放
 
-1. 先核对本机签名包和准备发布的源码提交一致，完成安装与覆盖测试。经发布授权后，在项目的 [GitHub Releases](https://github.com/zhukunpenglinyutong/newbot/releases) 创建独立预发布，标签 `android-v0.1.0-b29` 指向该提交，勾选 Pre-release，关闭 Latest。仅将上述 APK 拖入附件。公开仓库的预发布对任何人可见。不要把 APK 放入 Git，也不要触发桌面端的发版流程。
+1. 先核对本机签名包和准备发布的源码提交一致，完成安装与覆盖测试。经发布授权后，在项目的 [GitHub Releases](https://github.com/zhukunpenglinyutong/newbot/releases) 创建独立预发布，标签 `android-v0.1.0-b30` 指向该提交，勾选 Pre-release，关闭 Latest。仅将上述 APK 拖入附件。公开仓库的预发布对任何人可见。不要把 APK 放入 Git，也不要触发桌面端的发版流程。
 2. 从 GitHub 下载原文件核对 SHA-256，再将官网独立仓库的 `reader/android.json` 替换为同包清单。预览、部署并核实 `https://www.newbot.app/m/android/` 与 `/m/android/v1/latest.json`。网页从版本、构建号生成固定仓库的下载链接。Mac 默认生成指向官网页面的 Android 下载码，配置见[设备窗口](mobile.md#mac-设备窗口)。
 3. 暂停时将官网清单改回 `{"schema":1,"channel":"android-direct","available":false}` 并重新部署。暂停不会撤掉已公开的 GitHub 附件，需要时单独撤下。恢复分发使用更高的构建号，保留原有应用和数据。
 
 ### 更新检查
 
 - [AndroidUpdates](../mobile/lib/runtime/android_updates.dart) 仅读取 `https://www.newbot.app/m/android/v1/latest.json`，超时 10 秒，最多 16 KiB，拒绝重定向。只发 GET，网站可看到 IP 地址。不发送聊天、配对信息或设备标识符。
-- 手动检查有明确反馈。自动检查默认关闭，开启后在首次检查、启动或回前台时触发，24 小时内至多自动请求一次，含失败和重启。新版本提示缓存于本机，重启时按原生构建号重新判断。设置底栏圆点及 NewBot 行提示可用更新。
-- `newbot/phone` 的 `androidBuild` 返回系统版本、ARM64 支持情况和数值构建号，`openAndroidDownload` 仅打开固定官网下载页。客户端不会执行清单中的任意链接，也不下载或静默安装 APK。Android 由浏览器发起安装，用户按系统提示确认。[Android 官网分发说明](https://developer.android.com/distribute/marketing-tools/alternative-distribution)
+- 自动检查默认开启，保留用户明确关闭的选择。开启、启动或返回前台时触发，24 小时内至多自动请求一次，含失败和重启。发现新版时弹窗展示版本和更新说明。点「稍后再说」后同一构建不再自动弹窗，仍可在「更新记录」手动更新。
+- `newbot/phone` 的 `androidBuild` 返回系统版本、ARM64 支持情况和数值构建号。用户点「立即更新」后，`installAndroidUpdate` 按版本和构建号从项目的 GitHub Releases 下载 APK，校验文件大小、SHA-256、包名、版本和签名。官网和 GitHub 可分别看到相应请求的 IP 地址。
+- 校验通过后，Android 可能要求允许来自 NewBot 的安装请求（`REQUEST_INSTALL_PACKAGES`）。用户仍须在系统窗口确认安装。失败时可重试或通过 `openAndroidDownload` 打开固定的[官网下载页](https://www.newbot.app/m/android/)。旧版可直接覆盖，无需卸载。[Android 官网分发说明](https://developer.android.com/distribute/marketing-tools/alternative-distribution)
 - 登录、配对和跨设备协议保持独立。iOS 使用 TestFlight 的更新机制。
 
 ## 发布顺序和故障恢复
@@ -74,6 +75,6 @@ bash mobile/tool/release_android.sh 0.1.0 29 '首个 Android 体验版。' 'Firs
 ## 上线前验收
 
 - iPhone 新用户未装和已装 TestFlight 两条路径，验证外测邀请、满员、过期、手动更新和自动更新。至少在一个真实外测账号上确认新构建可见。
-- Android 核对首装、拒绝安装来源、下载中断后重试、同签名覆盖、签名不符、错误架构、版本相同、较旧清单、服务暂停和网络失败。安装中取消应能继续使用旧版。
+- Android 核对首装、关闭自动检查、同一构建延后不重弹、手动更新、拒绝安装来源、下载中断后重试、同签名覆盖、签名或摘要不符、错误架构、版本相同、较旧清单、服务暂停和网络失败。安装中取消应能继续使用旧版。
 - 两端从上一个真实发行构建原位升级，核对本地数据库、草稿、模型设置、配对、局域网和 Tailscale 独立授权、未完成任务收据。升级后不能新增权限或重复委托任务。
 - 核对两个下载码可长期使用且不会发起配对。断开下载站后已装手机仍能配对和使用。手机端与旧 Mac、新 Mac 分别测试。公开前替换演示值，确认下载页、隐私说明、反馈入口和关闭分发的流程。

@@ -25,11 +25,13 @@ if echo "$info" | grep 'application-debuggable'; then
 fi
 permissions=$(echo "$info" | awk -F"'" '/^uses-permission/ {print $2}')
 echo "$permissions" | grep -Fx 'android.permission.INTERNET'
+echo "$permissions" | grep -Fx 'android.permission.REQUEST_INSTALL_PACKAGES'
 echo "$permissions" | grep -Fx 'android.permission.CAMERA'
 echo "$permissions" | grep -Fx 'android.permission.RECORD_AUDIO'
 echo "$permissions" | grep -Fx 'android.permission.POST_NOTIFICATIONS'
 if echo "$permissions" | grep -Fxv \
     -e android.permission.INTERNET \
+    -e android.permission.REQUEST_INSTALL_PACKAGES \
     -e android.permission.CAMERA \
     -e android.permission.POST_NOTIFICATIONS \
     -e android.permission.RECORD_AUDIO \

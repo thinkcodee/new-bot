@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSwitch;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show AppLifecycleState, CupertinoAlertDialog, CupertinoSwitch;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,7 @@ const latest = {
   'minSdk': 26,
   'abi': 'arm64-v8a',
   'bytes': 24800000,
+  'sha256': '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
   'notes': {'zh-Hans': '改善断线后的重连体验', 'en': 'Improved reconnection.'},
 };
 
@@ -38,12 +40,15 @@ void main() {
   late AndroidUpdates updates;
   late Object build;
   final openings = <MethodCall>[];
+  Future<void> Function()? install;
+  late Completer<void> cancelled;
   setUp(() {
     store = PhoneStore.open(':memory:');
     client = installTestClient()
       ..response = TestResponse(200, jsonEncode(latest));
     updates = AndroidUpdates(store);
     openings.clear();
+    install = null;
     build = {'versionCode': 28, 'sdk': 34, 'arm64': true};
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
@@ -51,6 +56,13 @@ void main() {
           return '1.0.0 (28)';
         case 'androidBuild':
           return build;
+        case 'cancelAndroidUpdate':
+          cancelled.complete();
+          return null;
+        case 'installAndroidUpdate':
+          openings.add(call);
+          await install?.call();
+          return null;
         case 'openAndroidDownload':
           openings.add(call);
           return null;
@@ -105,13 +117,13 @@ void main() {
     expect(updates.result, UpdateStatus.paused);
   });
 
-  test('The website can include its APK digest', () async {
+  test('An update cannot be installed without its digest', () async {
     client.response = TestResponse(
       200,
-      jsonEncode({...latest, 'sha256': 'ac' * 32}),
+      jsonEncode({...latest}..remove('sha256')),
     );
     await updates.check();
-    expect(updates.result, isA<AndroidRelease>());
+    expect(updates.result, UpdateStatus.invalid);
   });
 
   test(
@@ -131,6 +143,7 @@ void main() {
         {'versionCode': 0},
         {'minSdk': -1},
         {'bytes': 0},
+        {'bytes': 134217729},
         {'abi': 'x86_64'},
         {'url': 'https://example.test/'},
         {'sha256': 'malformed'},
@@ -192,9 +205,7 @@ void main() {
   );
 
   test('A failed automatic check stays quiet and consumes the daily attempt across restarts', () async {
-    await updates.resume();
-    expect(client.requests, isEmpty);
-    store.setOption('updates/automatic', 'on');
+    expect(updates.isAutomatic, isTrue);
     client.response = TestResponse(503, '');
     await Future.wait([updates.resume(), updates.resume()]);
     expect(updates.result, isNull);
@@ -228,7 +239,11 @@ void main() {
     },
   );
 
-  Future<void> settings(WidgetTester tester, TargetPlatform platform) async {
+  Future<PhoneRuntime> home(
+    WidgetTester tester,
+    TargetPlatform platform,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     debugDefaultTargetPlatformOverride = platform;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final local = PhoneRuntime(store);
@@ -240,6 +255,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    return local;
+  }
+
+  Future<void> settings(WidgetTester tester, TargetPlatform platform) async {
+    await home(tester, platform);
     await tester.tap(find.text(store.language == 'zh' ? '设置' : 'Settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(store.language == 'zh' ? '更新记录' : 'What’s new'));
@@ -254,30 +274,169 @@ void main() {
     expect(client.requests, isEmpty);
   });
 
-  testWidgets(
-    'Android shows localized release notes and opens the download page only on request',
-    (tester) async {
-      store.language = 'zh';
-      await settings(tester, TargetPlatform.android);
+  test(
+    'A stored opt-out survives restarts and does not block manual checks',
+    () async {
+      updates.setAutomatic(false);
+      updates.dispose();
+      updates = AndroidUpdates(store);
+      await updates.resume();
       expect(client.requests, isEmpty);
-      await tester.tap(find.text('检查更新'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('0.1.0 (29)'), findsOneWidget);
-      expect(find.text('改善断线后的重连体验'), findsOneWidget);
-      expect(openings, isEmpty);
-      final download = find.text('前往下载页');
-      await tester.ensureVisible(download);
-      await tester.pumpAndSettle();
-      await tester.tap(download);
-      await tester.pumpAndSettle();
-      expect(openings.single.arguments, isNull);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('有新版本'), findsOneWidget);
+      await updates.check();
+      expect(updates.result, isA<AndroidRelease>());
     },
   );
 
-  testWidgets('The automatic switch requests an update only after opt-in', (
+  test('Deferring a release suppresses its restored prompt but leaves it in settings', () async {
+    await updates.resume();
+    final release = updates.takePrompt();
+    expect(release, isNotNull);
+    if (release != null) updates.defer(release);
+    updates.dispose();
+    updates = AndroidUpdates(store);
+    await updates.resume();
+    expect(updates.takePrompt(), isNull);
+    expect(updates.hasUpdate, isTrue);
+    expect(client.requests, hasLength(1));
+  });
+
+  test(
+    'Turning off checks while a request is in flight prevents the prompt',
+    () async {
+      final pending = updates.resume();
+      updates.setAutomatic(false);
+      await pending;
+      expect(updates.result, isNull);
+      expect(updates.takePrompt(), isNull);
+    },
+  );
+
+  final prompt = find.byType(CupertinoAlertDialog);
+  Finder action(String label) =>
+      find.descendant(of: prompt, matching: find.text(label));
+
+  testWidgets(
+    'An automatic check asks once per build and never downloads on postponement',
+    (tester) async {
+      store.language = 'zh';
+      final local = await home(tester, TargetPlatform.android);
+      await local.updates?.resume();
+      await tester.pumpAndSettle();
+      expect(prompt, findsOneWidget);
+      expect(find.textContaining('0.1.0 (29)'), findsOneWidget);
+      expect(find.textContaining('改善断线后的重连体验'), findsOneWidget);
+      expect(action('立即更新'), findsOneWidget);
+      await tester.tap(action('稍后再说'));
+      await tester.pumpAndSettle();
+      store.setOption('updates/attempt', '0');
+      await local.updates?.resume();
+      await tester.pumpAndSettle();
+      expect(prompt, findsNothing);
+      expect(local.updates?.hasUpdate, isTrue);
+      client.response = TestResponse(
+        200,
+        jsonEncode({...latest, 'versionCode': 30}),
+      );
+      store.setOption('updates/attempt', '0');
+      await local.updates?.resume();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('0.1.0 (30)'), findsOneWidget);
+      expect(openings, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'A manual check can install a postponed update using only verified package fields',
+    (tester) async {
+      store.language = 'zh';
+      await settings(tester, TargetPlatform.android);
+      await tester.tap(find.text('检查更新'));
+      await tester.pumpAndSettle();
+      await tester.tap(action('稍后再说'));
+      await tester.pumpAndSettle();
+      expect(openings, isEmpty);
+      final button = find.text('立即更新');
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(openings.single.method, 'installAndroidUpdate');
+      expect(openings.single.arguments, {
+        'versionName': '0.1.0',
+        'versionCode': 29,
+        'bytes': 24800000,
+        'sha256': latest['sha256'],
+      });
+      expect(prompt, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'An installation permission refusal offers a deliberate browser fallback',
+    (tester) async {
+      install = () async => throw PlatformException(code: 'updatePermission');
+      final local = await home(tester, TargetPlatform.android);
+      await local.updates?.resume();
+      await tester.pumpAndSettle();
+      await tester.tap(action('Update now'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Allow NewBot'), findsOneWidget);
+      expect(openings, hasLength(1));
+      await tester.tap(action('Open download page'));
+      await tester.pumpAndSettle();
+      expect(openings.last.method, 'openAndroidDownload');
+      expect(openings.last.arguments, isNull);
+    },
+  );
+
+  testWidgets(
+    'Download progress is visible and cancelling leaves the current app running',
+    (tester) async {
+      cancelled = Completer<void>();
+      install = () async {
+        await cancelled.future;
+        throw PlatformException(code: 'updateCancelled');
+      };
+      final local = await home(tester, TargetPlatform.android);
+      await local.updates?.resume();
+      await tester.pumpAndSettle();
+      await tester.tap(action('Update now'));
+      await tester.pumpAndSettle();
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          const MethodCall('androidUpdateProgress', 37),
+        ),
+        null,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Downloading 37%'), findsOneWidget);
+      await tester.tap(action('Cancel'));
+      await tester.pumpAndSettle();
+      expect(cancelled.isCompleted, isTrue);
+      expect(prompt, findsNothing);
+      expect(local.updates?.hasUpdate, isTrue);
+    },
+  );
+
+  testWidgets('A download can be retried after a network failure', (
+    tester,
+  ) async {
+    install = () async => throw PlatformException(code: 'updateDownload');
+    final local = await home(tester, TargetPlatform.android);
+    await local.updates?.resume();
+    await tester.pumpAndSettle();
+    await tester.tap(action('Update now'));
+    await tester.pumpAndSettle();
+    expect(action('Retry'), findsOneWidget);
+    install = null;
+    await tester.tap(action('Retry'));
+    await tester.pumpAndSettle();
+    expect(prompt, findsNothing);
+    expect(openings, hasLength(2));
+  });
+
+  testWidgets('The switch is on by default and re-enabling it starts a check', (
     tester,
   ) async {
     await settings(tester, TargetPlatform.android);
@@ -285,17 +444,14 @@ void main() {
     final toggle = find.byType(CupertinoSwitch);
     await tester.ensureVisible(toggle);
     await tester.pumpAndSettle();
+    expect(tester.widget<CupertinoSwitch>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await updates.resume();
     expect(client.requests, isEmpty);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(find.text('Improved reconnection.'), findsOneWidget);
-    expect(client.requests, hasLength(1));
-    await tester.ensureVisible(toggle);
-    await tester.pumpAndSettle();
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-    store.setOption('updates/attempt', '0');
-    await updates.resume();
+    expect(action('Update now'), findsOneWidget);
     expect(client.requests, hasLength(1));
   });
 
@@ -311,6 +467,6 @@ void main() {
     client.response = TestResponse(200, jsonEncode(latest));
     await tester.tap(find.text('Check for updates'));
     await tester.pumpAndSettle();
-    expect(find.text('Improved reconnection.'), findsOneWidget);
+    expect(action('Update now'), findsOneWidget);
   });
 }
