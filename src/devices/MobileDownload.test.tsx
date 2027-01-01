@@ -35,7 +35,8 @@ it('opens the download guide from the app entry', async () => {
   expect(onClick).toHaveBeenCalledOnce()
 })
 
-it('offers TestFlight by default and keeps pairing available on Android before launch', async () => {
+it('keeps pairing available when Android downloads are explicitly paused', async () => {
+  vi.stubEnv('VITE_NEWBOT_ANDROID_DOWNLOAD_URL', '')
   const { user, onPair } = openDownload()
   expect(screen.getByRole('heading', { name: '下载 NewBot' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'iPhone', pressed: true })).toBeVisible()
@@ -49,9 +50,7 @@ it('offers TestFlight by default and keeps pairing available on Android before l
   expect(onPair).toHaveBeenCalledOnce()
 })
 
-it('shows only the selected platform’s download code and instructions', async () => {
-  vi.stubEnv('VITE_NEWBOT_IOS_DOWNLOAD_URL', 'https://example.org/ios/')
-  vi.stubEnv('VITE_NEWBOT_ANDROID_DOWNLOAD_URL', 'https://example.org/android/')
+it('shows only the selected platform’s download code and instructions by default', async () => {
   const { user, onPair } = openDownload()
   expect(screen.getByRole('img', { name: 'iPhone 下载二维码' })).toBeVisible()
   expect(screen.getByRole('status')).toHaveTextContent('用 iPhone 相机扫码，通过 TestFlight 安装。')

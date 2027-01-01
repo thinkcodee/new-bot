@@ -1,6 +1,6 @@
 # NewBot 手机端分发与更新方案
 
-iPhone 的 [TestFlight 公开邀请](https://testflight.apple.com/join/cmEG8mfk)已通过外测审核。Android 已支持检查更新，官网入口和 GitHub 预发布待开放。Mac 负责展示入口和配对。手机可以脱离 Mac 完成安装、检查和升级。实际构建和分发记录以[手机端交接表](mobile.md#交接表)为准。
+iPhone 的 [TestFlight 公开邀请](https://testflight.apple.com/join/cmEG8mfk)已通过外测审核。Android 已开放[官网下载](https://www.newbot.app/m/android/)，签名 APK 由 [GitHub Releases](https://github.com/zhukunpenglinyutong/newbot/releases/tag/android-v0.1.0-b29) 提供，支持检查更新。Mac 负责展示入口和配对。手机可以脱离 Mac 完成安装、检查和升级。实际构建和分发记录以[手机端交接表](mobile.md#交接表)为准。
 
 ## 用户会经历什么
 
@@ -54,7 +54,7 @@ bash mobile/tool/release_android.sh 0.1.0 29 '首个 Android 体验版。' 'Firs
 ### 对外开放
 
 1. 先核对本机签名包和准备发布的源码提交一致，完成安装与覆盖测试。经发布授权后，在项目的 [GitHub Releases](https://github.com/zhukunpenglinyutong/newbot/releases) 创建独立预发布，标签 `android-v0.1.0-b29` 指向该提交，勾选 Pre-release，关闭 Latest。仅将上述 APK 拖入附件。公开仓库的预发布对任何人可见。不要把 APK 放入 Git，也不要触发桌面端的发版流程。
-2. 从 GitHub 下载原文件核对 SHA-256，再将官网独立仓库的 `reader/android.json` 替换为同包清单。预览、部署并核实 `https://www.newbot.app/m/android/` 与 `/m/android/v1/latest.json`。网页从版本、构建号生成固定仓库的下载链接。Android 下载码指向官网页面，Mac 构建配置见[设备窗口](mobile.md#mac-设备窗口)。
+2. 从 GitHub 下载原文件核对 SHA-256，再将官网独立仓库的 `reader/android.json` 替换为同包清单。预览、部署并核实 `https://www.newbot.app/m/android/` 与 `/m/android/v1/latest.json`。网页从版本、构建号生成固定仓库的下载链接。Mac 默认生成指向官网页面的 Android 下载码，配置见[设备窗口](mobile.md#mac-设备窗口)。
 3. 暂停时将官网清单改回 `{"schema":1,"channel":"android-direct","available":false}` 并重新部署。暂停不会撤掉已公开的 GitHub 附件，需要时单独撤下。恢复分发使用更高的构建号，保留原有应用和数据。
 
 ### 更新检查

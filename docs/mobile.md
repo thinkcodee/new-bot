@@ -6,9 +6,9 @@
 
 | 项目 | 当前记录 |
 | --- | --- |
-| Android 第 29 号构建 | 2026-12-31，`403e225` 工作区，`0.1.0+29` 已在本机签名并在 Android 16 模拟器验证首装和覆盖。新应用 ID `app.newbot.mobile` 与旧开发包可并存，数据独立。官网尚未开放，见[分发与更新](mobile-distribution.md#android-通过-github-releases-分发) |
+| Android 第 29 号构建 | 2026-12-31，`463e82f`，`0.1.0+29` 已在[官网](https://www.newbot.app/m/android/)开放下载。Android 16 模拟器验证首装和覆盖。新应用 ID `app.newbot.mobile` 与旧开发包可并存，数据独立。见[分发与更新](mobile-distribution.md#android-通过-github-releases-分发) |
 | iPhone 第 27 号构建 | 2026-12-31，`53bef9c` 工作区，`0.1.0+27` 已通过外部测试审核，[NewBot 体验版邀请](https://testflight.apple.com/join/cmEG8mfk)可打开。未提交上架。主程序和灵动岛扩展签名、图标及包内容检查通过。数据库和设备协议 1–7 不变。见[内测归档](#内测归档) |
-| Mac 设备管理 | 2026-12-31，工作区实现，尚未发版。点左侧栏「设置」上方的「设备」按钮（电脑和手机图标）。局域网与远程授权沿用原来的 `mobile.bin` 和协议 1–7。iPhone 下载码默认直达 TestFlight，Android 下载码待官网开放。配对可独立使用。见[设备窗口和分发配置](#mac-设备窗口) |
+| Mac 设备管理 | 2026-12-31，工作区实现，尚未发版。点左侧栏「设置」上方的「设备」按钮（电脑和手机图标）。局域网与远程授权沿用原来的 `mobile.bin` 和协议 1–7。iPhone 下载码默认直达 TestFlight，Android 下载码默认打开官网下载页。配对可独立使用。见[设备窗口和分发配置](#mac-设备窗口) |
 | 电脑执行 | 2026-12-29，协议 7，手机第 25 号测试构建和对应 Mac 测试包，未发版。两端更新后，在 Mac 为已配对且有发送权限的手机单独开启。局域网与 Tailscale 分别确认。手机直接发给电脑 Bot，沿用桌面模型、上下文、工具和任务。见[授权、使用与验证](#协议-7-与电脑执行) |
 | 手机文字对话 | 2026-12-29，未开启电脑执行或仍使用协议 1–6 时保留原范围。手机输入框、Mac 设备设置和聊天标明执行限制。见[手机文字对话与任务回执](#手机文字对话与任务回执) |
 | Tailscale 远程权限 | 2026-12-29，第 24 号测试构建和对应 Mac 测试包。远程支持局域网已有的全部 14 项权限。新邀请默认仅分享所选 Bot 名称，已有远程授权须在 Mac 上单独确认才会扩展。沿用协议 1–6，详见[操作和兼容范围](#tailscale-远程访问) |
@@ -583,8 +583,8 @@ Bot 之间的流程变更和一次性跟进在电脑端查看、确认和取消�
 ### Mac 设备窗口
 
 - [侧栏入口](../src/devices/DeviceEntry.tsx)仅在桌面端提供 `mobileAccess` 时显示。总开关关闭时订阅不读取设备存储。已开启时，渲染进程重载后向主进程请求一次当前状态。窗口关闭只保留入口摘要。在线依据是主进程实际持有的局域网或远程连接，同一台手机只计一次。同时在线时显示远程路径。多台同名手机以配对 ID 末四位区分。
-- 未配对时先显示「下载 App」。有配对后可点左下角「下载 App」。[mobileDownloads.ts](../src/devices/mobileDownloads.ts) 默认使用 iPhone 公开邀请，在 Mac 本地生成下载码。Android 未配置、任一地址显式留空或无效时，该平台显示「暂未开放下载」，已安装的手机仍能[直接配对](#连接一台-mac)。不要在这些公开变量内放入密钥或配对邀请。
-- `VITE_NEWBOT_IOS_DOWNLOAD_URL` 可覆盖默认 TestFlight 链接。Android 官网开放后，在构建 Mac 渲染进程前提供 `VITE_NEWBOT_ANDROID_DOWNLOAD_URL=https://www.newbot.app/m/android/`。换下载码需重建桌面端。同组新构建和同一官网下载页下的新 APK 不用换码，见[分发方案](mobile-distribution.md)。桌面端不检查手机版本。
+- 未配对时先显示「下载 App」。有配对后可点左下角「下载 App」。[mobileDownloads.ts](../src/devices/mobileDownloads.ts) 在 Mac 本地生成下载码，默认分别指向 TestFlight 公开邀请和 [Android 下载页](https://www.newbot.app/m/android/)。任一地址显式留空或无效时，该平台显示「暂未开放下载」，已安装的手机仍能[直接配对](#连接一台-mac)。不要在这些公开变量内放入密钥或配对邀请。
+- 构建 Mac 渲染进程前，可用 `VITE_NEWBOT_IOS_DOWNLOAD_URL` 和 `VITE_NEWBOT_ANDROID_DOWNLOAD_URL` 分别覆盖两个默认地址。换下载码需重建桌面端。同组新构建和同一官网下载页下的新 APK 不用换码，见[分发方案](mobile-distribution.md)。桌面端不检查手机版本。
 - 下载用系统相机，配对用 App 内扫码或手动输入。离开配对流程会取消当前邀请或待批准的请求。有效期和提前中断由主进程通过桌面 `MobileView` 报告。仅首次配对的引导中也可以关停已打开的连接。对外通信格式、证书、配对数据与授权上限不变。
 - 隔离 Electron 使用临时目录和本机 HTTPS 客户端验证协议 1、7，覆盖配对、拒绝、双设备在线、重载、重启、收权和撤销。实际 Wi-Fi、系统钥匙串、Tailscale 切网和下载安装须在真机上复核。
 
@@ -890,9 +890,9 @@ iOS 使用 TestFlight。Android 由官网提供版本信息，GitHub Releases �
 
 ### 内测归档
 
-**Android 第 29 号。** 仅在本机生成 `mobile/build/delivery/android-v0.1.0-b29/`。第 28 号包含其他架构的部分插件库，已排除该包。第 29 号仅声明 ARM64，v2 和 v3 签名、16 KiB 对齐、包内容、权限、签名摘要和官网清单校验通过。Android 16 ARM64 隔离模拟器从第 28 号覆盖到第 29 号，首次安装时间、中文设置和自动检查开关保留，设备内 APK 与本机摘要一致。另验第 29 号独立首装、冷启动。官网更新清单尚未部署，手动检查显示暂时不可用。真机、线上下载、真实更新提示及授权安装待验。
+**Android 第 29 号。** 已发布为 [GitHub 预发布附件](https://github.com/zhukunpenglinyutong/newbot/releases/tag/android-v0.1.0-b29)，对应源码 `463e82f`。第 28 号包含其他架构的部分插件库，已排除该包。第 29 号仅声明 ARM64，v2 和 v3 签名、16 KiB 对齐、包内容、权限、签名摘要和官网清单校验通过。Android 16 ARM64 隔离模拟器从第 28 号覆盖到第 29 号，首次安装时间、中文设置和自动检查开关保留，设备内 APK 与本机摘要一致。另验第 29 号独立首装、冷启动。官网更新清单与签名包对应，匿名下载的 APK 与本机文件逐字节一致。真机、真实更新提示及授权安装待验。
 
-**iPhone 外测。** 2026-12-31 公开邀请页返回 NewBot。隔离 Electron 的「设备 → 下载 App」与本地官网截图均已解码核对邀请地址。桌面端切换 Android 仍显示暂未开放，配对入口可用。
+**iPhone 外测。** 2026-12-31 公开邀请页返回 NewBot。已从隔离运行的 Mac 安装包和[官网](https://www.newbot.app/docs/start/#mobile)的截图解码，核对 iPhone 邀请与 Android 下载地址。
 
 第 27 号使用 Xcode 27.2、`lib/main.dart` 和既有主程序标识 `com.nengyongbot.dev.flutterMobile`。构建号通过 `--build-number` 指定，后续从实际分发记录递增。`AppIcon.icon` 以原图为图层，沿用图标底色。设置页仍读取原图。系统交入的文档按副本读取。
 

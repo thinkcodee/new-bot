@@ -5,10 +5,13 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-it('uses the NewBot TestFlight invitation by default and waits for an Android release', () => {
+it('uses the public TestFlight invitation and Android download page by default', () => {
   vi.stubEnv('VITE_NEWBOT_IOS_DOWNLOAD_URL', undefined)
   vi.stubEnv('VITE_NEWBOT_ANDROID_DOWNLOAD_URL', undefined)
-  expect(mobileDownloads()).toEqual({ ios: 'https://testflight.apple.com/join/cmEG8mfk', android: undefined })
+  expect(mobileDownloads()).toEqual({
+    ios: 'https://testflight.apple.com/join/cmEG8mfk',
+    android: 'https://www.newbot.app/m/android/',
+  })
 })
 
 it('keeps the two public installation pages separate', () => {
@@ -23,6 +26,7 @@ it.each(['', 'NB1 invitation', 'http://example.org/', 'https://user:test@example
   'hides the download code for an invalid installation page (%s)',
   (invalid) => {
     vi.stubEnv('VITE_NEWBOT_IOS_DOWNLOAD_URL', invalid)
-    expect(mobileDownloads().ios).toBeUndefined()
+    vi.stubEnv('VITE_NEWBOT_ANDROID_DOWNLOAD_URL', invalid)
+    expect(mobileDownloads()).toStrictEqual({ ios: undefined, android: undefined })
   },
 )
