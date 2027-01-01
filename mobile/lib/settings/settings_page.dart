@@ -6,6 +6,7 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/runtime/phone_platform.dart';
 import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/device_settings.dart';
+import 'package:new_bot_mobile/settings/android_update_panel.dart';
 import 'package:new_bot_mobile/settings/local_data.dart';
 import 'package:new_bot_mobile/settings/preferences.dart';
 import 'package:new_bot_mobile/settings/services.dart';
@@ -83,13 +84,23 @@ class _SettingsPageState extends State<SettingsPage> {
           : Section(entries, inset: 48);
     }
 
+    final updates = local.updates;
+    final showRelease = matches([
+      s.appName,
+      s.releaseNotes,
+      if (updates != null) ...[
+        s.checkForUpdates,
+        s.automaticUpdates,
+        if (updates.hasUpdate) s.updateAvailable,
+      ],
+    ]);
     final pages = [
-      if (matches([s.appName, s.releaseNotes]))
+      if (showRelease)
         FutureBuilder(
           future: version,
           builder: (context, state) {
             final number = state.data;
-            return Section([
+            Widget release() => Section([
               Entry(
                 s.appName,
                 leading: Padding(
@@ -97,7 +108,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: logo(46),
                 ),
                 subtitle: number,
-                hint: s.releaseNotes,
+                hint: updates?.hasUpdate == true
+                    ? s.updateAvailable
+                    : s.releaseNotes,
                 open: () => open(
                   DetailPage(s.releaseNotes, [
                     Center(child: logo(72)),
@@ -109,6 +122,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                     ),
                     const SizedBox(height: 24),
+                    if (updates != null) AndroidUpdatePanel(updates),
                     Section([
                       Padding(
                         padding: const EdgeInsets.all(16),
@@ -119,6 +133,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ]);
+            if (updates == null) return release();
+            return ListenableBuilder(
+              listenable: updates,
+              builder: (context, child) => release(),
+            );
           },
         ),
       group([
@@ -254,6 +273,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   s.privacyCloud,
                   s.privacyComputer,
                   s.privacyPermissions,
+                  if (updates != null) s.privacyAndroidUpdates,
                   s.privacyRetention,
                   s.privacyContact,
                 ])
@@ -329,8 +349,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
               ...pages,
-              if (shown == 0 && !matches([s.appName, s.releaseNotes]))
-                Caption(s.noMatch),
+              if (shown == 0 && !showRelease) Caption(s.noMatch),
             ],
           ),
         ),

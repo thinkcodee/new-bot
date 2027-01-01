@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:new_bot_mobile/app.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
@@ -29,6 +31,7 @@ class _PhoneState extends State<_Phone> {
         throw StateError('Phone closed');
       }
       runtime = local;
+      unawaited(local.updates?.resume());
       return local;
     } catch (_) {
       store.close();
@@ -52,7 +55,10 @@ class _PhoneState extends State<_Phone> {
     super.initState();
     lifecycle = AppLifecycleListener(
       onPause: () => runtime?.stop(),
-      onResume: () => runtime?.purgeExpired(),
+      onResume: () {
+        runtime?.purgeExpired();
+        unawaited(runtime?.updates?.resume());
+      },
     );
   }
 

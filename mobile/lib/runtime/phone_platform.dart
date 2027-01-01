@@ -6,6 +6,8 @@ import 'package:new_bot_mobile/storage/phone_store.dart';
 
 class EraseFailed implements Exception {}
 
+typedef AndroidBuild = ({int versionCode, int sdk, bool arm64});
+
 abstract final class PhonePlatform {
   static List<NativeTransport> get transports => [
     for (final slot in ['', '1', '2', '3']) NativeTransport(slot),
@@ -39,4 +41,20 @@ abstract final class PhonePlatform {
     final value = await _phone.invokeMethod<Object>('version');
     return value is String ? value : '';
   }
+
+  static Future<AndroidBuild> androidBuild() async {
+    if (await _phone.invokeMethod<Object>('androidBuild')
+        case {
+          'versionCode': int versionCode,
+          'sdk': int sdk,
+          'arm64': bool arm64,
+        }
+        when versionCode > 0 && sdk > 0) {
+      return (versionCode: versionCode, sdk: sdk, arm64: arm64);
+    }
+    throw PlatformException(code: 'invalidBuild');
+  }
+
+  static Future<void> openAndroidDownload() =>
+      _phone.invokeMethod<void>('openAndroidDownload');
 }

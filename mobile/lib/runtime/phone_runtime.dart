@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:new_bot_mobile/runtime/ask_user.dart';
+import 'package:new_bot_mobile/runtime/android_updates.dart';
 import 'package:new_bot_mobile/runtime/clean_image.dart';
 import 'package:new_bot_mobile/runtime/organization.dart';
 import 'package:new_bot_mobile/runtime/online.dart';
@@ -26,6 +27,9 @@ final class PhoneRuntime extends ChangeNotifier {
     }
   }
   final PhoneStore store;
+  late final updates = defaultTargetPlatform == TargetPlatform.android
+      ? AndroidUpdates(store)
+      : null;
   late final organization = Organization(store, notifyListeners);
   final Device phone = Device.phone();
   DateTime? _restoreBy(String id) {
@@ -438,6 +442,7 @@ final class PhoneRuntime extends ChangeNotifier {
 
   @override
   void dispose() {
+    updates?.dispose();
     _online?.cancel();
     _online = null;
     unawaited(_generation?.cancel());

@@ -42,6 +42,7 @@ void main() {
 bool allowed(String source, String uri) {
   const platform = {
     'runtime/clean_image.dart': {'dart:ui'},
+    'runtime/android_updates.dart': {'dart:io'},
     'runtime/online.dart': {
       'dart:io',
       'package:flutter_secure_storage/flutter_secure_storage.dart',

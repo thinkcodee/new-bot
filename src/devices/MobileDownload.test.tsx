@@ -35,12 +35,12 @@ it('opens the download guide from the app entry', async () => {
   expect(onClick).toHaveBeenCalledOnce()
 })
 
-it('keeps pairing available without showing a sample QR code when neither download has opened', async () => {
+it('offers TestFlight by default and keeps pairing available on Android before launch', async () => {
   const { user, onPair } = openDownload()
   expect(screen.getByRole('heading', { name: '下载 NewBot' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'iPhone', pressed: true })).toBeVisible()
-  expect(screen.getByRole('status')).toHaveTextContent(/TestFlight.*暂未开放下载/)
-  expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('用 iPhone 相机扫码，通过 TestFlight 安装。')
+  expect(screen.getByRole('img', { name: 'iPhone 下载二维码' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Android' }))
   expect(screen.getByRole('status')).toHaveTextContent(/APK.*暂未开放下载/)
   expect(screen.queryByRole('img')).not.toBeInTheDocument()
@@ -65,6 +65,7 @@ it('shows only the selected platform’s download code and instructions', async 
 
 it('does not reuse the other platform’s link if only one download has opened', async () => {
   setLanguage('en')
+  vi.stubEnv('VITE_NEWBOT_IOS_DOWNLOAD_URL', '')
   vi.stubEnv('VITE_NEWBOT_ANDROID_DOWNLOAD_URL', 'https://example.org/android/')
   const { user } = openDownload()
   expect(screen.queryByRole('img')).not.toBeInTheDocument()

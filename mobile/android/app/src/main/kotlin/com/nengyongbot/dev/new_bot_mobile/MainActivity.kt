@@ -2,6 +2,7 @@ package com.nengyongbot.dev.new_bot_mobile
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -82,12 +83,29 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(messenger, "newbot/phone").setMethodCallHandler { call, result ->
             when (call.method) {
-                "version" -> {
+                "version", "androidBuild" -> {
                     @Suppress("DEPRECATION")
                     val info = packageManager.getPackageInfo(packageName, 0)
                     @Suppress("DEPRECATION")
-                    val build = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode
-                    result.success("${info.versionName} ($build)")
+                    val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+                    if (call.method == "version") {
+                        result.success("${info.versionName} ($build)")
+                    } else {
+                        result.success(mapOf(
+                            "versionCode" to build,
+                            "sdk" to Build.VERSION.SDK_INT,
+                            "arm64" to Build.SUPPORTED_ABIS.contains("arm64-v8a"),
+                        ))
+                    }
+                }
+                "openAndroidDownload" -> {
+                    val page = Uri.parse("https://www.newbot.app/m/android/")
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, page).addCategory(Intent.CATEGORY_BROWSABLE))
+                        result.success(null)
+                    } catch (_: RuntimeException) {
+                        result.error("browser", null, null)
+                    }
                 }
                 "database" -> result.success(File(noBackupFilesDir, "phone.db").absolutePath)
                 else -> result.notImplemented()

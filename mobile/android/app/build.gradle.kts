@@ -14,11 +14,17 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.nengyongbot.dev.new_bot_mobile"
+        applicationId = "app.newbot.mobile"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (project.findProperty("target-platform") == "android-arm64" &&
+            project.findProperty("split-per-abi") != "true"
+        ) {
+            ndk.abiFilters.clear()
+            ndk.abiFilters.add("arm64-v8a")
+        }
     }
 }
 

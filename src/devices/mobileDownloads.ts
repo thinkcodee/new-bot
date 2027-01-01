@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+const TESTFLIGHT_URL = 'https://testflight.apple.com/join/cmEG8mfk'
+
 const DownloadPage = z
   .url({ protocol: /^https$/, hostname: z.regexes.domain, normalize: true })
   .max(512)
@@ -11,7 +13,7 @@ const DownloadPage = z
 
 export function mobileDownloads() {
   return {
-    ios: DownloadPage.safeParse(import.meta.env.VITE_NEWBOT_IOS_DOWNLOAD_URL).data,
+    ios: DownloadPage.safeParse(import.meta.env.VITE_NEWBOT_IOS_DOWNLOAD_URL ?? TESTFLIGHT_URL).data,
     android: DownloadPage.safeParse(import.meta.env.VITE_NEWBOT_ANDROID_DOWNLOAD_URL).data,
   }
 }

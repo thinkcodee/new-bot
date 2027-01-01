@@ -17,6 +17,7 @@ import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/handoff/handoffs.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
+import 'package:new_bot_mobile/runtime/phone_scope.dart';
 import 'package:new_bot_mobile/settings/preferences.dart';
 import 'package:new_bot_mobile/theme.dart';
 import 'package:new_bot_mobile/ui/dialogs.dart';
@@ -40,6 +41,7 @@ class Navigation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Strings.of(context);
+    final updates = PhoneScope.of(context)?.updates;
     final surface = Palette.surface.resolveFrom(context);
     Widget tab(HomeTab value, IconData icon, String title) {
       final active = value == selected;
@@ -63,6 +65,22 @@ class Navigation extends StatelessWidget {
                     clipBehavior: Clip.none,
                     children: [
                       Icon(icon, size: 24, color: color),
+                      if (value == HomeTab.settings && updates != null)
+                        Positioned(
+                          top: 0,
+                          left: 42,
+                          child: ListenableBuilder(
+                            listenable: updates,
+                            builder: (context, child) => updates.hasUpdate
+                                ? Icon(
+                                    CupertinoIcons.circle_fill,
+                                    size: 9,
+                                    color: Palette.accent.resolveFrom(context),
+                                    semanticLabel: s.updateAvailable,
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
                       if (pending > 0 && value == HomeTab.activity)
                         Positioned(
                           top: -4,

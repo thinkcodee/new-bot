@@ -11,10 +11,14 @@ for notice in THIRD_PARTY_NOTICES.md docs/Apache-2.0.txt LICENSE TRADEMARKS.md \
   fi
 done
 info=$("$tools/aapt" dump badging "$apk")
-echo "$info" | grep "^package: name='com.nengyongbot.dev.new_bot_mobile'"
+echo "$info" | grep -F "package: name='app.newbot.mobile'"
 echo "$info" | grep "^sdkVersion:'26'"
 echo "$info" | grep "^targetSdkVersion:'36'"
 echo "$info" | grep "^application-label:'NewBot'"
+echo "$info" | grep -Fx "native-code: 'arm64-v8a'" || {
+  echo 'Include only arm64-v8a libraries in the direct download APK.'
+  exit 1
+}
 if echo "$info" | grep 'application-debuggable'; then
   echo 'Build the Android app with --release.'
   exit 1
@@ -30,7 +34,7 @@ if echo "$permissions" | grep -Fxv \
     -e android.permission.POST_NOTIFICATIONS \
     -e android.permission.RECORD_AUDIO \
     -e android.permission.ACCESS_NETWORK_STATE \
-    -e com.nengyongbot.dev.new_bot_mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; then
+    -e app.newbot.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; then
   echo 'Review new permissions in the merged manifest and update the mobile privacy notes.'
   exit 1
 fi

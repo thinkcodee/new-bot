@@ -27,6 +27,8 @@ class TestResponse extends Stream<List<int>> implements HttpClientResponse {
   TestResponse.stream(this.source) : statusCode = 200;
   @override
   final int statusCode;
+  @override
+  int get contentLength => -1;
   final Stream<String> Function() source;
   @override
   StreamSubscription<List<int>> listen(
@@ -72,6 +74,8 @@ class TestClient implements HttpClient {
   @override
   Duration? connectionTimeout;
   @override
+  String? userAgent = 'Test';
+  @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     final request = _Request(method, url, response);
     requests.add(request);
@@ -90,17 +94,22 @@ class _Service extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) => client;
 }
 
+TestClient installTestClient() {
+  final previous = HttpOverrides.current;
+  final service = _Service();
+  HttpOverrides.global = service;
+  addTearDown(() => HttpOverrides.global = previous);
+  return service.client;
+}
+
 Future<TestClient> connectService(
   PhoneRuntime local, {
   String reply = 'OK',
   Stream<String> Function()? stream,
 }) async {
-  final previous = HttpOverrides.current;
-  final service = _Service();
-  HttpOverrides.global = service;
-  addTearDown(() => HttpOverrides.global = previous);
+  final client = installTestClient();
   FlutterSecureStorage.setMockInitialValues({});
-  service.client.response = TestResponse.stream(() async* {
+  client.response = TestResponse.stream(() async* {
     await for (final chunk in stream?.call() ?? Stream.value(reply)) {
       final event = jsonEncode({
         'choices': [
@@ -123,5 +132,5 @@ Future<TestClient> connectService(
     'test-model',
     main: true,
   );
-  return service.client;
+  return client;
 }
