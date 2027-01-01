@@ -11,6 +11,8 @@ import { demo } from './en/demo'
 import { demoApps } from './en/demoApps'
 import { desk } from './en/desk'
 import { guide } from './en/guide'
+import { mobileDownload } from './en/mobileDownload'
+import { deviceManager } from './en/deviceManager'
 import { devices } from './en/devices'
 import { harness } from './en/harness'
 import { identities } from './en/identities'
@@ -21,7 +23,6 @@ import { miniApp } from './en/miniApp'
 import { models } from './en/models'
 import { onboarding } from './en/onboarding'
 import { releases } from './en/releases'
-import { remote } from './en/remote'
 import { settings } from './en/settings'
 import { sidebar } from './en/sidebar'
 import { skills } from './en/skills'
@@ -44,6 +45,8 @@ export const en: Strings = {
   desk,
   guide,
   devices,
+  deviceManager,
+  mobileDownload,
   harness,
   identities,
   island,
@@ -53,7 +56,6 @@ export const en: Strings = {
   models,
   onboarding,
   releases,
-  remote,
   settings,
   sidebar,
   skills,

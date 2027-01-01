@@ -73,7 +73,6 @@ export const settings = {
       general: '通用',
       model: '模型服务',
       connectors: '连接器',
-      devices: '设备',
       data: '数据',
       dismissed: 'Bot 回收站',
       usage: '用量',

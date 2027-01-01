@@ -81,7 +81,6 @@ export const settings: Strings['settings'] = {
       general: 'General',
       model: 'Model services',
       connectors: 'Connectors',
-      devices: 'Devices',
       data: 'Data',
       dismissed: 'Bot recycle bin',
       usage: 'Usage',
