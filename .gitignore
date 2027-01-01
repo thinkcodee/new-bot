@@ -28,6 +28,7 @@ credentials.json
 
 # Mobile builds, provisioning profiles and signing material
 *.[iI][pP][aA]
+*.ipa
 *.apk
 *.aab
 *.xcarchive
