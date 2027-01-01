@@ -1,6 +1,5 @@
 import type { ComponentProps } from 'react'
 import { APP_NAME } from '../../shared/appIdentity'
-import { DevicesSettings } from '../devices/DevicesSettings'
 import { Dialog } from '../ui/Dialog'
 import { Icon, type IconName } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
@@ -16,14 +15,13 @@ import { ReleaseNotes } from './ReleaseNotes'
 import { RELEASES } from './releases'
 import { ConnectorsSettings } from './ConnectorsSettings'
 import type { UpdateProps } from './UpdateCheck'
-import { UsageSettings } from './UsageSettings'
+import { UsageSettings } from './usage/UsageSettings'
 import { strings } from '../../shared/strings'
 
 export type SettingsPage =
   | 'general'
   | 'model'
   | 'connectors'
-  | 'devices'
   | 'data'
   | 'dismissed'
   | 'usage'
@@ -36,7 +34,6 @@ const PAGES: { page: Exclude<SettingsPage, 'releases'>; label: string; icon: Ico
   { page: 'general', label: strings().settings.dialog.pages.general, icon: 'gear' },
   { page: 'model', label: strings().settings.dialog.pages.model, icon: 'cube' },
   { page: 'connectors', label: strings().settings.dialog.pages.connectors, icon: 'plug' },
-  { page: 'devices', label: strings().settings.dialog.pages.devices, icon: 'phone' },
   { page: 'data', label: strings().settings.dialog.pages.data, icon: 'folder' },
   { page: 'dismissed', label: strings().settings.dialog.pages.dismissed, icon: 'trash' },
   { page: 'usage', label: strings().settings.dialog.pages.usage, icon: 'chart' },
@@ -51,11 +48,9 @@ type Props = ComponentProps<typeof ModelSettings> &
   ComponentProps<typeof LimitsSettings> &
   ComponentProps<typeof UsageSettings> &
   ComponentProps<typeof DismissedSettings> &
-  Pick<ComponentProps<typeof DevicesSettings>, 'bridge'> &
   UpdateProps & {
     page: SettingsPage
     onPage: (page: SettingsPage) => void
-    devices: ComponentProps<typeof DevicesSettings>['live']
     onClose: () => void
   }
 
@@ -74,7 +69,6 @@ export function SettingsDialog({
   onLimitsChange,
   services,
   onServicesChange,
-  devices,
   dismissed,
   onRestore,
   onDelete,
@@ -143,7 +137,6 @@ export function SettingsDialog({
         )}
         {page === 'model' && <ModelSettings bridge={bridge} services={services} onServicesChange={onServicesChange} />}
         {page === 'connectors' && <ConnectorsSettings bridge={bridge} />}
-        {page === 'devices' && <DevicesSettings bridge={bridge} live={devices} />}
         {page === 'data' && <DataSettings bridge={bridge} />}
         {page === 'dismissed' && <DismissedSettings dismissed={dismissed} onRestore={onRestore} onDelete={onDelete} />}
         {page === 'usage' && <UsageSettings bridge={bridge} bots={bots} />}
