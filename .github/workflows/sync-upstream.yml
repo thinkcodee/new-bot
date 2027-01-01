@@ -25,6 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git clone --branch main --single-branch "https://github.com/${GITHUB_REPOSITORY}.git" .
@@ -37,11 +38,19 @@ jobs:
             exit 0
           fi
           echo "Upstream has $AHEAD new commit(s); merging..."
-          if git merge --no-edit upstream/main; then
-            git push origin main
-            echo "Synced main to upstream/main ($(git rev-parse --short upstream/main))."
-          else
+          # 先合并不提交：上游会带进 .github/workflows/mobile.yml 与 performance.yml，
+          # 而本 fork 的 Actions 策略是 local_only，工作流只能引用仓库里的文件，
+          # 任何 actions/* 远程 Action 都无法下载，运行会以 startup_failure 结束
+          # （mobile.yml 还在 push 到 main 时触发，每次同步都会留下一条红灯）。
+          # GITHUB_TOKEN 永远无权新增或修改工作流文件（permissions 里没有 workflows 作用域），
+          # 但删除是可以的 —— 所以在提交之前把这两个文件从合并结果里剔除，
+          # 这样最终提交的 diff 不含工作流文件的新增，推送才会被接受。
+          git merge --no-commit --no-ff upstream/main || {
             echo "::error::Merge conflict while syncing upstream/main; resolve manually."
             git merge --abort || true
             exit 1
-          fi
+          }
+          git rm --ignore-unmatch -f .github/workflows/mobile.yml .github/workflows/performance.yml
+          git commit -m "chore: sync upstream NewBot (workflows kept local)" --no-verify
+          git push origin main
+          echo "Synced main to upstream/main ($(git rev-parse --short upstream/main))."
