@@ -95,6 +95,7 @@ final class Handoffs extends ChangeNotifier {
     return link.problem == Problem.revoked ||
         (session != null &&
             (session.grant != item.target.grant ||
+                !link.names.containsKey(item.target.bot) ||
                 !session.permissions.contains('handoff')));
   }
 

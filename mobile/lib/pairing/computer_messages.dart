@@ -73,6 +73,35 @@ extension ComputerMessages on ComputerLink {
 
   Iterable<OutgoingMessage> outgoing(String id) => _outgoing[id] ?? const [];
 
+  Iterable<({String text, String operation, String key})> unconfirmed(
+    String id,
+  ) sync* {
+    final identity = _identity;
+    final database = store;
+    if (identity == null ||
+        database == null ||
+        !can('send') ||
+        !names.containsKey(id) ||
+        acting) {
+      return;
+    }
+    final draft = computer?.thread(Bot(id, '')).draft;
+    for (final saved in database.pendingMessages(identity, id, id)) {
+      if (saved.delivery != identity) continue;
+      if (jsonDecode(saved.request) case {'text': String text}
+          when text != draft) {
+        yield (text: text, operation: saved.operation, key: saved.key);
+      }
+    }
+  }
+
+  void discardMessage(String key, String operation) {
+    final identity = _identity;
+    if (identity == null || acting) return;
+    store?.received(identity, key, operation, null);
+    _changed();
+  }
+
   void _reconcile(String id, Thread current, List<Message> messages) {
     final pending = _outgoing[id];
     if (pending == null) return;
@@ -128,12 +157,14 @@ extension ComputerMessages on ComputerLink {
     };
     if (session?.allows(action) != true) throw Problem.denied;
     final request = jsonEncode(action);
-    var key = question != null
+    final kind = question != null
         ? '$id/answer'
         : taskQuote != null
         ? '$id/task'
         : id;
-    for (final saved in database.pendingMessages(identity, id, key)) {
+    final nextOperation = operationId();
+    var key = kind == id && !fromQueue ? '$id/$nextOperation' : kind;
+    for (final saved in database.pendingMessages(identity, id, kind)) {
       if (saved.request == request && saved.delivery == delivery) {
         key = saved.key;
         continue;
@@ -146,7 +177,6 @@ extension ComputerMessages on ComputerLink {
         throw MessageChanged();
       }
     }
-    final nextOperation = operationId();
     final operation = database.operation(delivery, key, request, nextOperation);
     final alreadyVisible =
         operation != nextOperation &&
@@ -177,7 +207,12 @@ extension ComputerMessages on ComputerLink {
     }
     final clear = fromQueue || _sendingDraft == id;
     if (_sendingDraft == id) _sendingDraft = null;
-    database.received(delivery, key, operation, clear ? text : null);
+    database.received(
+      delivery,
+      key,
+      operation,
+      clear ? (id: id, text: text) : null,
+    );
     if (question != null) database.markGuide('decide');
     _changed();
   }

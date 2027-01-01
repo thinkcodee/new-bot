@@ -28,37 +28,44 @@ class AndroidUpdatePanel extends StatelessWidget {
         UpdateStatus.unavailable => s.updateUnavailable,
         UpdateStatus.invalid => s.updateInvalid,
       };
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Section([
-            CupertinoButton(
-              onPressed: status == UpdateStatus.checking ? null : updates.check,
-              child: Text(s.checkForUpdates),
-            ),
-            if (message != null)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(message, style: Font.body),
+      return AndroidUpdatePrompt(
+        updates: updates,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Section([
+              CupertinoButton(
+                onPressed: status == UpdateStatus.checking
+                    ? null
+                    : updates.check,
+                child: Text(s.checkForUpdates),
+              ),
+              if (message != null)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(message, style: Font.body),
+                  ),
+                ),
+              if (status is AndroidRelease) _Available(status),
+            ]),
+            Section([
+              Entry(
+                s.automaticUpdates,
+                trailing: CupertinoSwitch(
+                  value: updates.isAutomatic,
+                  onChanged: (value) => savePreference(
+                    context,
+                    () => updates.setAutomatic(value),
+                  ),
                 ),
               ),
-            if (status is AndroidRelease) _Available(status),
-          ]),
-          Section([
-            Entry(
-              s.automaticUpdates,
-              trailing: CupertinoSwitch(
-                value: updates.isAutomatic,
-                onChanged: (value) =>
-                    savePreference(context, () => updates.setAutomatic(value)),
-              ),
-            ),
-          ]),
-          Caption(s.automaticUpdatesHelp),
-          Caption(s.updatePrivacy),
-        ],
+            ]),
+            Caption(s.automaticUpdatesHelp),
+            Caption(s.updatePrivacy),
+          ],
+        ),
       );
     },
   );

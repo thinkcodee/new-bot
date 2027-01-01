@@ -24,6 +24,9 @@ class Office extends TestTransport {
       ], null);
     }
     if (action['kind'] != 'inspect') return Accepted('T123');
+    if (action['section'] == 'materials' && action['before'] == 2) {
+      return PanelPage([row('file', 'later', 'Other.md')], null);
+    }
     return PanelPage(switch (action['section']) {
       'history' => [row('user', '21', '1600000000000', 'Past')],
       'message' => [row('user', '21', '1600000000000', 'Unabridged')],
@@ -69,7 +72,7 @@ class Office extends TestTransport {
       'file' => [row('file', 'doc', 'Notes.md', 'Private file')],
       'web' => [row('web', 'search', 'search.example.org')],
       _ => throw Problem.invalid,
-    }, null);
+    }, action['section'] == 'materials' ? 2 : null);
   }
 }
 
@@ -83,7 +86,7 @@ void main() {
     link = ComputerLink(office, store: store);
     addTearDown(link.dispose);
   });
-  Future<void> launch(WidgetTester tester) async {
+  Future<void> launch(WidgetTester tester, {bool history = true}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(440, 1110);
     addTearDown(tester.view.reset);
@@ -97,7 +100,7 @@ void main() {
           recipient: 'model.example.org',
           permissions: {
             'read',
-            'history',
+            if (history) 'history',
             'stopTask',
             'core',
             'send',
@@ -151,6 +154,35 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('A report without attachments never requests the library', (
+    tester,
+  ) async {
+    await launch(tester);
+    link.edit('chief', 'Draft a report');
+    await press(tester, 'Bot panel', icon: true);
+    await press(tester, 'Create report');
+    await press(tester, 'Confirm task');
+    expect(
+      office.actions.any((action) => action['section'] == 'materials'),
+      isFalse,
+    );
+    expect(office.actions.last['kind'], 'handoff');
+  });
+
+  testWidgets('Reports require access to the result before anything is sent', (
+    tester,
+  ) async {
+    await launch(tester, history: false);
+    await press(tester, 'Bot panel', icon: true);
+    await press(tester, 'Create report');
+    expect(find.textContaining('History'), findsOneWidget);
+    expect(find.text('Confirm task'), findsNothing);
+    expect(
+      office.actions.any((action) => action['kind'] == 'handoff'),
+      isFalse,
+    );
+  });
+
   testWidgets(
     'Review and send only the chosen flow, material and approved search query',
     (tester) async {
@@ -159,7 +191,10 @@ void main() {
       await press(tester, 'Bot panel', icon: true);
       await press(tester, 'Create report');
       await press(tester, 'Review');
+      await press(tester, 'Choose file');
       await press(tester, 'Notes.md');
+      await press(tester, 'Load earlier');
+      await press(tester, 'Other.md');
       await press(tester, 'Web search');
       await tester.enterText(find.byType(EditableText).last, 'Costs');
       await press(tester, 'Confirm task');
@@ -167,7 +202,7 @@ void main() {
         office.actions.last,
         containsPair('work', {
           'flow': 'abc',
-          'files': ['doc'],
+          'files': ['doc', 'later'],
           'search': {'query': 'Costs', 'destination': 'search'},
         }),
       );

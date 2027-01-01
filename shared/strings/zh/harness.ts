@@ -100,6 +100,8 @@ export const harness = {
   },
   tasks: {
     reviewRequest: '核对后按你的原话创建任务吗？',
+    ambiguousTarget:
+      'GitHub 操作目标不一致或包含多个目标，尚未执行。请核对仓库、分支和操作内容，并将不同目标分成独立任务。',
     approvalStale: '申请已失效或聊天有变化，请按最新要求重新确认。',
     approve: '同意并执行',
     decline: '不执行',
@@ -122,6 +124,7 @@ export const harness = {
     started: (name: string) => `交给 ${name}`,
     action: (name: string, action: string) => `${name}：${action}`,
   },
+  weeklyUnavailable: (title: string) => `「${title}」未能启动，请检查原手机授权、主模型和试跑报告。`,
   routineNotFound: (id: string) => `没有 id 为 ${id} 的例行任务`,
   library: {
     outside: (path: string) => `路径超出本地资料库：${path}`,

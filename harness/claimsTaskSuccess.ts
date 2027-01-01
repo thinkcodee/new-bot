@@ -9,12 +9,22 @@ export function claimsExternalAction(text: string) {
   return false
 }
 
-export function queriedTaskId(text: string) {
+export function queriedTaskId(text: string, active: () => { id: string; title: string }[]) {
   if (!/进度|状态|进展|做到哪|怎么样|如何了|结束了?吗|完成了?吗|还在跑|\b(?:status|progress|how is)\b/iu.test(text))
     return
   if (/重跑|重开|重启|再跑|新建|重新|\b(?:rerun|restart|retry)\b/iu.test(text)) return
   const identifier = taskIdIn(text)
-  if (identifier && !TASK_ID.test(text.slice(identifier.index + identifier[0].length))) return identifier[0]
+  if (identifier) {
+    if (!TASK_ID.test(text.slice(identifier.index + identifier[0].length))) return identifier[0]
+    return
+  }
+  const match = /^(?:请|查一下|查看|这个|那个|当前|后台|the |current )*([^，。！？,!?]*?)(?:任务|\btask\b)/iu.exec(
+    text.trim(),
+  )
+  if (!match) return
+  const subject = match[1].trim().toLowerCase()
+  const candidates = active().filter((task) => !subject || task.title.toLowerCase().includes(subject))
+  return candidates.length === 1 ? candidates[0].id : null
 }
 
 export function* taskStatements(text: string, isCheckingSuccess: boolean) {
@@ -64,7 +74,7 @@ const ENGLISH_ACTION =
   /\bi(?:(?:['’]ll| will) (?:now )?(?:run (?:the command|it)|start (?:the |a )?(?:background )?task|check and (?:get back|report back))|(?:['’]m| am) (?:starting|running) it)\b/iu
 
 const EXTERNAL_ACTION =
-  /(?:已(?:经)?|成功)(?:合并|触发|发布|发版|推送|写入|保存|上传|提交|部署|执行)|(?:合并|触发|发布|发版|推送|写入|保存|上传|提交|部署|构建|执行)(?:成功|完成|通过|好了)|构建已通过|\b(?:merged|triggered|released|published|pushed|saved|uploaded|deployed|build (?:has )?passed)\b/iu
+  /(?:已(?:经)?|成功)(?:合并|触发|发布|发版|推送|写入|修改|保存|上传|提交|部署|执行)|(?:合并|触发|发布|发版|推送|写入|修改|保存|上传|提交|部署|构建|执行)(?:成功|完成|通过|好了)|构建已通过|\b(?:merged|triggered|released|published|pushed|saved|uploaded|deployed|build (?:has )?passed)\b/iu
 const SUCCESS =
   /(?:已(?:经)?|成功)(?:完成|成功|创建)|创建(?:成功|完成|好了)|写好了|搞定了|\b(?:was successful|succeeded|completed|written)\b/iu
 const ANALYSIS =

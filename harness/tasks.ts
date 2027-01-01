@@ -30,13 +30,13 @@ import { type ModelChoices, type ModelObject, type RunModel, runModel } from './
 import type { Skills } from './skills'
 import { skillTaskTools } from './skillTools'
 import type { Store } from './store'
-import { taskInstruction } from './taskTranscript'
+import { taskInstruction, resultText } from './taskTranscript'
 import { RECENT_TASKS, taskViews } from './taskViews'
 import { clip } from './textWindow'
 import { runTurn } from './turn'
 import type { EntryInput, NewTask, Task } from './types'
 import type { SearchConfig } from './webSearch'
-import { workTools } from './workTools'
+import { inspectionTools, workTools } from './workTools'
 import type { Workspace } from './workspace'
 
 type Conclusion = Pick<TaskResult, 'text' | 'isClipped' | 'isUnchanged'>
@@ -136,6 +136,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     if (routine.mobileSource) {
       const repeat = repeatJob(store, routine, botId, options.recipient?.(), options.canRepeat)
       if (repeat) start({ botId, requestedBy: botId, source, title, brief: repeat.brief }, repeat.origin)
+      else emit({ kind: 'error', botId, message: strings().harness.weeklyUnavailable(title) })
       return
     }
     start({ botId, requestedBy: botId, source, title, brief, flowId, model })
@@ -215,7 +216,10 @@ export function createTaskRunner(options: TaskRunnerOptions) {
       const amendments = store.task(task.id)?.amendments
       if (amendments?.some((change) => !change.isDelivered))
         return finish(task.id, 'failed', { text: strings().harness.tasks.notDelivered }, run)
-      if (finishReason === 'tool-calls') return finish(task.id, 'failed', { text: outOfSteps(task.id) }, run)
+      if (finishReason === 'tool-calls') {
+        const text = strings().harness.tasks.outOfSteps(store.task(task.id)?.statusText)
+        return finish(task.id, 'failed', { text }, run)
+      }
       if ('unverified' in outcome && outcome.unverified)
         return finish(task.id, 'failed', { text: strings().harness.tasks.unverified(outcome.unverified) }, run)
       const hasWords = closing !== undefined && /[\p{L}\p{N}]/u.test(closing.text)
@@ -258,11 +262,6 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     else if (reason === TIMED_OUT) finish(taskId, 'failed', { text: words.timedOut }, run)
   }
 
-  function outOfSteps(taskId: string): string {
-    const lastStatus = store.task(taskId)?.statusText
-    return strings().harness.tasks.outOfSteps(lastStatus)
-  }
-
   async function runTask(task: Task, model: RunModel, active: ActiveTask, deadline: number) {
     const {
       steering,
@@ -276,23 +275,30 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     if (task.mobileGrant) {
       return runPhoneTurn({ store, task, model, active, current, recorder, emit, instruction, searchConfig })
     }
-    const mcp = await options.mcp.toolbox(serversOf(bot, options.mcp.configured()))
+    const isPreflight = task.isFollowUpApprovalRequired
+    const mcp = isPreflight
+      ? { servers: [], tools: {} }
+      : await options.mcp.toolbox(serversOf(bot, options.mcp.configured()))
     const onStatus = (statusText: string) => {
       const current = store.task(task.id)
       if (current?.status !== 'running' || current.isStopRequested) return
       store.saveTask({ ...current, statusText })
       publish(task.botId)
     }
-    const codingAgents = await options.codingAgents.found()
-    const cliToolRules = await options.cliTools.rules()
+    const codingAgents = isPreflight ? [] : await options.codingAgents.found()
+    const cliToolRules = isPreflight ? [] : await options.cliTools.rules()
     const followUp = store.collaborations.byTask(task.id)
     if (!store.get().bots[task.requestedBy]) throw new Error(strings().harness.unknownBot(task.requestedBy))
     if (followUp && !collaborationSource(store, followUp)) throw new Error(strings().harness.followUps.sourceMissing)
     if (task.approvalSeq) checkApprovedTask(store, task, task.approvalSeq, instruction)
     const evidence = taskEvidence(task, instruction, workspace)
     const { github, checkWrite } = evidence
-    const checks = { github, checkWrite, isFollowUpApprovalRequired: task.isFollowUpApprovalRequired }
-    const brief = instruction + (task.flowId ? followUps.flowNote(task.botId) : '') + evidence.note
+    const context = { workspace, searchConfig, limits: current, onStatus }
+    const brief =
+      instruction +
+      (task.flowId ? followUps.flowNote(task.botId) : '') +
+      evidence.note +
+      (isPreflight ? '\n仅允许只读预检。返回检查结果，等待用户批准后续操作。' : '')
     const from =
       task.source.kind === 'routine'
         ? `例行任务「${task.title}」到点了`
@@ -318,31 +324,33 @@ export function createTaskRunner(options: TaskRunnerOptions) {
       steering,
       tools: guardedTools(
         active,
-        {
-          ...mcp.tools,
-          ...workTools({ workspace, searchConfig, limits: current, onStatus, codingAgents, ...checks }),
-          ...codingAgentTools({
-            installed: codingAgents,
-            run: options.codingAgents.run,
-            workspace,
-            limits: current,
-            deadline,
-            onStatus,
-            progress: {
-              onAgent: (agent) => {
-                recorder.setAgent(task.id, agent)
-                takeUp(task.id, agent.sessionId)
-              },
-              onEvent: (event) => recorder.record(task.id, cliChange(event)),
-              onOutput: () => recorder.record(task.id, null),
-              onEnd: (toolCallId, error) =>
-                recorder.record(task.id, { kind: 'tool-end', toolCallId, tool: 'run_coding_agent', error }),
+        isPreflight
+          ? { ...inspectionTools(context), ...historyTools(store, current) }
+          : {
+              ...mcp.tools,
+              ...workTools({ ...context, codingAgents, github, checkWrite }),
+              ...codingAgentTools({
+                installed: codingAgents,
+                run: options.codingAgents.run,
+                workspace,
+                limits: current,
+                deadline,
+                onStatus,
+                progress: {
+                  onAgent: (agent) => {
+                    recorder.setAgent(task.id, agent)
+                    takeUp(task.id, agent.sessionId)
+                  },
+                  onEvent: (event) => recorder.record(task.id, cliChange(event)),
+                  onOutput: () => recorder.record(task.id, null),
+                  onEnd: (toolCallId, error) =>
+                    recorder.record(task.id, { kind: 'tool-end', toolCallId, tool: 'run_coding_agent', error }),
+                },
+              }),
+              ...historyTools(store, current),
+              ...miniAppTools({ botId: task.botId, store, workspace, emit }),
+              ...skillTaskTools({ botId: task.botId, skills: options.skills }),
             },
-          }),
-          ...historyTools(store, current),
-          ...miniAppTools({ botId: task.botId, store, workspace, emit }),
-          ...skillTaskTools({ botId: task.botId, skills: options.skills }),
-        },
         (toolCallId) =>
           recorder.record(task.id, {
             kind: 'tool-end',
@@ -490,10 +498,3 @@ function steer(steering: Experimental_Steering, text: string, index: number) {
 }
 
 export type TaskRunner = ReturnType<typeof createTaskRunner>
-
-function resultText(taskId: string, conclusion: { seq: number; text: string }, maxChars: number): Conclusion {
-  const { text, seq } = conclusion
-  if (text.length <= maxChars) return { text }
-  const ref = `${taskId}#${seq}`
-  return { text: `${clip(text, maxChars)}…${strings().harness.tasks.resultClipped(text.length, ref)}`, isClipped: true }
-}

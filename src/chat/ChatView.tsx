@@ -130,7 +130,8 @@ export function ChatView({
   const addFiles = (added: File[]) => editDraft(({ files }) => ({ files: [...files, ...added] }))
   const isRestoring = before !== undefined && returnSeq !== undefined && returnSeq < before
   const scroll = useStickToBottom(scrollRef, bot.id, thread.hasHistory && !isRestoring, before)
-  useEarlierRows(scrollRef, bot.id, before, focus?.seq ?? returnSeq, loadEarlier, focus?.nonce)
+  const readPage = !focus && isRestoring ? () => loadEarlier?.() : loadEarlier
+  useEarlierRows(scrollRef, bot.id, before, focus?.seq ?? returnSeq, readPage, focus?.nonce ?? before)
   const decisions = useDecisions({
     botId: bot.id,
     entries: useMemo(() => decisionEntries(thread), [thread]),

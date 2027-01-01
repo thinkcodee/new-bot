@@ -5,7 +5,8 @@ import type { Thread } from '../harnessState'
 interface Jump {
   from: string
   to: string
-  scrollTop: number
+  top: number
+  anchor?: { seq: number; offset: number }
   pages: ReadonlyMap<number, number>
   firstSeq?: number
 }
@@ -26,7 +27,7 @@ export function useMentionNavigation(
   return {
     scrollRef,
     pages,
-    returnSeq: isReturning ? returnTo.firstSeq : undefined,
+    returnSeq: isReturning ? (returnTo.anchor?.seq ?? returnTo.firstSeq) : undefined,
     initialPages: returnTo?.pages,
     backBot: back && bots.find((bot) => bot.id === back.from),
     onBotChange() {
@@ -38,7 +39,8 @@ export function useMentionNavigation(
         const jump = {
           from: botId,
           to,
-          scrollTop: scrollRef.current?.scrollTop ?? 0,
+          top: scrollRef.current?.scrollTop ?? 0,
+          anchor: visibleMessage(scrollRef.current),
           pages: pages.current,
           firstSeq: hasHistory ? (beforeSeq ?? 0) : undefined,
         }
@@ -46,12 +48,30 @@ export function useMentionNavigation(
       }
       openBot(to)
     },
-    goBack(startNextAt: (top: number) => void) {
+    goBack(startNextAt: (top: (viewport: HTMLElement) => number) => void) {
       if (!back) return
       setJumps(jumps.slice(0, -1))
       setReturnTo(back)
-      startNextAt(back.scrollTop)
+      const { anchor, top } = back
+      startNextAt((viewport) => {
+        if (!anchor) return top
+        const row = viewport.querySelector(`[data-message-seq="${anchor.seq}"]`)
+        if (!row) return top
+        return (
+          viewport.scrollTop + row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.offset
+        )
+      })
       openBot(back.from)
     },
+  }
+}
+
+function visibleMessage(viewport: HTMLElement | null) {
+  if (!viewport) return
+  const bounds = viewport.getBoundingClientRect()
+  for (const row of viewport.querySelectorAll<HTMLElement>('[data-message-seq]')) {
+    const rect = row.getBoundingClientRect()
+    if (rect.bottom > bounds.top && rect.top < bounds.bottom)
+      return { seq: Number(row.dataset.messageSeq), offset: rect.top - bounds.top }
   }
 }

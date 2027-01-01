@@ -6,7 +6,7 @@ import type { Task } from './types'
 
 const chat = () => strings().harness.chat
 const receipts = (lookup: (id: string) => Task | undefined = () => undefined, inputs: Entry[] = []) =>
-  taskReceipts('chief', { task: lookup, taskDecision: () => undefined }, inputs)
+  taskReceipts('chief', { task: lookup, taskDecision: () => undefined, unfinishedTasks: () => [] }, inputs)
 const stamp = { seq: 1, at: 1, kind: 'tool' } as const
 const user = (text: string) => ({ ...stamp, kind: 'user' as const, text })
 const previousId = 'tmyb9xxqrzp4xx'
@@ -355,6 +355,7 @@ it('reconciles a decision made while the reply was still streaming', () => {
   const decision = { offer: 'offer', isAccepted: true, taskId: 't1' }
   const turn = taskReceipts('chief', {
     task,
+    unfinishedTasks: () => [],
     taskDecision: () => ({ kind: 'ask-ignored', ask: 1, seq: 2, at: 2, isAutomatic: true, taskDecision: decision }),
   })
   const proposal = { ...start.input, offer: 'offer', sourceSeq: 1 }
@@ -369,6 +370,7 @@ it('does not ask for approval again after the user accepted while the answer was
   const decision = { offer: 'offer', isAccepted: true, taskId: 't1' }
   const turn = taskReceipts('chief', {
     task,
+    unfinishedTasks: () => [],
     taskDecision: () => ({ kind: 'ask-ignored', ask: 1, seq: 2, at: 2, isAutomatic: true, taskDecision: decision }),
   })
   const proposal = { ...start.input, offer: 'offer', sourceSeq: 1 }
@@ -459,4 +461,34 @@ it('preserves a normal report of a task failure even if it discusses possible co
   const text = '没有证据表明 PR 已合并。请先核对远端记录。'
   expect(turn.checked(text)).toBe(text)
   expect(turn.notice()).toBeUndefined()
+})
+
+it('preserves verified facts without crediting the failed task in a mixed report', () => {
+  const success = { ...report, status: 'done', taskId: 't2', text: 'PR #2 已合并。' } as const
+  const turn = receipts(task, [report, success, user('结果呢？')])
+  expect(turn.checked('PR #2 已合并。PR #1 已合并。')).toBe(success.text)
+  expect(turn.notice()).toBe(chat().taskResultUnknown)
+})
+
+it('does not present an unrelated running task as the requested one', () => {
+  const turn = taskReceipts(
+    'chief',
+    { task, taskDecision: () => undefined, unfinishedTasks: () => [task(previousId)] },
+    [user('日报任务进度如何？')],
+  )
+  expect(turn.checked('日报任务正在执行。')).toBe('')
+  expect(turn.notice()).toBe(chat().taskStatusUnknown)
+})
+
+it('does not treat a file translation job as a translation of a launch claim', () => {
+  const turn = receipts(undefined, [user('翻译这份文档并保存到 report.md')])
+  expect(turn.checked('我已启动一个任务。')).toBe('')
+  expect(turn.notice()).toBe(chat().taskNotStarted)
+})
+
+it('does not extract a success claim from a negative finding in a simultaneous finished task', () => {
+  const inspection = { ...report, status: 'done', taskId: 't2', text: '没有证据表明 PR #1 已合并。' } as const
+  const turn = receipts(task, [report, inspection, user('结果呢？')])
+  expect(turn.checked('PR #1 已合并。')).toBe('')
+  expect(turn.notice()).toBe(chat().taskResultUnknown)
 })

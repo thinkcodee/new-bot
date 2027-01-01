@@ -2484,6 +2484,113 @@ describe('background tasks', () => {
     expectTaskReceipts(store)
   })
 
+  it('accepts a correct purely analytical read-only report of a preexisting state', async () => {
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('检查', '只读核对 PR #1697 是否已经合并，勿更改。')]), now('收到。')],
+      task: [now(undefined, [{ name: 'read_file', input: { path: 'result.txt' } }]), now('PR #1697 已合并。')],
+    })
+    const { store, harness } = setup(model)
+    fs.writeFileSync(path.join(dir, 'library', 'result.txt'), 'PR #1697 已合并。')
+    await harness.send('chief', '读取 result.txt，只读核对 PR #1697 是否已合并。')
+    await reported(store)
+    expect(store.tasksRequestedBy('chief', 10).map((item) => [item.status, item.failureReason])).toEqual([
+      ['done', undefined],
+    ])
+  })
+  it('rejects a workflow run from a branch named differently than in the request', async () => {
+    const mock = vi.spyOn(command, 'runCommand').mockImplementation(async (command: string) =>
+      command.includes('/runs/')
+        ? JSON.stringify({
+            id: 42,
+            event: 'workflow_dispatch',
+            path: '.github/workflows/release.yml',
+            created_at: new Date().toISOString(),
+            head_branch: 'staging',
+            head_sha: 'a'.repeat(40),
+          })
+        : 'OK',
+    )
+    try {
+      const brief = '在 main 分支触发 release.yml'
+      const action = {
+        name: 'start_task',
+        input: {
+          title: '构建',
+          brief,
+          botId: 'chief',
+          evidence: { github: { repository: 'org/project', workflow: 'release.yml' } },
+        },
+      }
+      const execute = (command: string) => ({ name: 'run_command', input: { command } })
+      const model = scriptedModel({
+        chat: [now(undefined, [action]), now('准备中。')],
+        task: [
+          now(undefined, [execute('gh workflow run release.yml -R org/project --ref staging')]),
+          now(undefined, [execute('gh api repos/org/project/actions/runs/42')]),
+          now('已触发。'),
+        ],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '在 org/project 的 main 分支触发 release.yml')
+      await reported(store)
+      expect
+        .soft(mock.mock.calls.map(([cmd]) => cmd))
+        .not.toContain('gh workflow run release.yml -R org/project --ref staging')
+      expect(store.tasksRequestedBy('chief', 10).map((task) => task.status)).toEqual(['failed'])
+    } finally {
+      mock.mockRestore()
+    }
+  })
+  it('retains a normal answer to a translation question', async () => {
+    const model = scriptedModel({ chat: [now('I have started the task.')], task: [] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '翻译成英文，只输出译文：我已经开始了这项任务。')
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: 'I have started the task.' })
+  })
+  it('reports the tracked status of a single active task queried by name', async () => {
+    const hold = gate()
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('整理日报')]), now('收到。'), now('日报任务正在执行。')],
+      task: [hold.held('日报完成。')],
+    })
+    const { store, harness } = setup(model)
+    try {
+      await harness.send('chief', '整理日报')
+      await vi.waitFor(() => expect(taskCalls(model)).toHaveLength(1))
+      await harness.send('chief', '日报任务进度如何？')
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ status: 'running', title: '整理日报' }])
+      const [task] = store.unfinishedTasks()
+      expect(store.lastEntry('chief')).toMatchObject({
+        kind: 'bot',
+        text: strings().harness.chat.taskStatus(task.id, strings().task.phase.running),
+      })
+    } finally {
+      hold.open()
+      await reported(store)
+    }
+  })
+  it('rejects a false success when the failed result comes with a user question', async () => {
+    const wait = gate()
+    const text = 'PR #1697 已合并，release.yml 也触发成功了。'
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('发版', '合并 PR #1697')]), wait.held('收到。'), now(text)],
+      task: [now('已完成。')],
+    })
+    const { store, harness } = setup(model)
+    const original = harness.send('chief', '合并 PR #1697')
+    try {
+      await vi.waitFor(() => expect(store.tasksRequestedBy('chief', 1)[0]?.status).toBe('failed'))
+    } finally {
+      wait.open()
+    }
+    const update = harness.send('chief', '怎么样了？')
+    await Promise.all([original, update])
+    await vi.waitFor(() => expect(chatCalls(model)).toHaveLength(3))
+    expect.soft(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskResultUnknown })
+    expect.soft(JSON.stringify(liveEntries())).not.toContain(text)
+    expect(events.some((event) => event.kind === 'streaming' && event.text.includes(text))).toBe(false)
+  })
+
   it('rejects a fabricated success when reporting a failed task to the chat', async () => {
     const text = 'PR #1697 已合并，release.yml 也触发成功了。'
     const model = scriptedModel({
@@ -3854,6 +3961,45 @@ describe('background tasks', () => {
       expect(restarted.store.restorableQuestions('chief')).toEqual([])
     })
 
+    it('keeps the original file intact when an unapproved preflight attempts an edit', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [startTask('预检', '只读检查 report.md')]), now('准备中。')],
+        task: [
+          now(undefined, [{ name: 'edit_file', input: { path: 'report.md', oldText: 'original', newText: 'edited' } }]),
+          now('已修改。'),
+        ],
+      })
+      const { store, harness } = setup(model)
+      const file = path.join(dir, 'library', 'report.md')
+      fs.writeFileSync(file, 'original')
+      await harness.send('chief', '先检查 report.md，修改前先问我')
+      await reported(store)
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ isFollowUpApprovalRequired: true }])
+      expect(fs.readFileSync(file, 'utf8')).toBe('original')
+    })
+    it.each([true, false])(
+      'asks for approval after a completed preflight in a later turn (restart %s)',
+      async (restart) => {
+        const model = scriptedModel({
+          chat: [
+            now(undefined, [startTask('预检', '检查发布条件')]),
+            now('准备中。'),
+            now('预检完毕。'),
+            now(undefined, [startTask('合并', '合并 PR #1697')]),
+            now('开始合并。'),
+          ],
+          task: [now('预检通过。'), now('待核实。')],
+        })
+        const { store, harness } = setup(model)
+        await harness.send('chief', '先预检，合并前先问我')
+        await reported(store)
+        expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ isFollowUpApprovalRequired: true }])
+        if (restart) store.close()
+        const current = restart ? setup(model) : { store, harness }
+        await current.harness.send('chief', '进度怎么样？')
+        expect(current.store.tasksRequestedBy('chief', 10).map((item) => item.title)).toEqual(['预检'])
+      },
+    )
     it('blocks the write itself when a read-only preflight tries to merge before the approval step', async () => {
       const run = vi.spyOn(command, 'runCommand').mockResolvedValue('fake')
       try {
@@ -3934,6 +4080,48 @@ describe('background tasks', () => {
       }
     })
 
+    it('invalidates a preflight approval if the original user instruction has been deleted', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [startTask('预检')]), now('准备中。'), now(undefined, [approve]), now('请确认。')],
+        task: [now('准备已完成。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '预检，后续核对先确认')
+      await vi.waitFor(() => expect(store.decisionCount('chief')).toBe(1))
+      const card = pending(store)
+      store.deleteMessages('chief', [1])
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      expect(store.pendingPreflight('chief')).toBeUndefined()
+      expect(store.tasksRequestedBy('chief', 10)).toHaveLength(1)
+    })
+
+    it('retains preflight protection over intervening independent tasks and releases it on a decision', async () => {
+      const model = scriptedModel({
+        chat: [
+          now(undefined, [startTask('预检')]),
+          now('准备中。'),
+          now('预检完毕。'),
+          now(undefined, [startTask('日报', '请生成一份日报')]),
+          now('收到。'),
+          now('日报完成。'),
+          now(undefined, [approve]),
+          now('请确认。'),
+        ],
+        task: [now('准备已完成。'), now('日报正文。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '预检，后续核对先确认')
+      await reported(store)
+      await harness.send('chief', '请生成一份日报')
+      await reported(store)
+      expect(store.tasksRequestedBy('chief', 10)).toHaveLength(2)
+      await harness.send('chief', '进度如何？')
+      const card = pending(store)
+      expect(card.preflightId).toBe(store.pendingPreflight('chief')?.id)
+      harness.answerTaskOffer('chief', card.seq, card.offer, false)
+      expect(store.pendingPreflight('chief')).toBeUndefined()
+    })
+
     it('binds an approval following a real preflight result to the result it came from', async () => {
       const model = scriptedModel({
         chat: [now(undefined, [startTask('预检')]), now('准备中。'), now(undefined, [approve]), now('请确认。')],
@@ -3944,7 +4132,9 @@ describe('background tasks', () => {
       await vi.waitFor(() => expect(store.decisionCount('chief')).toBe(1))
       const card = pending(store)
       expect(store.range('chief', card.sourceSeq, card.sourceSeq)[0].kind).toBe('task-result')
+      expect(card.preflightId).toBe(store.pendingPreflight('chief')?.id)
       harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      expect(store.pendingPreflight('chief')).toBeUndefined()
       expect(store.tasksRequestedBy('chief', 10).map((item) => item.title)).toContain(task.title)
       await vi.waitFor(() => expect(taskCalls(model)).toHaveLength(2))
     })
@@ -6258,6 +6448,88 @@ describe('phone sessions', () => {
     expect(() => harness.mobile.act(phone, { ...stale, section: 'versions' })).toThrow()
     expect(() => harness.mobile.act(phone, { ...submission, work: { files: [stale.id] } })).toThrow()
     expect(harness.mobile.act(phone, listed('secretary'))).toMatchObject({ items: [{ body: 'Private' }] })
+    store.close()
+  })
+
+  it('paginates the entire library beyond one mobile page without repeating files', () => {
+    const { store, harness } = setup(null)
+    const workspace = createWorkspace(path.join(dir, 'library'))
+    const names = Array.from({ length: 201 }, (_, index) => index + '.md')
+    for (const file of names) {
+      workspace.write(file, 'OK')
+      store.append('chief', { kind: 'file-edit', path: file, content: 'OK' })
+    }
+    const query = { kind: 'inspect', section: 'materials', botId: 'chief' } as const
+    const first = harness.mobile.act(phone, query)
+    if (first.kind !== 'page' || first.next === null) throw new Error('Missing next page')
+    expect(first.items.length).toBeLessThanOrEqual(200)
+    const second = harness.mobile.act(phone, { ...query, before: first.next })
+    if (second.kind !== 'page') throw new Error('Missing second page')
+    expect(second.next).toBeNull()
+    expect([...first.items, ...second.items].map((row) => row.title).sort()).toEqual(names.sort())
+    store.close()
+  })
+
+  it('splits material pages by serialized UTF-8 bytes before the item limit', () => {
+    const { store, harness } = setup(null)
+    store.updateBot('chief', {
+      miniApps: ['first', 'second', 'third'].map((id) => ({
+        id,
+        name: id,
+        color: 'sky',
+        icon: 'table',
+        versions: [{ version: 1, change: '文'.repeat(100000), at: 1 }],
+        dataAt: null,
+      })),
+    })
+    const query = { kind: 'inspect', section: 'materials', botId: 'chief' } as const
+    const first = harness.mobile.act(phone, query)
+    if (first.kind !== 'page' || first.next === null) throw new Error('Missing next page')
+    expect(first.items.map((row) => row.id)).toEqual(['first', 'second'])
+    expect(harness.mobile.act(phone, { ...query, before: first.next })).toMatchObject({
+      items: [{ id: 'third' }],
+      next: null,
+    })
+    store.close()
+  })
+
+  it('rechecks the routine limit when a weekly report is confirmed', async () => {
+    const model = new MockLanguageModelV4({ doStream: async () => step('Final report') })
+    const { store, harness } = setup(model, { limits: () => ({ maxRoutines: 1 }) })
+    const receipt = harness.mobile.act(phone, { ...submission, work: { files: [] } })
+    if (receipt.kind !== 'accepted') throw new Error('Missing receipt')
+    await vi.waitFor(() => expect(store.task(receipt.ref)?.status).toBe('done'))
+    const repeat = { kind: 'weekly', taskId: receipt.ref, botId: 'chief', day: 5, hour: 17, minute: 0 } as const
+    const preview = harness.mobile.act(phone, repeat)
+    if (preview.kind !== 'page') throw new Error('Missing preview')
+    store.updateBot('chief', {
+      routines: [{ id: 'r1', name: 'Daily', cron: '0 8 * * *', prompt: 'Review', timezone: 'UTC', isEnabled: true }],
+    })
+    expect(() => harness.mobile.act(phone, { ...repeat, version: preview.items[0].id })).toThrow()
+    expect(store.get().bots.chief.routines).toHaveLength(1)
+    store.close()
+  })
+
+  it('reports an unavailable weekly source instead of silently skipping a scheduled run', () => {
+    const { store, harness } = setup(null)
+    store.updateBot('chief', {
+      routines: [
+        {
+          id: 'r1',
+          name: 'Weekly',
+          cron: '0 8 * * 1',
+          prompt: 'Review',
+          timezone: 'UTC',
+          isEnabled: true,
+          mobileSource: 'missing',
+        },
+      ],
+    })
+    harness.startRoutine('chief', 'r1')
+    expect(events).toContainEqual(
+      expect.objectContaining({ kind: 'error', botId: 'chief', message: expect.stringContaining('Weekly') }),
+    )
+    expect(store.tasksOf('chief', 1)).toHaveLength(0)
     store.close()
   })
 

@@ -2,7 +2,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { Entry, type HistoryPage } from '../shared/bridge'
 import { askOf, checkDutyVersion, pendingDecisions } from '../shared/decisions'
 import { taskCardOf, withTaskCard } from '../shared/taskCard'
-import { type TrustTally, trustOf, trustTally } from '../shared/trust'
+import { trustBlocks } from './trustBlocks'
 import { parseRows } from './parseRows'
 import { withRoutineReport } from './routineReports'
 import type { Task } from './types'
@@ -17,7 +17,6 @@ interface Options {
   dutyVersion: (botId: string) => number | undefined
   task: (taskId: string) => Task | undefined
   decisionEntries: (botId: string, before: number) => Entry[]
-  transcriptRevision: (botId: string) => string | null
 }
 
 export function createChatHistory(db: DatabaseSync, options: Options) {
@@ -36,8 +35,10 @@ export function createChatHistory(db: DatabaseSync, options: Options) {
     )`,
   )
 
-  const levels = historyLevels(db, options)
+  const levels = trustBlocks(db)
   return {
+    appended: levels.appended,
+    deleted: levels.deleted,
     trust: levels.trust,
     forget: levels.forget,
     history(botId: string) {
@@ -61,30 +62,6 @@ export function createChatHistory(db: DatabaseSync, options: Options) {
           decisions: decisions.filter((entry) => pending.has(entry.seq)),
         },
       }
-    },
-  }
-}
-
-function historyLevels(db: DatabaseSync, { notDeleted, transcriptRevision }: Options) {
-  const read = db.prepare(
-    `select ${WITHOUT_TEXT} as data
-     from entries indexed by trust_inputs where transcript_id = ? and trust_input = 1
-     and seq between 1 and ? and ${notDeleted}`,
-  )
-  const entries = (id: string, through: number) => parseRows(Entry, read.all(id, through))
-  const latest = new Map<string, { revision: string; before: number; tally: TrustTally }>()
-  return {
-    trust: (id: string) => trustOf(entries(id, Number.MAX_SAFE_INTEGER)),
-    forget: (id: string) => latest.delete(id),
-    before(id: string, before: number) {
-      const revision = transcriptRevision(id)
-      const cached = latest.get(id)
-      if (cached && cached.revision === revision && cached.before === before) return cached.tally
-      const prior = entries(id, before - 1)
-      const tally = trustTally(prior, prior.length)
-      if (revision !== null && (!cached || cached.revision !== revision || cached.before < before))
-        latest.set(id, { revision, before, tally })
-      return tally
     },
   }
 }

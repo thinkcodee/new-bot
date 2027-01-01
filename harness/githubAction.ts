@@ -1,6 +1,7 @@
 import type { TaskEvidence } from '../shared/taskEvidence'
 
-type Target = TaskEvidence['github']
+export type GitHubTarget = Partial<NonNullable<TaskEvidence['github']>>
+type Target = GitHubTarget | undefined
 export type GitHubAction = { kind: 'merge' | 'dispatch'; key: string }
 
 export function githubAction(command: string, expected?: Target): GitHubAction | undefined {
@@ -28,7 +29,7 @@ export function githubAction(command: string, expected?: Target): GitHubAction |
       const target = options.find((word) => !/^--(?:merge|rebase|squash|auto|delete-branch)$/.test(word))
       const url = target && /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(target)
       if (url) {
-        if (repo) check(expected?.repository.toLowerCase(), repo.toLowerCase())
+        if (repo) check(expected?.repository?.toLowerCase(), repo.toLowerCase())
         return pull(url[1], url[2], head, expected)
       }
       if (target && /^\d+$/.test(target)) return pull(repo, target, head, expected)
@@ -129,7 +130,7 @@ function dispatch(
 
 function checkRepository(expected: Target, repository: string | undefined) {
   if (expected && !repository) throw new Error('GitHub 操作尚未执行，请用 --repo 明确指定本次任务的仓库。')
-  check(expected?.repository.toLowerCase(), repository?.toLowerCase())
+  check(expected?.repository?.toLowerCase(), repository?.toLowerCase())
 }
 
 function check(expected: string | undefined, actual: string | undefined) {

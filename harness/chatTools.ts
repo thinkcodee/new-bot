@@ -19,7 +19,7 @@ import type { collaborationIntent } from './collaborationIntent'
 import { checkFlow, NewFlow, patchFlow, updateFlows } from './flows'
 import { miniAppOf } from './miniApps'
 import { checkModel } from './modelTools'
-import { NewRoutine, patchRoutine, updateRoutines } from './routines'
+import { addRoutine, NewRoutine, patchRoutine } from './routines'
 import type { ModelChoices } from './runModel'
 import type { Store } from './store'
 import type { TaskControl } from './taskControl'
@@ -287,10 +287,7 @@ export function chatTools({
         if (input.flowId) checkFlow(store, botId, input.flowId)
         if (input.model) await checkModel(models, input.model)
         const id = newId('r')
-        updateRoutines(store, emit, botId, (routines) => {
-          if (routines.length >= maxRoutines) throw new Error(`最多 ${maxRoutines} 个例行任务，先删掉不用的`)
-          return [...routines, { ...input, id, isEnabled: true }]
-        })
+        addRoutine(store, emit, botId, { ...input, id, isEnabled: true }, maxRoutines)
         return { id }
       },
     }),
@@ -386,7 +383,15 @@ export function chatTools({
         if (control) throw new Error('这一轮用户要更正或停下任务，不要另开任务。')
         const results = inputs.filter((input) => input.kind === 'task-result')
         const originals = results.map((result) => store.task(result.taskId))
-        const action = { botId: runAs, brief, flowId, miniAppId, evidence: taskTargets(brief, evidence), model }
+        const request = inputs.length === 1 && inputs[0].kind === 'user' ? inputs[0].text : undefined
+        const action = {
+          botId: runAs,
+          brief,
+          flowId,
+          miniAppId,
+          evidence: taskTargets(brief, evidence, request),
+          model,
+        }
         if (results.length) {
           if (inputs.length === results.length && results.some((result) => result.status === 'failed'))
             throw new Error('任务未确认完成，请报告结果，未收到新的用户指令时不要重试。')
@@ -397,7 +402,7 @@ export function chatTools({
               throw new Error('已收到这个任务的结果，请报告实际状态，不要重复执行。')
           }
         }
-        const hasProtectedResult = originals.some((task) => task?.approvalSeq || task?.isFollowUpApprovalRequired)
+        const hasProtectedResult = originals.some((task) => task?.approvalSeq) || Boolean(store.pendingPreflight(botId))
         const approval = taskApproval(initial, inputs, botId, { ...action, title }, hasProtectedResult)
         if (needsApproval || hasOffered || approval === 'before')
           return { needsApproval: true, note: '未创建任务。请用 ask_user.task 展示完整执行范围，由用户点卡片确认。' }
@@ -411,7 +416,7 @@ export function chatTools({
           requestedBy: botId,
           source: { kind: 'chat' },
           title,
-          ...(approval === 'after' && { isFollowUpApprovalRequired: true as const }),
+          ...(approval && { isFollowUpApprovalRequired: true as const, preflightSeq: approval }),
         })
         started.push({ id: task.id, action })
         return { taskId: task.id, status: task.status }

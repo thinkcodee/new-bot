@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { HarnessEvent } from '../shared/bridge'
-import type { MobileAction, MobilePage, Submission } from '../shared/mobileSession'
+import { MAX_MOBILE_PAGE_ITEMS, type MobileAction, type MobilePage, type Submission } from '../shared/mobileSession'
 import { readableReply } from '../shared/replyChartText'
 import { strings } from '../shared/strings'
 import { libraryItems, libraryVersions, readLibraryFile } from './library'
@@ -12,7 +12,7 @@ import type { SearchConfig } from './webSearch'
 import { Cron } from 'croner'
 import { TIMEZONE } from '../shared/timezone'
 import { newId } from '../shared/newId'
-import { routineViews, patchRoutine, updateRoutines } from './routines'
+import { addRoutine, routineViews, patchRoutine } from './routines'
 import type { Store } from './store'
 import { taskConclusionText, taskInstruction } from './taskTranscript'
 import type { BotBrain, Task } from './types'
@@ -20,6 +20,7 @@ import type { Workspace } from './workspace'
 
 type Inspect = Extract<MobileAction, { kind: 'inspect' }>
 type Item = MobilePage['items'][number]
+const PAGE_MAX_BYTES = 850000
 const invalid = () => new Error(strings().devices.mobile.mismatch)
 const stamp = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function item(kind: string, id: string, title: string, body = ''): Item {
@@ -27,13 +28,26 @@ function item(kind: string, id: string, title: string, body = ''): Item {
 }
 function page(items: Item[], next: number | null = null): MobilePage {
   if (
-    items.length > 200 ||
-    Buffer.byteLength(JSON.stringify(items)) > 850000 ||
+    items.length > MAX_MOBILE_PAGE_ITEMS ||
+    Buffer.byteLength(JSON.stringify(items)) > PAGE_MAX_BYTES ||
     items.some((row) => row.body.length > 120000)
   )
     throw invalid()
   return { kind: 'page', items, next }
 }
+function materialPage(rows: Item[], start = 0) {
+  const items: Item[] = []
+  let bytes = 2
+  for (const row of rows.slice(start, start + MAX_MOBILE_PAGE_ITEMS)) {
+    bytes += Buffer.byteLength(JSON.stringify(row)) + (items.length ? 1 : 0)
+    if (bytes > PAGE_MAX_BYTES) break
+    items.push(row)
+  }
+  const end = start + items.length
+  if (end === start && end < rows.length) throw invalid()
+  return page(items, end < rows.length ? end : null)
+}
+
 function duty(bot: BotBrain) {
   return [
     bot.duty.purpose,
@@ -144,18 +158,21 @@ export function mobileWorkspace(
       case 'history':
         return history(request)
       case 'materials':
-        return page([
-          ...files(botId),
-          ...bot.miniApps.map((app) => {
-            const version = app.versions.at(-1)
-            return item(
-              'app',
-              app.id,
-              app.name,
-              [version?.change, new Date(app.dataAt ?? version?.at ?? 0).toISOString()].join('\n'),
-            )
-          }),
-        ])
+        return materialPage(
+          [
+            ...files(botId),
+            ...bot.miniApps.map((app) => {
+              const version = app.versions.at(-1)
+              return item(
+                'app',
+                app.id,
+                app.name,
+                [version?.change, new Date(app.dataAt ?? version?.at ?? 0).toISOString()].join('\n'),
+              )
+            }),
+          ],
+          request.before,
+        )
       case 'file':
         return page([document(botId, id).current])
       case 'versions': {
@@ -320,7 +337,7 @@ export function mobileWorkspace(
     patchRoutine(store, emit, botId, routine.id, { isEnabled: enabled })
     return routine.id
   }
-  function weekly(grant: string, request: Extract<MobileAction, { kind: 'weekly' }>) {
+  function weekly(grant: string, request: Extract<MobileAction, { kind: 'weekly' }>, maxRoutines: number) {
     const { botId, taskId, day, hour, minute, version } = request
     const task = taskFor(grant, botId, taskId)
     if (
@@ -352,10 +369,9 @@ export function mobileWorkspace(
       timezone: TIMEZONE,
       isEnabled: true,
     }
-    updateRoutines(store, emit, botId, (list) => {
-      if (list.some((row) => row.mobileSource === taskId && row.cron === cron)) throw invalid()
-      return [...list, routine]
-    })
+    if (store.get().bots[botId].routines.some((row) => row.mobileSource === taskId && row.cron === cron))
+      throw invalid()
+    addRoutine(store, emit, botId, routine, maxRoutines)
     return { kind: 'accepted', ref: routine.id } as const
   }
   return { inspect, brief, weekly, toggle, taskFor, duty: (botId: string) => duty(store.get().bots[botId]) }

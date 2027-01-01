@@ -13,6 +13,8 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/ui/dialogs.dart';
+import 'package:new_bot_mobile/storage/phone_store.dart'
+    show NoteBackup, maxDocumentBytes;
 
 void appendDraft(PhoneRuntime runtime, String id, String value) {
   final existing = runtime.phone.thread(Bot(id, '')).draft;
@@ -20,13 +22,25 @@ void appendDraft(PhoneRuntime runtime, String id, String value) {
   runtime.refresh(id);
 }
 
-Future<void> share(
-  BuildContext context,
-  String text, {
-  bool backup = false,
+Future<void> share(BuildContext context, String text) =>
+    _share(context, text: text);
+
+Future<void> shareNotes(BuildContext context, Iterable<String> parts) =>
+    _share(context, backup: parts);
+
+Future<void> _share(
+  BuildContext context, {
+  String? text,
+  Iterable<String>? backup,
 }) async {
   final size = MediaQuery.sizeOf(context);
   try {
+    final files = backup
+        ?.map(
+          (part) =>
+              XFile.fromData(utf8.encode(part), mimeType: 'application/json'),
+        )
+        .toList();
     await SharePlus.instance.share(
       ShareParams(
         sharePositionOrigin: Rect.fromLTWH(
@@ -35,11 +49,16 @@ Future<void> share(
           1,
           1,
         ),
-        text: backup ? null : text,
-        files: backup
-            ? [XFile.fromData(utf8.encode(text), mimeType: 'application/json')]
-            : null,
-        fileNameOverrides: backup ? ['NewBot.json'] : null,
+        text: text,
+        files: files,
+        fileNameOverrides: files == null
+            ? null
+            : [
+                for (var index = 1; index <= files.length; index++)
+                  files.length == 1
+                      ? 'NewBot.json'
+                      : 'NewBot-${index.toString().padLeft(files.length.toString().length, '0')}.json',
+              ],
       ),
     );
   } on Exception {
@@ -47,10 +66,15 @@ Future<void> share(
   }
 }
 
+bool _isPdf(Uint8List bytes) => switch (bytes) {
+  [37, 80, 68, 70, 45, ...] => true,
+  _ => false,
+};
+
 Future<String> readFile(XFile file) async {
-  if (await file.length() > 8000000) throw const FormatException();
+  if (await file.length() > maxDocumentBytes) throw const FormatException();
   final bytes = await file.readAsBytes();
-  if (file.name.toLowerCase().endsWith('.pdf')) {
+  if (file.name.toLowerCase().endsWith('.pdf') || _isPdf(bytes)) {
     await pdfrxFlutterInitialize();
     final doc = await PdfDocument.openData(bytes);
     try {
@@ -84,7 +108,7 @@ Future<Excerpt?> handoffMaterial(BuildContext context, bool photo) async {
         : await openFile();
     if (file == null || !context.mounted) return null;
     final size = await file.length();
-    if (size > 8000000) throw const FormatException();
+    if (size > maxDocumentBytes) throw const FormatException();
     var value = '';
     if (photo) {
       final bytes = await file.readAsBytes();
@@ -188,7 +212,7 @@ Future<void> attachImage(
           requestFullMetadata: false,
         );
     if (file == null) return;
-    if (await file.length() > 8000000) throw const FormatException();
+    if (await file.length() > maxDocumentBytes) throw const FormatException();
     final bytes = await file.readAsBytes();
     final type = switch (bytes) {
       [255, 216, 255, ...] => 'jpeg',
@@ -358,16 +382,13 @@ Future<void> incomingMaterial(
           incoming: XFile.fromData(bytes, name: 'image'),
         );
       } else {
-        final pdf =
-            bytes.length >= 4 &&
-            ascii.decode(bytes.take(4).toList(), allowInvalid: true) == '%PDF';
         await importFile(
           context,
           runtime,
           id,
           incoming: XFile.fromData(
             bytes,
-            name: pdf ? 'input.pdf' : 'input.txt',
+            name: _isPdf(bytes) ? 'input.pdf' : 'input.txt',
           ),
         );
       }

@@ -14,6 +14,7 @@ import 'package:new_bot_mobile/pairing/protocol.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
 import '../pairing/computer_link_test.dart' show TestTransport, invite;
+import '../pairing/tailscale_test.dart' show RoutedTransport, both;
 import '../pairing/session_test.dart' show update;
 
 class Host extends TestTransport {
@@ -40,6 +41,45 @@ class Host extends TestTransport {
 }
 
 void main() {
+  testWidgets(
+    'Removing one bot from remote grant allows discarding its paused receipt',
+    (tester) async {
+      final store = PhoneStore.open(':memory:');
+      addTearDown(store.close);
+      final local = PhoneRuntime(store);
+      addTearDown(local.dispose);
+      final transport = RoutedTransport()..saved = both;
+      final link = ComputerLink(transport, store: store);
+      addTearDown(link.dispose);
+      await link.restore();
+      link.reconnect(tailscale: true);
+      final session = update('remote', 'Outside');
+      session.session!.permissions.add('handoff');
+      session.bots['former'] = 'Former bot';
+      session.session!.threads['former'] = session.session!.threads['chief']!;
+      transport.feeds.last.add(session);
+      await tester.pump();
+      final jobs = Handoffs(store.handoffs, [link]);
+      addTearDown(jobs.dispose);
+      final operation = operationId();
+      await jobs.submit(operation, 'secretary', jobs.targets.last, 'task');
+      final item = jobs.receipt(operation)!;
+      expect(item.target.bot, 'former');
+      link.reconnect(tailscale: true);
+      final reduced = update('remote', 'Outside');
+      reduced.session!.permissions.add('handoff');
+      transport.feeds.last.add(reduced);
+      await tester.pump();
+      jobs.follow(item, false);
+      expect(link.names, {'chief': 'Main'});
+      expect(jobs.linkFor(item), isNull);
+      expect(local.dismiss('secretary'), isFalse);
+      expect(jobs.canDiscard(item), isTrue);
+      jobs.discard(item);
+      expect(local.dismiss('secretary'), isTrue);
+    },
+  );
+
   testWidgets(
     'Missing receipts require a second confirmation with the same operation and unchanged text',
     (tester) async {

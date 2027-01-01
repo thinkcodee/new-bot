@@ -543,7 +543,11 @@ it('restores the earlier page on return from a mention even after a cache evicti
   updatePage([], 105, false)
   expect(onLoadEarlier).not.toHaveBeenCalled()
   updatePage(transcript.slice(-16), 105)
-  expect(onLoadEarlier).toHaveBeenCalledWith(42)
+  expect(onLoadEarlier).toHaveBeenCalledWith()
+  updatePage(transcript.slice(-32), 89)
+  expect(onLoadEarlier).toHaveBeenCalledTimes(2)
+  updatePage(transcript.slice(-80), 41)
+  expect(onLoadEarlier).toHaveBeenCalledTimes(2)
 })
 
 it('keeps the current picks and allows retry if reading earlier messages fails', async () => {
@@ -594,4 +598,37 @@ it('quotes the readings instead of the chart markup', async () => {
   const quote = drafts.of(MAIN_BOT.id).quote
   expect(quote?.text).toContain('首字延迟 680 ms')
   expect(quote?.text).not.toContain('nb-chart')
+})
+
+it('returns to the same visible message after the original window is replaced with a longer history', async () => {
+  const other = DEMO_SIDEBAR.bots[1]
+  const entries = transcript.map(
+    (entry): Entry => (entry.seq === 48 ? { kind: 'bot', seq: 48, at: 48, text: `[助手](bot:${other.id})` } : entry),
+  )
+  const { user, update, updatePage } = renderChat(entries.slice(40), [], undefined, true, 41)
+  const scroll = screen.getByTestId('messages').closest('[data-chat-scroll]')
+  if (!(scroll instanceof HTMLElement)) throw new Error('Missing scroll area')
+  let start = 41
+  Object.defineProperties(scroll, { scrollHeight: { get: () => (121 - start) * 100 }, clientHeight: { value: 600 } })
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const seq = Number(this.dataset.messageSeq)
+    return new DOMRect(0, seq ? (seq - start) * 100 - scroll.scrollTop : 0, 600, seq ? 100 : 600)
+  })
+  try {
+    scroll.scrollTop = 725
+    fireEvent.scroll(scroll)
+    await user.click(screen.getByRole('button', { name: other.name }))
+    update([], [], other)
+    await user.click(screen.getByRole('button', { name: /^返回/ }))
+    updatePage([], 105, false)
+    start = 105
+    updatePage(entries.slice(-16), 105)
+    start = 1
+    update(entries)
+    expect(scroll.scrollTop).toBe(4725)
+  } finally {
+    rect.mockRestore()
+  }
 })

@@ -2,10 +2,12 @@ import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 
 
 const NEAR_BOTTOM_PX = 40
 
+type StartPosition = number | ((viewport: HTMLElement) => number)
+
 interface StickToBottom {
   stick: () => void // back to the bottom and following, for when the user sends
   release: () => void // stop following the bottom, for jumping to an earlier message
-  startNextAt: (top: number) => void // the next chat opens scrolled to `top` instead of the bottom, for going back
+  startNextAt: (top: StartPosition) => void // the next chat opens scrolled to `top` instead of the bottom, for going back
 }
 
 /**
@@ -21,9 +23,9 @@ export function useStickToBottom(
 ): StickToBottom {
   const isStuck = useRef(true)
   const lastTop = useRef(0)
-  const nextStartTop = useRef<number | null>(null)
+  const nextStartTop = useRef<StartPosition | null>(null)
   const currentKey = useRef<string | null>(null)
-  const waitingTop = useRef<number | null>(null)
+  const waitingTop = useRef<StartPosition | null>(null)
   const first = useRef(before)
   const previewBottom = useRef<number | null>(null)
 
@@ -79,7 +81,7 @@ export function useStickToBottom(
     if (ready && top !== null) {
       waitingTop.current = null
       previewBottom.current = null
-      element.scrollTop = top
+      element.scrollTop = typeof top === 'function' ? top(element) : top
       lastTop.current = element.scrollTop
       isStuck.current = distanceToBottom(element) <= NEAR_BOTTOM_PX
     } else if (isStuck.current) lastTop.current = scrollToBottom(element)

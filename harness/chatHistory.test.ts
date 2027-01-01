@@ -193,3 +193,51 @@ it('bounds a long run of hidden events without replacing the latest reply with a
     chat.history('chief'),
   )
 })
+
+it('keeps parsing bounded across mixed history pages, appends and deletions', () => {
+  const chat = store()
+  for (let index = 0; index < 1200; index++) {
+    chat.append('chief', { kind: 'user', text: 'input' })
+    chat.append('chief', { kind: 'bot', text: 'reply' })
+  }
+  const measure = (before?: number) => {
+    const parse = vi.spyOn(JSON, 'parse')
+    const page = chat.historyPage('chief', before)
+    const parsed = parse.mock.calls.length
+    parse.mockRestore()
+    expect(parsed).toBeLessThan(200)
+    const prior = page.prior
+    if (!prior) throw new Error('missing prefix')
+    const history = chat.history('chief')
+    expect(
+      trustOf(
+        history.filter((entry) => entry.seq >= prior.beforeSeq),
+        { ...prior.tally, completed: new Set(prior.tally.completed) },
+      ),
+    ).toEqual(trustOf(history))
+    return prior.beforeSeq
+  }
+  const first = measure()
+  measure(first)
+  chat.deleteMessages('chief', [1, 2, 255, 257, 2261])
+  chat.append('chief', { kind: 'user', text: 'more' })
+  measure()
+  expect(chat.trust('chief')).toEqual(trustOf(chat.history('chief')))
+})
+
+it('counts each flow first run once across summarized blocks, deletion and a partial page', () => {
+  const chat = store()
+  for (const flowId of ['first', 'second', 'first', 'first']) {
+    chat.append('chief', { kind: 'task-result', taskId: 'task', title: 'test', text: 'ok', status: 'done', flowId })
+    for (let count = 0; count < 7; count++) chat.append('chief', { kind: 'user', text: 'hi' })
+    replies(chat, 120)
+  }
+  chat.deleteMessages('chief', [3, 132, 250])
+  expect(chat.trust('chief')).toEqual(trustOf(chat.history('chief')))
+  const { entries, prior } = chat.historyPage('chief')
+  if (!prior) throw new Error('missing prefix')
+  expect(prior.tally.completed).toEqual(['first', 'second'])
+  expect(trustOf(entries, { ...prior.tally, completed: new Set(prior.tally.completed) })).toEqual(
+    trustOf(chat.history('chief')),
+  )
+})

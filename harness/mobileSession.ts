@@ -161,7 +161,7 @@ export function createMobileSession({
       case 'inspect':
         return panel.inspect(grant, request)
       case 'weekly':
-        return panel.weekly(grant, request)
+        return panel.weekly(grant, request, limits().maxRoutines)
       case 'toggle':
         return accepted(panel.toggle(botId, request.id, request.enabled))
       case 'amend': {

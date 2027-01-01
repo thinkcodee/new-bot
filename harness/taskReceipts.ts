@@ -6,13 +6,38 @@ import { claimsExternalAction, mayClaimTask, queriedTaskId, taskStatements } fro
 import type { Store } from './store'
 import { isBareConfirmation } from './taskOffer'
 
-export function taskReceipts(botId: string, store: Pick<Store, 'task' | 'taskDecision'>, inputs: Entry[] = []) {
-  const isReport = inputs.length > 0 && inputs.every((entry) => entry.kind === 'task-result')
-  const hasOnlyFailedResults = isReport && inputs.every((entry) => entry.status === 'failed')
+export function taskReceipts(
+  botId: string,
+  store: Pick<Store, 'task' | 'taskDecision' | 'unfinishedTasks'>,
+  inputs: Entry[] = [],
+) {
+  const results = inputs.filter((entry) => entry.kind === 'task-result')
+  const isReport = results.length > 0 && inputs.length === results.length
+  const hasFailedResult = results.some((entry) => entry.status === 'failed')
+  const verified = new Set<string>()
+  if (hasFailedResult) {
+    for (const result of results) {
+      if (result.status !== 'done') continue
+      for (const statement of taskStatements(result.text, true)) {
+        if (statement.kind === 'success') verified.add(statement.text.trim())
+      }
+    }
+  }
   const request = inputs.length === 1 && inputs[0].kind === 'user' ? inputs[0] : undefined
-  const statusId = request && queriedTaskId(request.text)
+  const isTranslation =
+    request &&
+    /^(?:请|帮我|请帮我)?(?:翻译|译成|将.{0,80}翻译成|(?:please )?translate\b)[^。！？.!?]{0,50}[:：“「"]/iu.test(
+      request.text.trim(),
+    )
+  const statusId =
+    request && !isTranslation
+      ? queriedTaskId(request.text, () =>
+          store.unfinishedTasks().filter((task) => task.requestedBy === botId && task.source.kind === 'chat'),
+        )
+      : undefined
+  const isStatus = statusId !== undefined
   const isConfirmation = Boolean(request && isBareConfirmation(request))
-  const hasExternalRequest = Boolean(request && !statusId && requestsExternalAction(request, isConfirmation))
+  const hasExternalRequest = Boolean(request && !isStatus && requestsExternalAction(request, isConfirmation))
   const created = new Map<string, string>()
   const duplicates = new Set<string>()
   const failures = new Set<string>()
@@ -28,9 +53,10 @@ export function taskReceipts(botId: string, store: Pick<Store, 'task' | 'taskDec
   let hasMissingReceipt = false
   let isWithheld = false
   const isCheckingSuccess = () =>
-    hasOnlyFailedResults ||
+    hasFailedResult ||
     hasActiveTask ||
-    Boolean(proposal || statusId) ||
+    Boolean(proposal) ||
+    isStatus ||
     needsApproval ||
     created.size > 0 ||
     failures.size > 0 ||
@@ -87,18 +113,21 @@ export function taskReceipts(botId: string, store: Pick<Store, 'task' | 'taskDec
   }
 
   function preview(text: string, delta: string) {
-    if (isWithheld) return false
+    if (isWithheld || hasFailedResult) return false
     isWithheld = Boolean(proposal) || mayClaimTask(text, delta, isCheckingSuccess() || hasExternalRequest)
     return !isWithheld
   }
 
   function checked(text: string) {
     isWithheld = false
+    if (isTranslation && !hasTool) return text
     const kept: string[] = []
     const isSettled = proposal && CONFIRMATION.test(text) && store.taskDecision(botId, proposal.seq)
     for (const statement of taskStatements(text, isCheckingSuccess())) {
-      if (statement.kind === 'success' && hasOnlyFailedResults) hasFalseSuccess = true
-      else if (statement.kind === 'lookup') hasLookup = true
+      if (statement.kind === 'success' && hasFailedResult) {
+        if (verified.has(statement.text.trim())) kept.push(statement.text)
+        else hasFalseSuccess = true
+      } else if (statement.kind === 'lookup') hasLookup = true
       else if (statement.kind !== 'ordinary' || (isSettled && CONFIRMATION.test(statement.text))) hasClaim = true
       else if (hasExternalRequest && claimsExternalAction(statement.text)) hasClaim = true
       else if (statusId && statement.text.includes(statusId) && STATUS.test(statement.text)) hasClaim = true
@@ -126,7 +155,8 @@ export function taskReceipts(botId: string, store: Pick<Store, 'task' | 'taskDec
       return receipts([decision.taskId])
     }
     if (failures.size) return created.size ? words.taskReceiptMismatch : words.taskStartFailed
-    if (!created.size && statusId) {
+    if (!created.size && isStatus) {
+      if (!statusId) return words.taskStatusUnknown
       const current = store.task(statusId)
       if (current?.requestedBy !== botId || current.id !== statusId) return words.taskStatusUnknown
       const phase = current.status === 'running' && current.isStopRequested ? 'stopping' : current.status
@@ -159,7 +189,7 @@ export function taskReceipts(botId: string, store: Pick<Store, 'task' | 'taskDec
       if (name === 'start_task') started.add(id)
     },
     settled: (id: string) => started.delete(id),
-    canReview: () => (hasClaim || hasLookup) && !hasTool && !isReport && !statusId && !isConfirmation,
+    canReview: () => (hasClaim || hasLookup) && !hasTool && !isReport && !isStatus && !isConfirmation,
   }
 }
 

@@ -11,6 +11,7 @@ import 'package:sqlite3/sqlite3.dart';
 part 'handoff_store.dart';
 part 'conversation.dart';
 part 'questions.dart';
+part 'note_backup.dart';
 part 'erasure.dart';
 
 const _initialBots =
@@ -253,32 +254,6 @@ final class PhoneStore {
       ]);
     }
   });
-  String exportNotes(String bot) => jsonEncode([
-    for (final note in notes(bot).reversed)
-      {'kind': note.kind, 'body': note.body},
-  ]);
-  List<({String kind, String body})> previewNotes(String source) {
-    if (source.length > 8000000) throw const FormatException();
-    final input = jsonDecode(source);
-    if (input is! List || input.length > 1000) throw const FormatException();
-    return [
-      for (final row in input)
-        if (row case {'kind': String kind, 'body': String body}
-            when noteKinds.contains(kind) &&
-                body.trim().isNotEmpty &&
-                body.length <= 500000)
-          (kind: kind, body: body)
-        else
-          throw const FormatException(),
-    ];
-  }
-
-  void restoreNotes(String bot, List<({String kind, String body})> items) =>
-      _transaction(() {
-        for (final item in items) {
-          keep(bot, item.body, kind: item.kind);
-        }
-      });
   int level(String id) {
     final counts = _database.select(
       "SELECT (SELECT count(*) FROM messages WHERE sender=1 AND bot=?) AS messages,(SELECT count(*) FROM notes WHERE bot=? AND kind='flow') AS flows",
@@ -384,13 +359,24 @@ final class PhoneStore {
       if (id == 'chief' && input.trim().isNotEmpty && reply.trim().isNotEmpty) {
         markGuide('hello');
       }
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       _database.execute(
         '''
         INSERT INTO messages(seq,bot,sender,body,at,task,model) VALUES
-          ((SELECT max(coalesce(max(seq),0),?)+1 FROM messages),?,1,?,coalesce(?,unixepoch()),NULL,NULL),
-          (NULL,?,0,?,unixepoch(),?,?)
+          ((SELECT max(coalesce(max(seq),0),?)+1 FROM messages),?,1,?,?,NULL,NULL),
+          (NULL,?,0,?,?,?,?)
         ''',
-        [maxMarker(0), id, input, sentAt, id, reply, task ? 1 : 0, model],
+        [
+          maxMarker(0),
+          id,
+          input,
+          sentAt ?? now,
+          id,
+          reply,
+          now,
+          task ? 1 : 0,
+          model,
+        ],
       );
       if (resolved != null || question != null) {
         _finishQuestion(id, resolved, question);
@@ -439,11 +425,28 @@ final class PhoneStore {
     return next;
   }
 
-  void received(String identity, String id, String operation, String? input) =>
+  void received(
+    String identity,
+    String key,
+    String operation,
+    ({String id, String text})? draft,
+  ) => _transaction(() {
+    _database.execute(
+      'UPDATE remote SET request=NULL,operation=NULL WHERE identity=? AND bot=? AND operation=?',
+      [identity, key, operation],
+    );
+    if (_database.updatedRows == 0) return;
+    if (draft != null) {
       _database.execute(
-        "UPDATE remote SET request=NULL,operation=NULL,body=CASE WHEN body=? THEN '' ELSE body END WHERE identity=? AND bot=? AND operation=?",
-        [input, identity, id, operation],
+        "UPDATE remote SET body='' WHERE identity=? AND bot=? AND body=?",
+        [identity, draft.id, draft.text],
       );
+    }
+    _database.execute(
+      "DELETE FROM remote WHERE identity=? AND bot=? AND body=''",
+      [identity, key],
+    );
+  });
   void clearTailscaleGrant(String pin) {
     final grant = option('tailscale/$pin');
     if (grant == null) return;

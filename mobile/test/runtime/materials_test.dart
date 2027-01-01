@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
+import 'package:pdfrx/pdfrx.dart' show Pdfrx;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:new_bot_mobile/app.dart';
 import 'package:new_bot_mobile/chat/materials.dart';
@@ -14,6 +17,29 @@ import 'package:new_bot_mobile/runtime/phone_runtime.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
 void main() {
+  test(
+    'A PDF shared as bytes without a filename yields its text layer',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      Pdfrx.cacheDirectoryPath = Directory.systemTemp.path;
+      const pdf = '''
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200]
+/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Length 42 >> stream
+BT /F1 12 Tf 20 50 Td (Shared text) Tj ET
+endstream
+endobj
+trailer << /Root 1 0 R /Size 6 >>
+%%EOF
+''';
+      final file = XFile.fromData(utf8.encode(pdf));
+      expect((await readFile(file)).trim(), 'Shared text');
+    },
+  );
   late PhoneStore store;
   late PhoneRuntime local;
   setUp(() {

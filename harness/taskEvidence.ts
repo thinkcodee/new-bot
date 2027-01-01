@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { relative } from 'node:path'
 import { z } from 'zod'
+import { strings } from '../shared/strings'
 import { TASK_EVIDENCE_MAX_ITEMS, TaskEvidence } from '../shared/taskEvidence'
 import { claimsExternalAction, claimsTaskSuccess } from './claimsTaskSuccess'
 import { githubAction } from './githubAction'
@@ -14,8 +15,8 @@ export function taskEvidence(
   workspace: Workspace,
 ) {
   const { files, tools, github: declared } = task.evidence ?? {}
-  const inferred = expectedOutputs(brief)
-  const github = declared ?? inferred.github
+  const inferred = expectedOutputs(brief, declared)
+  const { github } = inferred
   const startedAt = task.startedAt ?? task.createdAt
   const required = new Set([...(files ?? []), ...inferred.files])
   let targets = [...required].map((file) => fileCheck(file, workspace, startedAt))
@@ -24,6 +25,9 @@ export function taskEvidence(
   let isRemoteChanged = false
   const failures = new Map<string, string>()
   let hasOperation = false
+  const isInspection =
+    /^(?:请|帮我)?(?:只读|核对|查询|检查|预检|(?:please )?(?:read.only|verify|inspect|check)\b)/iu.test(brief.trim())
+  let hasRead = false
 
   function amend(text: string | undefined) {
     if (!text) return
@@ -54,6 +58,7 @@ export function taskEvidence(
     }
     failures.delete(operation ?? name)
     if (operation) hasOperation = true
+    if (name === 'read_file' || name === 'fetch_url' || (name === 'run_command' && !operation)) hasRead = true
     if (name === 'run_command' && inferred.commands.size) {
       const command = z.object({ command: z.string() }).safeParse(input).data?.command.trim()
       if (command) inferred.commands.delete(command)
@@ -68,8 +73,6 @@ export function taskEvidence(
 
   function missing(conclusion = ''): string | undefined {
     if (isRemoteChanged) return task.title
-    if (inferred.repository && inferred.repository.toLowerCase() !== github?.repository.toLowerCase())
-      return inferred.repository
     if (inferred.pull && inferred.pull !== github?.pullNumber) return '#' + inferred.pull
     if (inferred.workflow && inferred.workflow !== github?.workflow) return inferred.workflow
     if (inferred.tag && inferred.tag !== github?.tag) return inferred.tag
@@ -85,7 +88,9 @@ export function taskEvidence(
         if ((!hasOperation && !remote) || key !== name) return name
       }
     }
-    if (!hasOperation && !remote && claimsExternalAction(conclusion)) return task.title
+    if (!hasOperation && !remote && claimsExternalAction(conclusion)) {
+      if (!isInspection || !hasRead || /(?:我|我们)(?:已|刚)|\b(?:I|we)\b/iu.test(conclusion)) return task.title
+    }
   }
 
   const conditions = github ? { ...task.evidence, github } : task.evidence
@@ -93,16 +98,26 @@ export function taskEvidence(
     amend,
     record,
     missing,
-    github,
+    github:
+      github ??
+      (inferred.pull || inferred.workflow || inferred.tag
+        ? { pullNumber: inferred.pull, workflow: inferred.workflow, branch: inferred.branch, tag: inferred.tag }
+        : undefined),
     checkWrite: remote?.checkWrite,
     note: conditions ? verificationNote(conditions, remote?.note) : '',
   }
 }
 
-export function taskTargets(brief: string, evidence: TaskEvidence | undefined) {
-  if (evidence?.github) return evidence
-  const { github } = expectedOutputs(brief)
-  return github ? { ...evidence, github } : evidence
+export function taskTargets(brief: string, evidence: TaskEvidence | undefined, request?: string) {
+  const text = request && request !== brief ? brief + '\n' + request : brief
+  const { github, branch, pull, workflow, tag } = expectedOutputs(text, evidence?.github)
+  if (github) return { ...evidence, github }
+  if (text !== brief && (pull || workflow || tag)) {
+    const saved = expectedOutputs(brief)
+    if (branch !== saved.branch || pull !== saved.pull || workflow !== saved.workflow || tag !== saved.tag)
+      rejectTargets()
+  }
+  return evidence
 }
 
 function operationKey(name: string, input: unknown, workspace: Workspace) {
@@ -133,15 +148,20 @@ function isSuccess(name: string, output: unknown) {
   )
 }
 
-function expectedOutputs(brief: string) {
+function rejectTargets(): never {
+  throw new Error(strings().harness.tasks.ambiguousTarget)
+}
+
+function uniqueTarget<T extends string | number>(left?: T, right?: T) {
+  if (left !== undefined && right !== undefined && left !== right) rejectTargets()
+  return left ?? right
+}
+
+function expectedOutputs(brief: string, declared?: TaskEvidence['github']) {
   const files: string[] = []
   const commands = new Set<string>()
-  let pull: number | undefined
-  let workflow: string | undefined
-  let tag: string | undefined
-  let repository: string | undefined
-  let branch: string | undefined
-  for (const line of brief.split(/[。！；;\n]|(?<=[?？])/u)) {
+  let { pullNumber: pull, workflow, tag, repository, branch } = declared ?? {}
+  for (const line of brief.split(/[。！；;\n]|\.\s+(?=(?:in|merge|trigger|publish)\s)|(?<=[?？])/iu)) {
     const action = line.trim().replace(/^(?:请帮我|请|帮我|please\s+)\s*/iu, '')
     if (
       /[?？]$|需要哪些|会发生什么|只要分析|不(?:要|实际)?执行|(?:仅|只)(?:做)?(?:分析|解释)|\b(?:do not execute|only as an example)\b/iu.test(
@@ -155,27 +175,42 @@ function expectedOutputs(brief: string) {
       action,
     )
     if (command) commands.add((command[1] ?? command[2]).trim())
-    const location =
+    const prefix =
       /^(?:在\s*|in\s+|仓库[：:\s]+|repository:\s*)(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)[，,:：\s]+/iu.exec(
         action,
       )
-    const request = location ? action.slice(location[0].length) : action
+    const location = prefix && !action.slice(prefix[0].length).trimStart().startsWith('分支') ? prefix : undefined
+    const request = location ? action.slice(location[0].length).replace(/^的\s*/u, '在 ') : action
     const merge = /^(?:合并|merge)\s*(?:PR\s*)?(?:([\w.-]+\/[\w.-]+)\s*)?#(\d+)/iu.exec(request)
-    if (merge) pull = Number(merge[2])
+    if (merge) {
+      pull = uniqueTarget(pull, Number(merge[2]))
+      if (/#\d+/u.test(request.slice(merge[0].length))) rejectTargets()
+    }
     const next = merge ? request.slice(merge[0].length).replace(/^[\s，,]*(?:并|后|and)\s*/iu, '') : request
-    const dispatch = /^(?:在\s*([\w/.-]+)\s*(?:分支)?\s*)?(?:触发|trigger)\s*[\x60"']?([\w.-]+\.ya?ml)\b/iu.exec(next)
+    const dispatch =
+      /^(?:在\s*([\w/.-]+)\s*(?:分支)?\s*)?(?:触发|trigger)\s*[\x60"']?([\w.-]+\.ya?ml)\b(?:\s+on\s+(?:branch\s+)?([\w/.-]+))?/iu.exec(
+        next,
+      )
     if (dispatch) {
-      branch = dispatch[1]
-      workflow = dispatch[2]
+      if (dispatch[1]?.includes('/') && !dispatch[0].includes('分支')) rejectTargets()
+      branch = uniqueTarget(branch, uniqueTarget(dispatch[1], dispatch[3]?.replace(/\.$/u, '')))
+      workflow = uniqueTarget(workflow, dispatch[2])
+      if (/\.ya?ml\b/iu.test(next.slice(dispatch[0].length))) rejectTargets()
     }
     const release = /^(?:发布|publish)\s*(?:GitHub\s+)?Release\s+([\w.+-]+)/iu.exec(request)
-    if (release) tag = release[1]
-    if (merge || dispatch || release) repository = location?.[1] ?? merge?.[1] ?? repository
+    if (release) tag = uniqueTarget(tag, release[1])
+    if (merge || dispatch || release) {
+      for (const name of [location?.[1], merge?.[1]]) {
+        uniqueTarget(repository?.toLowerCase(), name?.toLowerCase())
+        repository ??= name
+      }
+    }
   }
   const github = repository
-    ? TaskEvidence.shape.github.safeParse({ repository, pullNumber: pull, workflow, branch, tag }).data
+    ? (TaskEvidence.shape.github.safeParse({ ...declared, repository, pullNumber: pull, workflow, branch, tag }).data ??
+      rejectTargets())
     : undefined
-  return { files, commands, pull, workflow, tag, repository, github }
+  return { files, commands, pull, workflow, tag, branch, github }
 }
 
 function withdrawsFiles(action: string) {

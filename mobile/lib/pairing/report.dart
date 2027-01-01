@@ -115,6 +115,9 @@ Future<void> report(
   String? origin,
 }) async {
   final strings = Strings.of(context);
+  if (!link.can('history')) {
+    return notice(context, strings.reportHistoryRequired);
+  }
   final grant = link.session?.grant;
   final generation = link.generation;
   final target = link.session?.recipient;
@@ -123,19 +126,38 @@ Future<void> report(
       link.session?.grant == grant &&
       link.session?.recipient == target &&
       canReport(link) &&
+      link.can('history') &&
       link.names.containsKey(bot.id);
   try {
     final core = (await link.inspect(bot.id, 'core')).items;
-    final files = link.can('materials')
-        ? (await link.inspect(
-            bot.id,
-            'materials',
-          )).items.where((row) => row.kind == 'file').toList()
-        : <PanelItem>[];
     if (!context.mounted || !valid()) return;
     final flows = core.where((row) => row.kind == 'flow').toList();
     PanelItem? flow = flows.where((row) => row.id == selected?.id).firstOrNull;
-    final chosen = files.where((row) => row.id == selected?.id).toSet();
+    final files = <String, PanelItem>{
+      if (selected != null && selected.kind == 'file' && link.can('materials'))
+        selected.id: selected,
+    };
+    final chosen = files.keys.toSet();
+    int? next = 0;
+    Future<void> loadFiles(BuildContext context, StateSetter update) async {
+      try {
+        final result = await link.inspect(
+          bot.id,
+          'materials',
+          before: next == 0 ? null : next,
+        );
+        if (!context.mounted || !valid() || !link.can('materials')) return;
+        update(() {
+          for (final row in result.items) {
+            if (row.kind == 'file') files[row.id] = row;
+          }
+          next = result.next;
+        });
+      } on Exception {
+        if (context.mounted) await notice(context, strings.remoteFailure);
+      }
+    }
+
     if (selected != null && flow == null && chosen.isEmpty) {
       throw Problem.invalid;
     }
@@ -229,23 +251,41 @@ Future<void> report(
                             open: () =>
                                 update(() => flow = flow == row ? null : row),
                           ),
-                        Text(strings.materials, style: Font.name),
-                        for (final row in files)
-                          RowEntry(
-                            row.title,
-                            trailing: Icon(
-                              chosen.contains(row)
-                                  ? CupertinoIcons.checkmark_circle_fill
-                                  : CupertinoIcons.circle,
+                        if (link.can('materials')) ...[
+                          Text(strings.materials, style: Font.name),
+                          for (final row in files.values)
+                            RowEntry(
+                              row.title,
+                              trailing: Icon(
+                                chosen.contains(row.id)
+                                    ? CupertinoIcons.checkmark_circle_fill
+                                    : CupertinoIcons.circle,
+                              ),
+                              open: () => update(() {
+                                if (!chosen.remove(row.id) &&
+                                    chosen.length < 4) {
+                                  chosen.add(row.id);
+                                }
+                              }),
                             ),
-                            open: () => update(() {
-                              if (!chosen.remove(row) && chosen.length < 4) {
-                                chosen.add(row);
-                              }
-                            }),
-                          ),
+                          if (next != null)
+                            CupertinoButton(
+                              onPressed: link.acting
+                                  ? null
+                                  : () => loadFiles(context, update),
+                              child: Text(
+                                next == 0
+                                    ? strings.pickFile
+                                    : strings.loadEarlier,
+                              ),
+                            )
+                          else if (files.isEmpty)
+                            Text(strings.noItems, style: Font.preview),
+                        ],
                         CupertinoButton.filled(
-                          onPressed: () => Navigator.pop(context, true),
+                          onPressed: link.acting
+                              ? null
+                              : () => Navigator.pop(context, true),
                           child: Text(strings.handoffSend),
                         ),
                       ],
@@ -266,7 +306,7 @@ Future<void> report(
       'work': {
         if (destination != null && query.trim().isNotEmpty)
           'search': {'query': query.trim(), 'destination': destination!.id},
-        'files': chosen.map((row) => row.id).toList(),
+        'files': chosen.toList(),
         'flow': ?flow?.id,
       },
     };

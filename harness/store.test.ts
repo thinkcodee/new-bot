@@ -720,3 +720,29 @@ it('deletes a bot with its chat, task, usage and place in the recycle bin', () =
   expect(store.usageRuns(0)).toEqual([])
   expect(store.sidebar()?.dismissed).toEqual([])
 })
+
+it('migrates earlier user counts once and keeps them consistent across reopen and bot removal', () => {
+  const store = createStore(file)
+  store.syncRoster([
+    { id: 'chief', name: 'Chief' },
+    { id: 'old', name: 'Old' },
+  ])
+  for (let index = 0; index < 300; index++) store.append('old', { kind: 'user', text: 'legacy' })
+  store.deleteMessages('old', [4, 65, 129])
+  store.close()
+  raw('drop table trust_blocks')
+  raw('pragma user_version = 18')
+  const upgraded = createStore(file)
+  expect(upgraded.historyPage('old').prior?.tally.messages).toBe(233)
+  upgraded.close()
+  const reopened = createStore(file)
+  expect(reopened.trust('old').messages).toBe(297)
+  reopened.deleteBot('old')
+  reopened.syncRoster([
+    { id: 'chief', name: 'Chief' },
+    { id: 'old', name: 'Old' },
+  ])
+  for (let index = 0; index < 130; index++) reopened.append('old', { kind: 'bot', text: 'hi' })
+  expect(reopened.trust('old').messages).toBe(0)
+  reopened.close()
+})

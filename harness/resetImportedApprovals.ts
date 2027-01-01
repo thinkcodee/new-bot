@@ -3,6 +3,7 @@ import { Entry } from '../shared/bridge'
 import { askOf } from '../shared/decisions'
 import { checkVersion } from './migrations'
 import { parseRows } from './parseRows'
+import { trustBlocks } from './trustBlocks'
 
 const TASK_OFFER_DATABASE_VERSION = 18
 
@@ -45,6 +46,9 @@ function expireTaskOffers(db: DatabaseSync, at: number) {
       open.set(`${botId}/${entry.seq}`, { botId, ask: entry.seq, offer: ask.question.task.offer })
   }
 
+  const levels = db.prepare("select 1 from sqlite_schema where type = 'table' and name = 'trust_blocks'").get()
+    ? trustBlocks(db)
+    : undefined
   const next = db.prepare('select coalesce(max(seq), 0) + 1 as seq from entries where transcript_id = ?')
   const insert = db.prepare('insert into entries (transcript_id, seq, data) values (?, ?, ?)')
   for (const { botId, ask, offer } of open.values()) {
@@ -52,5 +56,6 @@ function expireTaskOffers(db: DatabaseSync, at: number) {
     const taskDecision = { offer, isAccepted: false, isExpired: true as const }
     const entry: Entry = { kind: 'ask-ignored', ask, seq, at, isAutomatic: true, taskDecision }
     insert.run(botId, seq, JSON.stringify(entry))
+    levels?.appended(botId, seq)
   }
 }

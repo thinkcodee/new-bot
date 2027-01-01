@@ -116,6 +116,8 @@ export const harness: Strings['harness'] = {
   },
   tasks: {
     reviewRequest: 'Create a task using your exact request?',
+    ambiguousTarget:
+      'GitHub targets conflict or span multiple actions. Nothing ran. Check the repository, branch and action, and use separate tasks for different targets.',
     approvalStale: 'This request expired or the chat changed. Review the latest request before confirming.',
     approve: 'Approve and run',
     decline: 'Decline',
@@ -138,6 +140,8 @@ export const harness: Strings['harness'] = {
     started: (name) => `Handed to ${name}`,
     action: (name, action) => `${name}: ${action}`,
   },
+  weeklyUnavailable: (title) =>
+    `“${title}” could not start. Check the original phone permissions, main model and trial report.`,
   routineNotFound: (id) => `No routine with the id ${id}`,
   library: {
     outside: (path) => `The path is outside the library: ${path}`,

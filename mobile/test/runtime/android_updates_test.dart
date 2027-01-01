@@ -3,7 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show AppLifecycleState, CupertinoAlertDialog, CupertinoSwitch;
+    show
+        AppLifecycleState,
+        CupertinoAlertDialog,
+        CupertinoSwitch,
+        Navigator,
+        CupertinoPageRoute,
+        Text;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -265,6 +271,37 @@ void main() {
     await tester.tap(find.text(store.language == 'zh' ? '更新记录' : 'What’s new'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'A successful form result cannot authorize an automatic download',
+    (tester) async {
+      final local = await home(tester, TargetPlatform.android);
+      final navigator = Navigator.of(tester.element(find.text('Settings')));
+      final saved = navigator.push(
+        CupertinoPageRoute<bool>(builder: (_) => const Text('Account form')),
+      );
+      await tester.pumpAndSettle();
+      await local.updates?.resume();
+      await tester.pumpAndSettle();
+      navigator.pop(true);
+      await tester.pumpAndSettle();
+      expect(openings, isEmpty);
+      expect(find.text('Account form'), findsNothing);
+      expect(await saved, isTrue);
+      expect(find.text('Update now'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'An unrelated true navigation result never authorizes installation',
+    (tester) async {
+      final local = await home(tester, TargetPlatform.android);
+      await local.updates?.resume();
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.text('Update now'))).pop(true);
+      await tester.pumpAndSettle();
+      expect(openings, isEmpty);
+    },
+  );
 
   testWidgets('iOS keeps local release notes with no Android checks', (
     tester,

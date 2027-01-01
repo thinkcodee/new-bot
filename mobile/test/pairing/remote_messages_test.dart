@@ -485,4 +485,61 @@ void main() {
     expect(find.text('Progress', findRichText: true), findsWidgets);
     expect(find.text('Ready', findRichText: true), findsWidgets);
   });
+  testWidgets(
+    'The previous message remains recoverable after a rejected send while composing the next one',
+    (tester) async {
+      await open(tester, snapshot(0, []));
+      await send(tester);
+      await tester.enterText(find.byType(EditableText), 'next');
+      transport.accepted.completeError(Problem.denied);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Unconfirmed.'), findsOneWidget);
+      final thread = link.computer!.thread(Bot.chief);
+      expect(thread.draft, 'next');
+      expect(find.text('你好'), findsOneWidget);
+      expect(find.text('Delivery unconfirmed'), findsOneWidget);
+      final first = transport.actions.first['operation'];
+      transport.accepted = Completer<Frame>();
+      await tester.tap(find.bySemanticsLabel('Send'));
+      await tester.pumpAndSettle();
+      transport.accepted.complete(Accepted('second'));
+      await tester.pumpAndSettle();
+      transport.accepted = Completer<Frame>();
+      link.pause();
+      link.resume();
+      transport.feeds.last.add(snapshot(0, []));
+      await tester.pumpAndSettle();
+      expect(find.text('你好'), findsOneWidget);
+      await send(tester);
+      final retry = transport.actions.last['operation'];
+      transport.accepted.complete(Accepted('third'));
+      await tester.pumpAndSettle();
+      expect(retry, first);
+      expect(find.text('Delivery unconfirmed'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Discarding a lost receipt requires confirmation and preserves the newer draft',
+    (tester) async {
+      await open(tester, snapshot(0, []));
+      await send(tester);
+      await tester.enterText(find.byType(EditableText), 'next');
+      transport.accepted.completeError(Problem.offline);
+      await tester.pumpAndSettle();
+      final remove = find.text('Delete local receipt');
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('你好'), findsOneWidget);
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(remove.last);
+      await tester.pumpAndSettle();
+      expect(find.text('你好'), findsNothing);
+      expect(find.text('next'), findsOneWidget);
+      expect(transport.actions, hasLength(1));
+    },
+  );
 }

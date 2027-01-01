@@ -20,6 +20,7 @@ export const TaskOffer = z.object({
   brief: z.string().trim().min(1).max(4000),
   botId: z.string().trim().min(1),
   sourceSeq: z.number().int().positive(),
+  preflightId: z.string().min(1).optional(),
   offer: z.string().min(1),
   flowId: z.string().min(1).optional(),
   flowUpdatedAt: z.number().optional(),

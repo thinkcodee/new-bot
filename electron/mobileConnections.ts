@@ -201,6 +201,31 @@ function sessionProtocol(versions: number[], permissions: Permissions) {
   return 2
 }
 
+export function canRepeatReport(phones: MobileGrant[], grant: string, botId: string, recipient?: string) {
+  if (!recipient) return false
+  return phones.some((phone) => {
+    const access = phone.id === grant ? phone : phone.remote
+    return Boolean(
+      access?.id === grant &&
+        (!('isEnabled' in access) || access.isEnabled) &&
+        access.botIds.includes(botId) &&
+        access.recipient === recipient &&
+        hasWeeklyPermissions(access.permissions ?? []),
+    )
+  })
+}
+
+function hasWeeklyPermissions(permissions: Permissions) {
+  return (
+    permissions.includes('read') &&
+    permissions.includes('routines') &&
+    permissions.includes('core') &&
+    permissions.includes('materials') &&
+    permissions.includes('reports') &&
+    permissions.includes('handoff')
+  )
+}
+
 function allows(permissions: Permissions, action: MobileAction) {
   if ('desktop' in action && action.desktop && !permissions.includes('execute')) return false
   switch (action.kind) {
@@ -216,13 +241,7 @@ function allows(permissions: Permissions, action: MobileAction) {
     case 'amend':
       return permissions.includes('amend')
     case 'weekly':
-      return (
-        permissions.includes('routines') &&
-        permissions.includes('core') &&
-        permissions.includes('materials') &&
-        permissions.includes('reports') &&
-        permissions.includes('handoff')
-      )
+      return hasWeeklyPermissions(permissions)
     case 'toggle':
       return permissions.includes('routines')
     case 'handoff':

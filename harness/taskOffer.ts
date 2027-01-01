@@ -11,7 +11,7 @@ import type { Store } from './store'
 import type { TaskRunner } from './tasks'
 import type { Task } from './types'
 
-type Action = Omit<TaskOffer, 'sourceSeq' | 'offer' | 'flowUpdatedAt'>
+type Action = Omit<TaskOffer, 'sourceSeq' | 'offer' | 'flowUpdatedAt' | 'preflightId'>
 
 export function taskOffer(store: Store, botId: string, inputs: Entry[], action: Action): TaskOffer {
   checkTaskTarget(store, botId, action.botId, action.flowId)
@@ -19,10 +19,15 @@ export function taskOffer(store: Store, botId: string, inputs: Entry[], action: 
   if (inputs.length !== 1 || !isTrusted(store, botId, source) || store.wasDeleted(botId, source.seq))
     throw new Error('需要单条有效的用户请求或本聊天的任务结果才能请求执行授权。请先澄清。')
   const flow = store.get().bots[botId].flows.find((item) => item.id === action.flowId)
+  const preflight = source.kind === 'task-result' ? store.task(source.taskId) : store.pendingPreflight(botId)
+  const isFollowUp =
+    preflight?.isFollowUpApprovalRequired &&
+    (source.kind === 'task-result' || (source.kind === 'user' && !isIndependentRequest([source], botId, action)))
   return {
     ...action,
-    evidence: taskTargets(action.brief, action.evidence),
+    evidence: taskTargets(action.brief, action.evidence, source.kind === 'user' ? source.text : undefined),
     sourceSeq: source.seq,
+    ...(isFollowUp && { preflightId: preflight.id }),
     offer: newId('offer'),
     flowUpdatedAt: flow?.updatedAt,
   }
@@ -55,7 +60,7 @@ export function taskApproval(
   const offers = initial.flatMap(({ ask }) => (ask.kind === 'question' && ask.question.task ? [ask.question.task] : []))
   if (offers.some(({ title, brief }) => title === action.title || brief === action.brief)) return 'before'
   if ((hasProtectedResult || offers.length) && !isIndependentRequest(users, botId, action)) return 'before'
-  if (steps.includes('after')) return 'after'
+  return users[steps.indexOf('after')]?.seq
 }
 
 function isIndependentRequest(
@@ -187,6 +192,11 @@ export function createTaskOffers(
         ...(state === 'duplicate' && { isDuplicate: true as const }),
       }
       saved.push(store.append(botId, { kind: 'ask-ignored', ask: seq, isAutomatic: true, taskDecision }))
+      if (!isExpired && action.preflightId) {
+        const preflight = store.task(action.preflightId)
+        if (preflight?.requestedBy === botId && preflight.isFollowUpApprovalRequired && preflight.endedAt !== undefined)
+          store.saveTask({ ...preflight, isFollowUpApprovalRequired: undefined })
+      }
       if (task) {
         const output = { taskId: task.id, status: task.status }
         saved.push(store.append(botId, { kind: 'tool', name: 'start_task', input, output }))
@@ -232,6 +242,11 @@ function isUnchanged(store: Store, botId: string, seq: number, action: TaskOffer
   if (!roster.includes(botId) || !roster.includes(action.botId) || action.sourceSeq >= seq) return false
   const [source] = store.range(botId, action.sourceSeq, action.sourceSeq)
   if (!isTrusted(store, botId, source)) return false
+  if (action.preflightId) {
+    const preflight = store.task(action.preflightId)
+    if (!preflight || preflight.requestedBy !== botId || preflight.endedAt === undefined) return false
+    if (preflight.preflightSeq && store.wasDeleted(botId, preflight.preflightSeq)) return false
+  }
   if (!action.flowId) return action.flowUpdatedAt === undefined
   const flow = bots[botId].flows.find((item) => item.id === action.flowId)
   return action.botId === botId && flow !== undefined && flow.updatedAt === action.flowUpdatedAt

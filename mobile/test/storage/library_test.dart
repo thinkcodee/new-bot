@@ -1,7 +1,38 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:new_bot_mobile/storage/phone_store.dart';
 
 void main() {
+  for (final (count, size) in [(1001, 1), (6, 450000)]) {
+    test(
+      'All $count materials fit in importable files and retain their order',
+      () {
+        final store = PhoneStore.open(':memory:');
+        addTearDown(store.close);
+        for (var index = 0; index < count; index++) {
+          store.keep(
+            'chief',
+            '${'中' * size}$index',
+            kind: index.isEven ? 'note' : 'flow',
+          );
+        }
+        final parts = store.exportNotes('chief').toList();
+        expect(parts, hasLength(2));
+        for (final part in parts) {
+          expect(utf8.encode(part).length, lessThanOrEqualTo(8000000));
+          store.restoreNotes('secretary', store.previewNotes(part));
+        }
+        final copies = store.notes('secretary').reversed.toList();
+        expect(copies, hasLength(count));
+        for (final (index, note) in copies.indexed) {
+          expect(note.body.endsWith('$index'), isTrue);
+          expect(note.kind, index.isEven ? 'note' : 'flow');
+        }
+      },
+    );
+  }
+
   test('Local material survives without a model, is searchable and scoped', () {
     final store = PhoneStore.open(':memory:');
     addTearDown(store.close);
@@ -12,7 +43,7 @@ void main() {
     store.keep('secretary', 'two private');
     expect(store.notes('chief', query: 'two').single.body, 'two');
     expect(store.bots.first.draft, 'keep');
-    final copy = store.exportNotes('chief');
+    final copy = store.exportNotes('chief').single;
     expect(copy, isNot(contains('private')));
     expect(copy, isNot(contains('keep')));
     store.restoreNotes('secretary', store.previewNotes(copy));

@@ -10,6 +10,7 @@ const Ref = z.string().min(1).max(100)
 export const extraPermissions = ['history', 'core', 'materials', 'amend', 'routines', 'reports', 'web', 'team'] as const
 export const isExtra = (name: string) => extraPermissions.some((item) => item === name)
 const DocumentId = z.string().min(1).max(256)
+export const MAX_MOBILE_PAGE_ITEMS = 200
 export const MobilePage = z.strictObject({
   kind: z.literal('page'),
   next: Sequence.nullable(),
@@ -22,7 +23,7 @@ export const MobilePage = z.strictObject({
         body: z.string().max(120000),
       }),
     )
-    .max(200),
+    .max(MAX_MOBILE_PAGE_ITEMS),
 })
 export type MobilePage = z.infer<typeof MobilePage>
 export const Permissions = z

@@ -40,7 +40,7 @@ class _AndroidUpdatePromptState extends State<AndroidUpdatePrompt> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.updates,
     builder: (context, _) {
-      if (widget.updates.hasUpdate) {
+      if (ModalRoute.isCurrentOf(context) == true && widget.updates.hasUpdate) {
         WidgetsBinding.instance.addPostFrameCallback((_) => showPending());
       }
       return widget.child;
@@ -50,6 +50,7 @@ class _AndroidUpdatePromptState extends State<AndroidUpdatePrompt> {
   Future<void> showPending() async {
     if (!mounted ||
         showing ||
+        ModalRoute.of(context)?.isCurrent != true ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       return;
     }
@@ -57,7 +58,7 @@ class _AndroidUpdatePromptState extends State<AndroidUpdatePrompt> {
     if (release == null) return;
     showing = true;
     try {
-      final install = await showCupertinoDialog<bool>(
+      final choice = await showCupertinoDialog<Object>(
         context: context,
         builder: (context) {
           final s = Strings.of(context);
@@ -73,7 +74,7 @@ class _AndroidUpdatePromptState extends State<AndroidUpdatePrompt> {
               ),
               CupertinoDialogAction(
                 isDefaultAction: true,
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: () => Navigator.pop(context, release),
                 child: Text(s.updateNow),
               ),
             ],
@@ -81,9 +82,9 @@ class _AndroidUpdatePromptState extends State<AndroidUpdatePrompt> {
         },
       );
       if (!mounted || widget.updates.result != release) return;
-      if (install == true) {
+      if (choice == release) {
         await installAndroidUpdate(context, release);
-      } else {
+      } else if (choice == false) {
         savePreference(context, () => widget.updates.defer(release));
       }
     } finally {

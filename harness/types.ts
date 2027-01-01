@@ -68,6 +68,7 @@ export type HarnessState = z.infer<typeof HarnessState>
 export const Task = z.object({
   approvalSeq: z.number().int().positive().optional(),
   isFollowUpApprovalRequired: z.literal(true).optional(),
+  preflightSeq: z.number().int().positive().optional(),
   evidence: TaskEvidence.optional(),
   mobileGrant: z.uuid().optional(),
   mobileReport: ReportWork.optional(),
@@ -111,6 +112,7 @@ export type NewTask = Pick<
   | 'model'
   | 'evidence'
   | 'isFollowUpApprovalRequired'
+  | 'preflightSeq'
 > & {
   brief: string
 }

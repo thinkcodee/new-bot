@@ -9,6 +9,7 @@ import 'package:new_bot_mobile/chat/panel.dart';
 import 'package:new_bot_mobile/chat/reading.dart';
 import 'package:new_bot_mobile/pairing/workspace.dart';
 import 'package:new_bot_mobile/pairing/report.dart';
+import 'package:new_bot_mobile/pairing/unconfirmed_message.dart';
 import 'package:new_bot_mobile/generated/strings.dart';
 import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/connect_page.dart';
@@ -191,6 +192,16 @@ class _RemoteChatState extends State<RemoteChat> {
                               vertical: 8,
                             ),
                             children: [
+                              for (final item in link.unconfirmed(id))
+                                UnconfirmedMessage(
+                                  text: item.text,
+                                  link: link,
+                                  valid: current,
+                                  discard: () => link.discardMessage(
+                                    item.key,
+                                    item.operation,
+                                  ),
+                                ),
                               for (final item
                                   in link.outgoing(id).toList().reversed)
                                 Column(

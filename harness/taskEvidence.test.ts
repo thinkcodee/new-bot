@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { TaskEvidence } from '../shared/taskEvidence'
-import { taskEvidence } from './taskEvidence'
+import { taskEvidence, taskTargets } from './taskEvidence'
 import { createWorkspace, type Workspace } from './workspace'
 
 let workspace: Workspace
@@ -255,4 +255,55 @@ it('verifies an explicit tool result and rejects unrelated tools, errors and fai
   expect(evidence.missing()).toBe('browser__click')
   evidence.record('browser__click', {}, { ok: true })
   expect(evidence.missing()).toBeUndefined()
+})
+
+it.each([
+  '在 org/a 合并 PR #11。在 org/b 触发 release.yml。',
+  '在 org/a 合并 PR #11，并在 org/b 触发 release.yml。',
+  'In org/a merge PR #11. In org/b trigger release.yml.',
+  '在 org/project 合并 PR #11。在 org/project 合并 PR #12。',
+  '在 org/project 合并 PR #11 和 PR #12。',
+  '在 org/project 触发 test.yml。在 org/project 触发 release.yml。',
+])('requires a split before dispatching ambiguous GitHub targets in %s', (brief) => {
+  expect(() => taskTargets(brief, undefined)).toThrow()
+})
+
+it('refuses a declared branch that disagrees with the requested workflow before dispatch', () => {
+  const github = { repository: 'org/project', workflow: 'release.yml', branch: 'staging' }
+  expect(() => taskTargets('在 main 分支触发 release.yml', { github })).toThrow()
+})
+
+it('does not let the model omit the original user branch from the brief or evidence', () => {
+  const github = { repository: 'org/project', workflow: 'release.yml' }
+  expect(taskTargets('触发 release.yml', { github }, '在 org/project 的 main 分支触发 release.yml')).toMatchObject({
+    github: { ...github, branch: 'main' },
+  })
+})
+
+it('does not count an unrelated read as support for a first-person claim of external action', () => {
+  const check = taskEvidence({ ...task, evidence: undefined }, '只读核对 PR #1697 的状态', workspace)
+  check.record('read_file', { path: 'result.txt' }, '检查完成')
+  expect(check.missing('我已合并 PR #1697。')).toBeDefined()
+})
+
+it('keeps a slash in a branch name distinct from the repository', () => {
+  const github = { repository: 'org/project', workflow: 'release.yml' }
+  expect(taskTargets('在 feature/next 分支触发 release.yml', { github })).toMatchObject({
+    github: { ...github, branch: 'feature/next' },
+  })
+})
+
+it('keeps a period inside a requested command when splitting GitHub action sentences', () => {
+  const check = taskEvidence({ ...task, evidence: undefined }, '执行命令 git diff . --stat', workspace)
+  check.record('run_command', { command: 'git diff . --stat' }, 'summary')
+  expect(check.missing()).toBeUndefined()
+})
+
+it('rejects losing the only branch instruction when both the brief and evidence omit a repository', () => {
+  expect(() => taskTargets('触发 release.yml', undefined, '在 main 分支触发 release.yml')).toThrow()
+})
+
+it('checks the branch before a workflow command even when the repository is unspecified', () => {
+  const check = taskEvidence({ ...task, evidence: undefined }, '在 main 分支触发 release.yml', workspace)
+  expect(check.github).toMatchObject({ branch: 'main', workflow: 'release.yml' })
 })

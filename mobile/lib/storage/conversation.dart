@@ -3,22 +3,30 @@ part of 'phone_store.dart';
 typedef MatchRow = ({String bot, int seq, String text});
 
 extension Conversation on PhoneStore {
-  Iterable<({String delivery, String key, String request})> pendingMessages(
-    String identity,
-    String id,
-    String key,
-  ) sync* {
+  Iterable<({String delivery, String key, String request, String operation})>
+  pendingMessages(String identity, String id, String key) sync* {
     final rows = _database.select(
-      'SELECT identity,bot,request FROM remote WHERE identity IN (?,?) AND bot IN (?,?) AND request IS NOT NULL',
-      [identity, '$identity/queued', id, key],
+      '''
+      SELECT identity,bot,request,operation FROM remote
+      WHERE identity IN (?,?) AND request IS NOT NULL
+        AND (bot IN (?,?) OR bot=? || '/' || operation)
+      ORDER BY rowid DESC
+      ''',
+      [identity, '$identity/queued', id, key, id],
     );
     for (final row in rows) {
       if (row case {
         'identity': String delivery,
         'bot': String bot,
         'request': String request,
+        'operation': String operation,
       }) {
-        yield (delivery: delivery, key: bot, request: request);
+        yield (
+          delivery: delivery,
+          key: bot,
+          request: request,
+          operation: operation,
+        );
       }
     }
   }

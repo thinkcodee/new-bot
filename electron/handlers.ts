@@ -1,3 +1,4 @@
+import { canRepeatReport } from './mobileConnections'
 import { mobileIdentity } from './mobileIdentity'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -140,19 +141,7 @@ export function createHandlers({ home, dataDir, previousLibrary, store, emit, wi
     canRepeat: (grant, botId) => {
       if (process.platform !== 'darwin') return false
       try {
-        const phone = mobileIdentity(home)
-          .phones()
-          .find((item) => item.id === grant)
-        return Boolean(
-          phone?.botIds.includes(botId) &&
-            phone.recipient &&
-            phone.recipient === mobileRecipient()?.id &&
-            phone.permissions?.includes('routines') &&
-            phone.permissions.includes('reports') &&
-            phone.permissions.includes('materials') &&
-            phone.permissions.includes('handoff') &&
-            phone.permissions.includes('core'),
-        )
+        return canRepeatReport(mobileIdentity(home).phones(), grant, botId, mobileRecipient()?.id)
       } catch {
         return false
       }

@@ -2,8 +2,16 @@ import type { DatabaseSync } from 'node:sqlite'
 import { Entry } from '../shared/bridge'
 import { TaskEvidence } from '../shared/taskEvidence'
 import { parseRows } from './parseRows'
+import { Task } from './types'
 
 export function taskOfferStore(db: DatabaseSync) {
+  const preflight = db.prepare(
+    `select data from tasks indexed by pending_preflights
+     where requested_by = ? and json_valid(data) and json_extract(data, '$.isFollowUpApprovalRequired') = 1
+       and not exists (select 1 from deleted where transcript_id = tasks.requested_by
+         and seq = json_extract(tasks.data, '$.preflightSeq'))
+     order by created_at desc limit 1`,
+  )
   const results = db.prepare(
     `select json_extract(data, '$.evidence.github') as data from tasks indexed by github_task_results
      where unfinished = 0 and json_valid(data) and json_extract(data, '$.evidence.github.repository') is not null
@@ -21,6 +29,7 @@ export function taskOfferStore(db: DatabaseSync) {
        and case when json_valid(data) then json_extract(data, '$.kind') = 'user' end limit 1`,
   )
   return {
+    pendingPreflight: (botId: string) => parseRows(Task, preflight.all(botId)).at(0),
     githubTaskResults: (repository: string, since: number) =>
       parseRows(TaskEvidence.shape.github.unwrap(), results.all(repository, since)),
     taskDecision(botId: string, seq: number) {

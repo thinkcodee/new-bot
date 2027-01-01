@@ -208,6 +208,7 @@ export function createStore(file: string) {
   function append(transcriptId: string, input: EntryInput): Entry {
     const entry: Entry = { ...input, seq: Number(nextSeq.get(transcriptId)?.seq), at: Date.now() }
     insertEntry.run(transcriptId, entry.seq, JSON.stringify(entry))
+    chats.appended(transcriptId, entry.seq)
     if (input.kind === 'task-result') delivered.run(input.taskId)
     return entry
   }
@@ -225,6 +226,7 @@ export function createStore(file: string) {
     const through = state.bots[transcriptId]?.summarizedUpTo ?? 0
     transaction(() => {
       insertDeleted.run(transcriptId, JSON.stringify(seqs))
+      chats.deleted(transcriptId, seqs)
       if (seqs.some((seq) => seq <= through)) updateBot(transcriptId, emptySummary)
     })
   }
@@ -283,7 +285,6 @@ export function createStore(file: string) {
     dutyVersion,
     task,
     decisionEntries,
-    transcriptRevision,
   })
 
   return {
@@ -333,8 +334,8 @@ export function createStore(file: string) {
       hide(transcriptId, seqs)
     },
     append(transcriptId: string, input: EntryInput) {
-      if (input.kind === 'task-result') return transaction(() => append(transcriptId, input))
-      return append(transcriptId, input)
+      if (db.isTransaction) return append(transcriptId, input)
+      return transaction(() => append(transcriptId, input))
     },
     queue(botId: string, runId: string, input: UserInput) {
       insertQueued.run(botId, runId, JSON.stringify(input))

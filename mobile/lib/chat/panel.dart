@@ -13,6 +13,7 @@ import 'package:new_bot_mobile/pairing/computer_link.dart';
 import 'package:new_bot_mobile/pairing/workspace.dart';
 import 'package:new_bot_mobile/runtime/model_page.dart';
 import 'package:new_bot_mobile/runtime/phone_runtime.dart';
+import 'package:new_bot_mobile/storage/phone_store.dart' show NoteBackup;
 import 'package:new_bot_mobile/theme.dart';
 import 'package:new_bot_mobile/ui/beijing_time.dart';
 import 'package:new_bot_mobile/ui/dialogs.dart';
@@ -259,7 +260,7 @@ List<Widget> _local(
         ),
       button(
         strings.exportData,
-        () => share(context, local.store.exportNotes(id), backup: true),
+        () => shareNotes(context, local.store.exportNotes(id)),
       ),
       button(
         strings.importData,
