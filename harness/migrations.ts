@@ -125,6 +125,9 @@ const MIGRATIONS = [
      or (json_extract(data, '$.kind') = 'task-result' and json_extract(data, '$.flowId') is not null)
    end);
    create index trust_inputs on entries(transcript_id, seq) where trust_input = 1;`,
+  `create index if not exists github_task_results on tasks(
+     lower(json_extract(data, '$.evidence.github.repository')), json_extract(data, '$.endedAt')
+   ) where unfinished = 0 and json_valid(data) and json_extract(data, '$.evidence.github.repository') is not null;`,
 ]
 
 export function migrate(db: DatabaseSync) {

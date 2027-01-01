@@ -313,6 +313,10 @@ export function useHarness(bridge: AppBridge, options: Options) {
       processOf: (botId, taskId) => threads[botId]?.processes[taskId],
       collaborations: collaborations?.botId === options.activeId ? collaborations.items : undefined,
       answerCollaboration: bridge.answerCollaboration,
+      async answerTaskOffer(botId, seq, offer, isAccepted) {
+        const saved = await bridge.answerTaskOffer(botId, seq, offer, isAccepted)
+        if (saved?.length) dispatch({ kind: 'recovered-task', botId, entries: saved })
+      },
       taskConclusion: bridge.taskConclusion,
       reviewRoutineReports: bridge.reviewRoutineReports,
       mainModel: (threads[options.activeId] ?? EMPTY_THREAD).panel.models.main,

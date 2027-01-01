@@ -22,8 +22,10 @@ import { miniAppTools } from './miniApps'
 import { isUnchangedReport } from './routineReports'
 import { taskSystem } from './prompt'
 import { STOP_TIMEOUT_MS } from './processTree'
+import { taskEvidence } from './taskEvidence'
 import { cliChange, partChange } from './taskProcess'
 import { createTaskRecorder } from './taskRecorder'
+import { checkApprovedTask } from './taskOffer'
 import { type ModelChoices, type ModelObject, type RunModel, runModel } from './runModel'
 import type { Skills } from './skills'
 import { skillTaskTools } from './skillTools'
@@ -32,7 +34,7 @@ import { taskInstruction } from './taskTranscript'
 import { RECENT_TASKS, taskViews } from './taskViews'
 import { clip } from './textWindow'
 import { runTurn } from './turn'
-import type { EntryInput, Task } from './types'
+import type { EntryInput, NewTask, Task } from './types'
 import type { SearchConfig } from './webSearch'
 import { workTools } from './workTools'
 import type { Workspace } from './workspace'
@@ -59,11 +61,10 @@ interface TaskRunnerOptions {
   isOkrOn: () => boolean
 }
 
-type TaskOrigin = FollowUp | { kind: 'handoff'; grant: string; request: Submission }
-
-type NewTask = Pick<Task, 'botId' | 'requestedBy' | 'source' | 'title' | 'flowId' | 'miniAppId' | 'model'> & {
-  brief: string
-}
+type TaskOrigin =
+  | FollowUp
+  | { kind: 'handoff'; grant: string; request: Submission }
+  | { kind: 'approval'; seq: number; record: (task: Task) => void }
 
 /** Runs tasks in the background, a few at a time; each hands its conclusion to the chat that started it. */
 export function createTaskRunner(options: TaskRunnerOptions) {
@@ -98,6 +99,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const model = mobile ? undefined : (fields.model ?? flow?.model ?? bot?.taskModel)
     const task: Task = {
       ...fields,
+      ...(origin?.kind === 'approval' && { approvalSeq: origin.seq }),
       ...(mobile && { mobileGrant: mobile.grant, mobileRecipient: options.recipient?.() }),
       ...(mobile?.request.work && { mobileReport: mobile.request.work }),
       model,
@@ -110,6 +112,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
       store.saveTask(task)
       store.append(task.id, { kind: 'from-bot', from: task.requestedBy, text: brief })
       if (followUp) followUps.claim(followUp, task.id)
+      if (origin?.kind === 'approval') origin.record(task)
     }
     if (mobile) store.mobile.accept(mobile.grant, mobile.request, task.id, save)
     else store.transaction(save)
@@ -203,15 +206,18 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const run = main && runModel(main, task.model, options.models)
     try {
       if (!run) throw new NoKeyError()
-      const { closing, finishReason, hasToolError } = await runTask(task, run, active, deadline).finally(async () => {
+      const outcome = await runTask(task, run, active, deadline).finally(async () => {
         // The SDK can finish an aborted stream before its tools have finished shutting down.
         if (active.processes.size) await Promise.allSettled(active.processes)
       })
       if (signal.aborted) return
+      const { closing, finishReason, hasToolError } = outcome
       const amendments = store.task(task.id)?.amendments
       if (amendments?.some((change) => !change.isDelivered))
         return finish(task.id, 'failed', { text: strings().harness.tasks.notDelivered }, run)
       if (finishReason === 'tool-calls') return finish(task.id, 'failed', { text: outOfSteps(task.id) }, run)
+      if ('unverified' in outcome && outcome.unverified)
+        return finish(task.id, 'failed', { text: strings().harness.tasks.unverified(outcome.unverified) }, run)
       const hasWords = closing !== undefined && /[\p{L}\p{N}]/u.test(closing.text)
       if (!hasWords) return finish(task.id, 'failed', { text: strings().harness.tasks.noConclusion }, run)
       if (task.mobileReport) saveReport(store, workspace, emit, task, closing.text)
@@ -282,7 +288,11 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const followUp = store.collaborations.byTask(task.id)
     if (!store.get().bots[task.requestedBy]) throw new Error(strings().harness.unknownBot(task.requestedBy))
     if (followUp && !collaborationSource(store, followUp)) throw new Error(strings().harness.followUps.sourceMissing)
-    const brief = instruction + (task.flowId ? followUps.flowNote(task.botId) : '')
+    if (task.approvalSeq) checkApprovedTask(store, task, task.approvalSeq, instruction)
+    const evidence = taskEvidence(task, instruction, workspace)
+    const { github, checkWrite } = evidence
+    const checks = { github, checkWrite, isFollowUpApprovalRequired: task.isFollowUpApprovalRequired }
+    const brief = instruction + (task.flowId ? followUps.flowNote(task.botId) : '') + evidence.note
     const from =
       task.source.kind === 'routine'
         ? `例行任务「${task.title}」到点了`
@@ -310,7 +320,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
         active,
         {
           ...mcp.tools,
-          ...workTools({ workspace, searchConfig, limits: current, onStatus, codingAgents }),
+          ...workTools({ workspace, searchConfig, limits: current, onStatus, codingAgents, ...checks }),
           ...codingAgentTools({
             installed: codingAgents,
             run: options.codingAgents.run,
@@ -350,9 +360,15 @@ export function createTaskRunner(options: TaskRunnerOptions) {
       silenceSeconds: current.modelSilenceSeconds,
       abortSignal,
       onPart: (part) => {
-        if (part.type === 'tool-error') hasToolError = true
+        if (part.type === 'tool-result' && !part.providerExecuted && !part.preliminary)
+          evidence.record(part.toolName, part.input, part.output)
+        if (part.type === 'tool-error') {
+          hasToolError = true
+          if (!part.providerExecuted) evidence.record(part.toolName, part.input, undefined)
+        }
         if (part.type === 'steering-message') {
           store.deliverAmendment(task.id, Number(part.id))
+          evidence.amend(store.task(task.id)?.amendments?.[Number(part.id)]?.text)
           publish(task.botId)
         }
         recorder.record(task.id, partChange(part))
@@ -365,7 +381,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
       trace: { title: task.title, inputs: [brief], compaction: null },
       onTrace: (trace) => emit({ kind: 'trace', botId: task.botId, trace }),
     })
-    return { ...turn, hasToolError }
+    return { ...turn, hasToolError, unverified: evidence.missing(turn.closing?.text) }
   }
 
   function finish(taskId: string, status: 'done' | 'failed', conclusion: Conclusion, run: RunModel | null) {

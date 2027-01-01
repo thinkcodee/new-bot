@@ -339,3 +339,25 @@ it('asks for a summary with a link to existing report details unless the user re
   expect(chat).toContain('##')
   expect(taskSystem(state, bot, [], [], [], undefined, undefined, false)).toContain('明细')
 })
+
+it('keeps execution requests out of ordinary question review and directs the bot to await the decision', () => {
+  const task = { offer: 'approve', title: '发布 1.3.4', botId: 'chief', brief: '合并 PR 并触发构建', sourceSeq: 1 }
+  const note = turnNote(
+    [],
+    5,
+    new Date(),
+    [],
+    [
+      {
+        seq: 2,
+        at: Date.now(),
+        ask: { kind: 'question', question: { question: '现在发版吗？', answers: ['是', '否'], task } },
+      },
+    ],
+  )
+  expect(note).not.toContain('待回答的问题')
+  expect(note).toContain('待确认的任务')
+  expect(note).toContain('[2] 发布 1.3.4')
+  expect(note).not.toContain('合并 PR')
+  expect(chatSystem(state, null, bot, [], [], MODELS, false)).toContain('ask_user.task')
+})

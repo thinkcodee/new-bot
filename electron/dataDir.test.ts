@@ -470,6 +470,134 @@ it('uses the published path even if deleting the old database succeeds but remov
   }
 })
 
+function proposeTask(botId: string, offer: string) {
+  return store.append(botId, {
+    kind: 'tool',
+    name: 'ask_user',
+    output: {
+      question: '确认核对吗？',
+      answers: ['同意并执行', '不执行'],
+      task: { offer, botId, sourceSeq: 1, title: '核对', brief: '核对第 1697 号变更。' },
+    },
+  })
+}
+
+it('expires outstanding task requests only in the imported copy, even if already executed after backup', () => {
+  const first = proposeTask('chief', 'a1')
+  store.append('secretary', { kind: 'user', text: '请先问我' })
+  const other = proposeTask('secretary', 'a2')
+  const ordinary = store.append('chief', {
+    kind: 'tool',
+    name: 'ask_user',
+    output: { question: '用哪个版本？', answers: ['一', '二'] },
+  })
+  const backup = exportData(store, dataDir, home, appDir)
+  const accepted = store.append('chief', {
+    kind: 'ask-ignored',
+    ask: first.seq,
+    isAutomatic: true,
+    taskDecision: { offer: 'a1', isAccepted: true, taskId: 't1' },
+  })
+  const restoredAt = new Date()
+  const kept = importData(store, home, dataDir, backup, restoredAt)
+  store = createStore(path.join(dataDir, DATABASE_FILE))
+  expect(store.taskDecision('chief', first.seq)).toMatchObject({
+    kind: 'ask-ignored',
+    ask: first.seq,
+    at: restoredAt.getTime(),
+    isAutomatic: true,
+    taskDecision: { offer: 'a1', isAccepted: false, isExpired: true },
+  })
+  expect(store.taskDecision('secretary', other.seq)?.taskDecision).toEqual({
+    offer: 'a2',
+    isAccepted: false,
+    isExpired: true,
+  })
+  expect(store.decisions('chief')).toMatchObject([{ seq: ordinary.seq }])
+  expect(store.decisionCount('secretary')).toBe(0)
+  expect(store.restorableQuestions('chief')).toEqual([])
+  expect(store.tasksRequestedBy('chief', 10)).toEqual([])
+  store.close()
+  const original = createStore(path.join(backup, DATABASE_FILE))
+  expect(original.decisions('chief')).toMatchObject([{ seq: first.seq }, { seq: ordinary.seq }])
+  original.close()
+  const previous = createStore(path.join(kept, DATABASE_FILE))
+  expect(previous.taskDecision('chief', first.seq)).toEqual(accepted)
+  previous.close()
+})
+
+it('preserves accepted, declined and expired task decisions and the original execution receipt on import', () => {
+  const decisions = [
+    { offer: 'approved', isAccepted: true, taskId: 't1' },
+    { offer: 'declined', isAccepted: false },
+    { offer: 'expired', isAccepted: false, isExpired: true as const },
+  ]
+  for (const taskDecision of decisions) {
+    const { seq } = proposeTask('chief', taskDecision.offer)
+    store.append('chief', { kind: 'ask-ignored', ask: seq, isAutomatic: true, taskDecision })
+    if (taskDecision.taskId)
+      store.append('chief', { kind: 'tool', name: 'start_task', input: { title: '核对' }, output: { taskId: 't1' } })
+  }
+  const before = store.range('chief', 1)
+  const backup = exportData(store, dataDir, home, appDir)
+  importData(store, home, dataDir, backup)
+  store = createStore(path.join(dataDir, DATABASE_FILE))
+  expect(store.range('chief', 1)).toEqual(before)
+  expect(store.decisionCount('chief')).toBe(0)
+  store.close()
+})
+
+it('keeps pending task approvals on a normal restart and a move of the data directory', () => {
+  const { seq } = proposeTask('chief', 'live')
+  store.close()
+  store = createStore(path.join(dataDir, DATABASE_FILE))
+  expect(store.decisions('chief')).toMatchObject([{ seq }])
+  const target = moveTarget(home, dataDir, appDir)
+  moveData(store, home, dataDir, target)
+  store = createStore(path.join(target, DATABASE_FILE))
+  expect(store.decisions('chief')).toMatchObject([{ seq }])
+  expect(store.taskDecision('chief', seq)).toBeUndefined()
+  store.close()
+})
+
+it.each(['current', 'previous'])('reads the decision index only for backups supporting task offers (%s)', (format) => {
+  const backup = exportData(store, dataDir, home, appDir)
+  if (format === 'previous') {
+    const previous = new DatabaseSync(path.join(backup, DATABASE_FILE))
+    previous.exec('pragma user_version = 17')
+    previous.close()
+  }
+  const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+  try {
+    importData(store, home, dataDir, backup)
+    const sql = prepare.mock.calls.find(([statement]) => statement.includes('decision_input'))?.[0]
+    if (format === 'previous') return expect(sql).toBeUndefined()
+    const imported = new DatabaseSync(path.join(dataDir, DATABASE_FILE), { readOnly: true })
+    try {
+      const plan = imported.prepare(`explain query plan ${sql}`).all()
+      expect(plan.some((row) => String(row.detail).includes('decision_inputs'))).toBe(true)
+    } finally {
+      imported.close()
+    }
+  } finally {
+    prepare.mockRestore()
+  }
+})
+
+it('leaves the current data in place if invalidating an imported task approval fails', () => {
+  proposeTask('chief', 'a1')
+  const backup = exportData(store, dataDir, home, appDir)
+  const copy = new DatabaseSync(path.join(backup, DATABASE_FILE))
+  copy.exec(`create trigger fail_approval before insert on entries
+    when json_extract(new.data, '$.kind') = 'ask-ignored' begin select raise(abort, 'write failed'); end;`)
+  copy.close()
+  const current = store.append('chief', { kind: 'user', text: '保留当前数据' })
+  expect(() => importData(store, home, dataDir, backup)).toThrow('write failed')
+  store = createStore(path.join(dataDir, DATABASE_FILE))
+  expect(store.lastEntry('chief')).toEqual(current)
+  store.close()
+})
+
 function waitingFollowUp() {
   store.syncRoster([{ id: 'chief', name: '总管' }])
   const source = store.append('chief', { kind: 'user', text: '到点核对一次' })

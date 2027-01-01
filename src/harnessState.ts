@@ -71,6 +71,7 @@ interface Progress {
 }
 
 export type ThreadEvent =
+  | { kind: 'recovered-task'; botId: string; entries: Entry[] }
   // the rest change the sidebar, the settings, the update or the open bot, not a thread; useHarness, useSettings or useUpdate takes them
   | Exclude<
       HarnessEvent,
@@ -129,6 +130,11 @@ export const EMPTY_THREAD: Thread = {
 
 export function harnessState(state: Threads, event: ThreadEvent): Threads {
   switch (event.kind) {
+    case 'recovered-task': {
+      const thread = threadOf(state, event.botId)
+      const entries = merge(thread.entries, event.entries)
+      return patch(state, event.botId, { entries, lastAt: entries.at(-1)?.at })
+    }
     case 'entry': {
       const thread = threadOf(state, event.botId)
       const last = thread.entries.at(-1)

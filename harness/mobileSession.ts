@@ -109,6 +109,7 @@ export function createMobileSession({
       .decisions(id)
       .flatMap(({ ask, seq, at }) =>
         ask.kind === 'question' &&
+        !ask.question.task &&
         ask.question.question.length <= 2000 &&
         ask.question.answers.every((text) => text.length > 0 && text.length <= 2000)
           ? [{ seq, at, text: ask.question.question, answers: ask.question.answers }]
@@ -140,7 +141,7 @@ export function createMobileSession({
   }
   function question(request: Extract<MobileAction, { seq: number }>) {
     const item = store.decisions(request.botId).find((value) => value.seq === request.seq && value.at === request.at)
-    if (item?.ask.kind !== 'question') throw rejected()
+    if (item?.ask.kind !== 'question' || item.ask.question.task) throw rejected()
     return item.ask.question
   }
   function act(grant: string, request: MobileAction) {

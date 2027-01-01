@@ -16,6 +16,7 @@ import { createCollaborationStore } from './collaborationStore'
 import { createChatHistory } from './chatHistory'
 import { createChatSearch } from './chatSearch'
 import { createLibraryStore } from './libraryStore'
+import { taskOfferStore } from './taskOfferStore'
 import { type BotBrain, type EntryInput, HarnessState, Task, type UsageCall, UsageRun } from './types'
 import { usageSource } from './usage'
 
@@ -77,7 +78,7 @@ export function createStore(file: string) {
     `select data from entries where transcript_id = ? and seq <= ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote') is null end order by seq desc limit 1`,
   )
   const readIgnores = db.prepare(
-    `select seq from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'ask-ignored' and json_extract(data, '$.ask') = ? end`,
+    `select seq from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'ask-ignored' and json_extract(data, '$.ask') = ? and json_type(data, '$.taskDecision') is null end`,
   )
   const readToolEntries = db.prepare(
     "select data from entries where (transcript_id = ? or transcript_id in (select id from tasks where bot_id = ?)) and case when json_valid(data) then json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') = ? end order by json_extract(data, '$.at'), seq",
@@ -320,6 +321,7 @@ export function createStore(file: string) {
       return new Map(rows.map(({ skill, ...usage }) => [skill, usage]))
     },
     ...createLibraryStore(db),
+    ...taskOfferStore(db),
     /** The asks in a chat still waiting on the user, read from only the entries that tell. */
     decisions: decisionsOf,
     restorableQuestions: (botId: string) => restorableQuestions(decisionEntries(botId), Date.now()),

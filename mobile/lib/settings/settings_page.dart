@@ -32,8 +32,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   String? query;
   final version = PhonePlatform.version();
-  static const icon =
-      'ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon.png';
+  static const icon = 'ios/Runner/AppIcon.icon/Assets/AppIcon.png';
   Widget logo(double size) => ClipRRect(
     borderRadius: BorderRadius.circular(size * .22),
     child: Image.asset(

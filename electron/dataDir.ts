@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { requireApprovalForImportedFollowUps } from '../harness/collaborationStore'
+import { resetImportedApprovals } from '../harness/resetImportedApprovals'
 import { checkDatabase, type Store } from '../harness/store'
 import { INSTALL_NAMES } from '../shared/appIdentity'
 import { strings } from '../shared/strings'
@@ -205,7 +205,7 @@ export function importData(store: Store, home: string, dataDir: string, source: 
     fs.cpSync(source, staging, { recursive: true, filter: dataCopyFilter(source) })
     renameLegacyDatabase(staging)
     checkBackup(staging, dataDir)
-    requireApprovalForImportedFollowUps(path.join(staging, DATABASE_FILE), now.getTime())
+    resetImportedApprovals(path.join(staging, DATABASE_FILE), now.getTime())
     restorePhones = revokePhonesForImport(home)
     fs.renameSync(dataDir, kept)
     movedCurrent = true

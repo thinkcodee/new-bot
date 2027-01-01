@@ -34,7 +34,7 @@ flutter:
   generate: true
   assets:
     - assets/services/
-    - ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+    - ios/Runner/AppIcon.icon/Assets/AppIcon.png
     - lib/generated/licenses/LICENSE
     - lib/generated/licenses/TRADEMARKS.md
     - lib/generated/licenses/COMMERCIAL.md

@@ -217,6 +217,7 @@ function fakeBridge(hasModel = true): AppBridge {
     taskProcess: vi.fn(async () => null),
     answerSkillOffer: vi.fn(async () => {}),
     answerDutyOffer: vi.fn(async () => {}),
+    answerTaskOffer: vi.fn(async () => {}),
     setDutyReview: vi.fn(async () => {}),
     ignoreAsk: vi.fn(async () => {}),
     uploadSkill: vi.fn(async () => null),
@@ -1779,6 +1780,121 @@ describe('replying to a message', () => {
     await user.type(box, '第一件呢{enter}')
     expect(bridge.send).toHaveBeenCalledWith('chief', '第一件呢', [], 1, null)
     expect(screen.getByRole('textbox', { name: '跟 小满 说点什么' })).toBeInTheDocument()
+  })
+
+  it('reviews the task scope before accepting once without sending a chat message', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const task = {
+      offer: 'one',
+      sourceSeq: 1,
+      botId: 'chief',
+      title: '发版',
+      brief: '核对后合并 PR 并触发构建',
+      evidence: {
+        github: {
+          repository: 'example/app',
+          pullNumber: 1697,
+          headSha: '809a1ceb',
+          workflow: 'release.yml',
+          branch: 'main',
+        },
+      },
+    }
+    await emit({ kind: 'entry', botId: 'chief', entry: { ...stamp(1), kind: 'user', text: '准备发版' } })
+    await emit({
+      kind: 'entry',
+      botId: 'chief',
+      entry: {
+        ...stamp(2),
+        kind: 'tool',
+        name: 'ask_user',
+        output: { question: '现在发版吗？', answers: ['是', '否'], task },
+      },
+    })
+    await user.click(await screen.findByRole('button', { name: '核对任务' }))
+    const confirmation = screen.getByRole('dialog', { name: '现在发版吗？' })
+    expect(confirmation).toHaveAttribute('open')
+    expect(confirmation).toHaveTextContent(task.brief)
+    expect(confirmation).toHaveTextContent(/example\/app.*#1697.*809a1ceb/)
+    expect(confirmation).toHaveTextContent(/release\.yml.*main/)
+    const dialog = within(confirmation)
+    const reply = Promise.withResolvers<void>()
+    vi.mocked(bridge.answerTaskOffer).mockReturnValueOnce(reply.promise)
+    const agree = dialog.getByRole('button', { name: '同意并执行' })
+    await act(async () => {
+      agree.click()
+      agree.click()
+      dialog.getByRole('button', { name: '不执行' }).click()
+    })
+    expect(agree).toBeDisabled()
+    expect(dialog.getByRole('button', { name: '不执行' })).toBeDisabled()
+    expect(bridge.answerTaskOffer).toHaveBeenCalledExactlyOnceWith('chief', 2, 'one', true)
+    await emit({
+      kind: 'entry',
+      botId: 'chief',
+      entry: {
+        ...stamp(3),
+        kind: 'ask-ignored',
+        ask: 2,
+        isAutomatic: true,
+        taskDecision: { offer: 'one', isAccepted: true, taskId: 'real' },
+      },
+    })
+    await act(async () => {
+      reply.resolve()
+      await reply.promise
+    })
+    expect(await messages().findByText('已同意执行「发版」')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /恢复选项/ })).not.toBeInTheDocument()
+    expect(bridge.send).not.toHaveBeenCalled()
+  })
+
+  it('recovers the original decision on a retry after a lost approval response', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const task = { offer: 'saved', sourceSeq: 1, botId: 'chief', title: '生成简报', brief: '整理天气' }
+    await emit({ kind: 'entry', botId: 'chief', entry: { ...stamp(1), kind: 'user', text: '帮我整理天气' } })
+    await emit({
+      kind: 'entry',
+      botId: 'chief',
+      entry: {
+        ...stamp(2),
+        kind: 'tool',
+        name: 'ask_user',
+        output: { question: '确认生成简报？', answers: ['确认', '拒绝'], task },
+      },
+    })
+    await user.click(await screen.findByRole('button', { name: '核对任务' }))
+    const dialog = within(screen.getByRole('dialog', { name: '确认生成简报？' }))
+    const approve = dialog.getByRole('button', { name: '同意并执行' })
+    vi.mocked(bridge.answerTaskOffer)
+      .mockRejectedValueOnce(new Error('响应丢失'))
+      .mockResolvedValueOnce([
+        {
+          ...stamp(3),
+          kind: 'ask-ignored',
+          ask: 2,
+          isAutomatic: true,
+          taskDecision: { offer: 'saved', isAccepted: true, taskId: 'saved-id' },
+        },
+        {
+          ...stamp(4),
+          kind: 'tool',
+          name: 'start_task',
+          input: { title: '生成简报', botId: 'chief' },
+          output: { taskId: 'saved-id' },
+        },
+      ])
+    await user.click(approve)
+    expect(await dialog.findByRole('alert')).toHaveTextContent('响应丢失')
+    await user.click(approve)
+    expect(await messages().findByText('已同意执行「生成简报」')).toBeInTheDocument()
+    expect(vi.mocked(bridge.answerTaskOffer).mock.calls).toEqual([
+      ['chief', 2, 'saved', true],
+      ['chief', 2, 'saved', true],
+    ])
+    expect(bridge.send).not.toHaveBeenCalled()
   })
 
   it('keeps a closed question recoverable when reopening fails', async () => {

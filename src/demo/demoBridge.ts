@@ -315,6 +315,7 @@ export function createDemoBridge(): AppBridge {
       panels.set(botId, { ...panel, routines })
       emit({ kind: 'routines', botId, routines })
     },
+    answerTaskOffer: webOnly,
     async answerDutyOffer(botId, offerId, isAccepted, isReviewOn) {
       const offer = dutyOffers.get(offerId)
       if (!offer) throw new Error(strings().harness.duty.offerGone)

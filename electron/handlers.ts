@@ -287,6 +287,13 @@ export function createHandlers({ home, dataDir, previousLibrary, store, emit, wi
         z.number().int().nonnegative().parse(revision),
       ),
     taskProcess: (botId, taskId) => harness.taskProcess(BotId.parse(botId), TaskId.parse(taskId)),
+    answerTaskOffer: (botId, seq, offer, isAccepted) =>
+      harness.answerTaskOffer(
+        BotId.parse(botId),
+        z.number().int().positive().parse(seq),
+        OfferId.parse(offer),
+        z.boolean().parse(isAccepted),
+      ),
     answerSkillOffer: (botId, offer, names) =>
       harness.answerSkillOffer(BotId.parse(botId), OfferId.parse(offer), SkillName.array().parse(names)),
     answerDutyOffer: (botId, offer, isAccepted, isReviewOn) =>

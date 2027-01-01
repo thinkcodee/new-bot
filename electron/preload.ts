@@ -74,6 +74,8 @@ const bridge: AppBridge = {
   amendTask: (botId, taskId, text, revision) => ipcRenderer.invoke('app:amendTask', botId, taskId, text, revision),
   taskProcess: (botId, taskId) => ipcRenderer.invoke('app:taskProcess', botId, taskId),
   answerSkillOffer: (botId, offer, names) => ipcRenderer.invoke('app:answerSkillOffer', botId, offer, names),
+  answerTaskOffer: (botId, seq, offer, isAccepted) =>
+    ipcRenderer.invoke('app:answerTaskOffer', botId, seq, offer, isAccepted),
   answerDutyOffer: (botId, offer, isAccepted, isReviewOn) =>
     ipcRenderer.invoke('app:answerDutyOffer', botId, offer, isAccepted, isReviewOn),
   setDutyReview: (botId, isOn) => ipcRenderer.invoke('app:setDutyReview', botId, isOn),

@@ -1869,26 +1869,275 @@ describe('background tasks', () => {
     }
   }
 
-  it('reproduces a text-only promise without a task or receipt', async () => {
-    const text = '好的，我开始执行了。'
+  it.each([
+    '好的，我开始执行了。',
+    '好，「同意」收到。任务 `tmyb9xxqrzp4xx` 已开，执行第 5~6 步：\n\n- 合并 PR #1697',
+    '好。我已开任务 `tmy79g1tgtcsv`（只读）。',
+    '现在就开三个任务。',
+    '我去查一下，查完告诉你。',
+    'I’ve started the task. It is running in the background.',
+    'Task `tmyb9xxqrzp4xx` has been started.',
+    "I'll run the command now.",
+  ])('withholds an unsupported claim without replaying any tool-enabled request (%s)', async (text) => {
     const model = scriptedModel({ chat: [now(text)], task: [] })
     const { store, harness } = setup(model)
     await harness.send('chief', '帮我整理下载目录')
 
     expect(model.doStreamCalls).toHaveLength(1)
-    expect(store.range('chief', 1)).toContainEqual(expect.objectContaining({ kind: 'bot', text }))
+    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNotStarted })
+    expect(JSON.stringify(liveEntries())).not.toContain(text)
+    expect(events.some((event) => event.kind === 'streaming' && event.text.includes(text))).toBe(false)
     expect(store.toolEntries('chief', 'start_task')).toEqual([])
     expectTaskReceipts(store)
+    await harness.send('chief', '有什么变化？')
+    expect(JSON.stringify(transcriptOf(model, 1))).not.toContain(text)
+    expect(JSON.stringify(transcriptOf(model, 1))).toContain(strings().harness.chat.taskNotStarted)
   })
 
-  it('keeps the promise and reports an interrupted stream without a task receipt', async () => {
+  describe('dispatch identity', () => {
+    const pr = (repository: string, brief = '合并 PR #1697', pullNumber = 1697) => ({
+      name: 'start_task',
+      input: { title: '合并', brief, botId: 'chief', evidence: { github: { repository, pullNumber } } },
+    })
+
+    it.each([
+      [pr('Org/Project', '合并 PR #1697。'), 1],
+      [pr('org/project', '将第 1697 号拉取请求合入主分支'), 1],
+      [pr('org/other'), 2],
+      [pr('org/project', '合并变更', 1698), 2],
+    ] as const)('uses the target of %j to decide whether the action already exists', async (next, count) => {
+      const model = scriptedModel({
+        chat: [now(undefined, [pr('org/project'), next]), now('收到。')],
+        task: [now('等候核实。'), now('等候核实。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '核对两项委托')
+      await reported(store)
+      expect(store.tasksRequestedBy('chief', 10)).toHaveLength(count)
+      expect(taskCalls(model)).toHaveLength(count)
+      expect(store.history('chief').filter((entry) => taskCardOf(entry)?.name === 'start_task')).toHaveLength(count)
+      expect(
+        store
+          .history('chief')
+          .some((entry) => entry.kind === 'bot' && entry.text === strings().harness.chat.taskReceiptMismatch),
+      ).toBe(false)
+    })
+
+    it('recognizes an explicit GitHub target even when neither tool call supplies the optional evidence field', async () => {
+      const first = startTask('合并', '在 org/project 合并 PR #1697')
+      const second = startTask('再合并', '请合并 PR ORG/Project#1697。')
+      const model = scriptedModel({
+        chat: [now(undefined, [first, second]), now('收到。')],
+        task: [now('未能核实。'), now('不应执行。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '合并请求')
+      await reported(store)
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ evidence: pr('org/project').input.evidence }])
+      expect(taskCalls(model)).toHaveLength(1)
+    })
+
+    it('recognizes an in-flight operation across a new chat turn without claiming a new launch', async () => {
+      const wait = gate()
+      const model = scriptedModel({
+        chat: [
+          now(undefined, [pr('org/project')]),
+          now('收到。'),
+          now(undefined, [pr('Org/Project', '合并 PR #1697。')]),
+          now('任务已开。'),
+        ],
+        task: [wait.held('未能核实。'), now('重复执行。')],
+      })
+      const { store, harness } = setup(model)
+      try {
+        await harness.send('chief', '合并请求')
+        await vi.waitFor(() => expect(taskCalls(model)).toHaveLength(1))
+        await harness.send('chief', '这条合并请求处理了吗？')
+        expect(store.tasksRequestedBy('chief', 10)).toHaveLength(1)
+        expect(taskCalls(model)).toHaveLength(1)
+        expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskAlreadyActive })
+      } finally {
+        wait.open()
+        await reported(store)
+      }
+    })
+
+    it('does not act on a deleted request even if a direct order arrives after deletion', async () => {
+      const release = Promise.withResolvers<void>()
+      const model = scriptedModel({
+        chat: [
+          async () => {
+            await release.promise
+            return step(undefined, [startTask('核对')])
+          },
+          now('收到。'),
+        ],
+        task: [now('不应执行。')],
+      })
+      const { store, harness } = setup(model)
+      const reply = harness.send('chief', '核对材料')
+      try {
+        await vi.waitFor(() => expect(chatCalls(model)).toHaveLength(1))
+        harness.deleteMessages('chief', [1])
+      } finally {
+        release.resolve()
+        await reply
+      }
+      expect(store.tasksRequestedBy('chief', 10)).toEqual([])
+      expect(taskCalls(model)).toHaveLength(0)
+    })
+
+    it.each(['running', 'finished', 'restarted'])(
+      'rejects an overlapping approval across two chats when the first task is %s',
+      async (phase) => {
+        const hold = gate()
+        const ask = (repository: string) =>
+          now(undefined, [
+            {
+              name: 'ask_user',
+              input: { question: '允许合并吗？', task: pr(repository).input },
+            },
+          ])
+        const model = scriptedModel({
+          chat: [ask('org/project'), now('请确认。'), ask('Org/Project'), now('请确认。')],
+          task: [hold.held('未能核实。')],
+        })
+        const { store, harness } = setup(model)
+        const review = async (botId: string) => {
+          await harness.send(botId, '合并前先问我')
+          const [pending] = store.decisions(botId)
+          const task = pending?.ask.kind === 'question' && pending.ask.question.task
+          if (!task) throw new Error('missing task approval')
+          return (client = harness) => client.answerTaskOffer(botId, pending.seq, task.offer, true)
+        }
+        const first = await review('chief')
+        const second = await review('secretary')
+        try {
+          first()
+          await vi.waitFor(() => expect(taskCalls(model)).toHaveLength(1))
+          if (phase === 'running') {
+            expect(second).toThrow(strings().harness.chat.taskAlreadyActive)
+            expect(store.decisionCount('secretary')).toBe(0)
+          }
+        } finally {
+          hold.open()
+          await reported(store)
+        }
+        if (phase === 'restarted') store.close()
+        const client = phase === 'restarted' ? setup(model) : { store, harness }
+        if (phase !== 'running')
+          expect(() => second(client.harness)).toThrow(strings().harness.chat.taskAlreadyAttempted)
+        expect(() => second(client.harness)).toThrow()
+        expect(taskCalls(model)).toHaveLength(1)
+        expect(client.store.decisionCount('secretary')).toBe(0)
+        expect(client.store.taskDecision('secretary', 2)?.taskDecision).toMatchObject({
+          isExpired: true,
+          isDuplicate: true,
+          isAccepted: false,
+        })
+        expect(client.store.tasksRequestedBy('secretary', 10)).toEqual([])
+      },
+    )
+
+    it.each([true, false])(
+      'checks a report even when a user message arrives in the same batch (repeat=%s)',
+      async (repeat) => {
+        const wait = gate()
+        const first = startTask('汇总')
+        const next = repeat ? first : startTask('翻译')
+        const model = scriptedModel({
+          chat: [now(undefined, [first]), wait.held('收到。'), now(undefined, [next]), now('知道了。')],
+          task: [now('统计完毕。'), now('翻译完毕。')],
+        })
+        const { store, harness } = setup(model)
+        const original = harness.send('chief', '汇总本周结果')
+        try {
+          await vi.waitFor(() => expect(store.tasksRequestedBy('chief', 1)[0]?.status).toBe('done'))
+        } finally {
+          wait.open()
+        }
+        const update = harness.send('chief', repeat ? '怎么样了？' : '翻译文档')
+        await Promise.all([original, update])
+        expect(store.tasksRequestedBy('chief', 10)).toHaveLength(repeat ? 1 : 2)
+        expect(taskCalls(model)).toHaveLength(repeat ? 1 : 2)
+      },
+    )
+
+    it.each([
+      ['先预检，合并前先问我', '请生成一份本周工时表', '请生成一份本周工时表', 2],
+      ['先预检，合并前先问我', '怎么样了？', '合并 PR #1697', 1],
+      ['先预检，合并前先问我', '同意', '合并 PR #1697', 1],
+      ['预检', '怎么样了？', '写入预检结果.md', 1],
+    ] as const)('separates a new request from a protected report (%s, %s)', async (request, message, brief, count) => {
+      const wait = gate()
+      const first = startTask('预检', request === '预检' ? '写入预检结果.md' : '只读预检')
+      const model = scriptedModel({
+        chat: [
+          now(undefined, [first]),
+          wait.held('收到。'),
+          now(undefined, [startTask('下一项', brief)]),
+          now('知道了。'),
+        ],
+        task: [now('预检通过。'), now('工时表。')],
+      })
+      const { store, harness } = setup(model)
+      const original = harness.send('chief', request)
+      try {
+        await vi.waitFor(() =>
+          expect(store.tasksRequestedBy('chief', 1)[0]?.status).toBe(request === '预检' ? 'failed' : 'done'),
+        )
+      } finally {
+        wait.open()
+      }
+      const update = harness.send('chief', message)
+      await Promise.all([original, update])
+      expect(store.tasksRequestedBy('chief', 10)).toHaveLength(count)
+      expect(taskCalls(model)).toHaveLength(count)
+    })
+
+    it('does not dispatch a completed action again when the report rewords the same target', async () => {
+      const head = 'a'.repeat(40)
+      const output = JSON.stringify({
+        number: 1697,
+        merged: true,
+        merge_commit_sha: 'b'.repeat(40),
+        base: { ref: 'main' },
+        head: { sha: head },
+      })
+      const run = vi.spyOn(command, 'runCommand').mockResolvedValue(output)
+      try {
+        const model = scriptedModel({
+          chat: [
+            now(undefined, [pr('org/project')]),
+            now('收到。'),
+            now(undefined, [pr('org/project', '继续合并第 1697 号 PR')]),
+            now('已核实。'),
+          ],
+          task: [
+            now(undefined, [{ name: 'run_command', input: { command: 'gh api repos/org/project/pulls/1697' } }]),
+            now('已合并。'),
+          ],
+        })
+        const { store, harness } = setup(model)
+        await harness.send('chief', '合并这条变更')
+        await vi.waitFor(() => expect(chatCalls(model).length).toBeGreaterThanOrEqual(4))
+        expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ status: 'done' }])
+        expect(taskCalls(model)).toHaveLength(2)
+        expect(run).toHaveBeenCalledOnce()
+      } finally {
+        run.mockRestore()
+      }
+    })
+  })
+
+  it('reports an interrupted stream without treating an earlier promise as a task receipt', async () => {
     const text = '好的，我开始执行了。'
     const model = new MockLanguageModelV4({ doStream: [step(text, [], 'interrupted')] })
     const { store, harness } = setup(model)
     await harness.send('chief', '帮我整理下载目录')
 
-    expect(liveEntries().at(-1)).toMatchObject({ kind: 'bot', text })
-    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text })
+    expect(liveEntries().at(-1)).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNotStarted })
+    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNotStarted })
     expect(events).toContainEqual({
       kind: 'error',
       botId: 'chief',
@@ -1915,13 +2164,13 @@ describe('background tasks', () => {
     })
     expect(store.range('chief', 1, 3)).toMatchObject([
       { kind: 'user' },
-      { kind: 'bot', text },
       { kind: 'tool', ...start, output: { taskId: task.id, status: 'running' } },
+      { kind: 'bot', text: strings().harness.chat.taskCreated(task.title, task.id) },
     ])
     expect(events.filter((event) => event.kind === 'error')).toEqual([])
   })
 
-  it('records a text-only task as done even when it never wrote the requested file', async () => {
+  it('reports an unverified file delivery as failed while preserving the original task transcript', async () => {
     const conclusion = '日报写好了。'
     const start = startTask('日报', '把日报写入 report.md')
     const model = scriptedModel({ chat: [now(undefined, [start]), now('开好了。')], task: [now(conclusion)] })
@@ -1931,7 +2180,7 @@ describe('background tasks', () => {
 
     const [task] = store.tasksOf('chief', 10)
     expectTaskReceipts(store, task.id)
-    expect(store.task(task.id)).toMatchObject({ status: 'done' })
+    expect(store.task(task.id)).toMatchObject({ status: 'failed', failureReason: expect.stringContaining('report.md') })
     expect(store.range(task.id, 1)).toMatchObject([
       { kind: 'from-bot', text: start.input.brief },
       { kind: 'bot', text: conclusion },
@@ -1940,18 +2189,373 @@ describe('background tasks', () => {
     expect(store.history('chief').at(-2)).toMatchObject({
       kind: 'task-result',
       taskId: task.id,
-      status: 'done',
-      text: conclusion,
+      status: 'failed',
+      text: expect.stringContaining('report.md'),
     })
   })
 
-  it('traces a text-only promise as a normal stop with no tool calls', async () => {
+  it.each([
+    { name: 'set_status', input: { text: '写报告' } },
+    { name: 'list_files', input: {} },
+    { name: 'write_file', input: { path: 'another.md', content: '结果' } },
+    { name: 'edit_file', input: { path: 'report.md', oldText: '原文', newText: '结果' } },
+  ])('does not accept $name as evidence that report.md was delivered', async (attempt) => {
+    const start = startTask('保存结果', '把报告保存到 report.md')
+    const model = scriptedModel({
+      chat: [now(undefined, [start]), now('开好了。')],
+      task: [now(undefined, [attempt]), now('已写好。')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', start.input.brief)
+    await reported(store)
+    expect(store.tasksOf('chief', 1)[0]).toMatchObject({
+      status: 'failed',
+      failureReason: expect.stringContaining('report.md'),
+    })
+  })
+
+  it('requires every declared output even after one write succeeds', async () => {
+    const start = startTask('报告', '整理完成后保存')
+    const call = { ...start, input: { ...start.input, evidence: { files: ['first.md', 'second.md'] } } }
+    const model = scriptedModel({
+      chat: [now(undefined, [call]), now('开好了。')],
+      task: [now(undefined, [{ name: 'write_file', input: { path: 'first.md', content: '结果' } }]), now('全写好了。')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', start.input.brief)
+    await reported(store)
+    expect(store.tasksOf('chief', 1)[0]).toMatchObject({
+      status: 'failed',
+      failureReason: expect.stringContaining('second.md'),
+    })
+  })
+
+  it('checks the revised delivery after the user withdraws a running file request', async () => {
+    const start = startTask('日报', '把日报写入 report.md')
+    const call = { ...start, input: { ...start.input, evidence: { files: ['report.md'] } } }
+    const pause = gate()
+    const model = scriptedModel({
+      chat: [now(undefined, [call]), now('开好了。')],
+      task: [pause.held('正在准备写入'), now('只交文字稿。')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', start.input.brief)
+    const [running] = store.tasksOf('chief', 1)
+    harness.amendTask('chief', running.id, '不要写入', 0)
+    pause.open()
+    await reported(store)
+    expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', status: 'done', text: '只交文字稿。' })
+    expect(fs.existsSync(path.join(dir, 'library', 'report.md'))).toBe(false)
+  })
+
+  it.each([
+    ['执行完成。', 'failed'],
+    ['The operation succeeded.', 'failed'],
+    ['执行失败。以下是根据已有信息作出的分析。', 'done'],
+    ['已完成分析，工具调用失败。', 'done'],
+  ])('checks a generic conclusion when all tools except status failed: %s', async (conclusion, status) => {
+    const start = startTask('处理', '处理剩余事项')
+    const model = scriptedModel({
+      chat: [now(undefined, [start]), now('开好了。')],
+      task: [
+        now(undefined, [{ name: 'set_status', input: { text: '处理中' } }]),
+        now(undefined, [{ name: 'edit_file', input: { path: 'missing.md', oldText: '旧', newText: '新' } }]),
+        now(conclusion),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', start.input.brief)
+    await reported(store)
+    expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', status })
+    expect(taskCalls(model)).toHaveLength(3)
+  })
+
+  it('does not use a successful git status as proof that a failed git push succeeded', async () => {
+    const start = startTask('推送', '把本地改动推送到远程')
+    const call = { ...start, input: { ...start.input, evidence: { tools: ['run_command'] } } }
+    const action = (command: string) => now(undefined, [{ name: 'run_command', input: { command } }])
+    const model = scriptedModel({
+      chat: [now(undefined, [call]), now('开始了。')],
+      task: [action('git status'), action('git push'), now('已成功推送。')],
+    })
+    const run = vi
+      .spyOn(command, 'runCommand')
+      .mockResolvedValueOnce('clean')
+      .mockRejectedValue(new Error('push failed'))
+    try {
+      const { store, harness } = setup(model)
+      await harness.send('chief', start.input.brief)
+      await reported(store)
+      expect(run).toHaveBeenCalledTimes(2)
+      expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', status: 'failed' })
+    } finally {
+      run.mockRestore()
+    }
+  })
+
+  it.each(['no-read', 'wrong-head', 'matched', 'already-dispatched'])(
+    'guards the actual write sequence of a combined merge and workflow request (%s)',
+    async (scenario) => {
+      const github = {
+        repository: 'org/project',
+        pullNumber: 1697,
+        headSha: '809a1ceb',
+        workflow: 'release.yml',
+        branch: 'main',
+      }
+      const start = startTask('发版', '合并 PR #1697 并在 main 触发 release.yml')
+      const launch = { ...start, input: { ...start.input, evidence: { github } } }
+      const read = 'gh api repos/org/project/pulls/1697'
+      const merge = 'gh pr merge 1697 --repo org/project --merge --match-head-commit ' + github.headSha.repeat(5)
+      const dispatch = 'gh workflow run release.yml --repo org/project --ref main -f version=1.3.4'
+      const inspect = 'gh api repos/org/project/actions/runs/521'
+      const call = (command: string) => now(undefined, [{ name: 'run_command', input: { command } }])
+      const script =
+        scenario === 'no-read'
+          ? [call(dispatch)]
+          : scenario === 'wrong-head'
+            ? [call(read), call(dispatch)]
+            : scenario === 'matched'
+              ? [call(read), call(merge), call(dispatch), call(dispatch + ' -f another=1')]
+              : [call(read), call(inspect), call(dispatch)]
+      const model = scriptedModel({
+        chat: [now(undefined, [launch]), now('收到。')],
+        task: [...script, now('已触发。')],
+      })
+      const writes: string[] = []
+      const run = vi.spyOn(command, 'runCommand').mockImplementation(async (line) => {
+        if (line === read)
+          return JSON.stringify({
+            number: 1697,
+            merged: true,
+            merge_commit_sha: 'a'.repeat(40),
+            base: { ref: 'main' },
+            head: { sha: scenario === 'wrong-head' ? 'b'.repeat(40) : github.headSha.repeat(5) },
+          })
+        if (line === inspect)
+          return JSON.stringify({
+            id: 521,
+            event: 'workflow_dispatch',
+            path: '.github/workflows/release.yml',
+            created_at: new Date().toISOString(),
+            head_branch: 'main',
+            head_sha: 'a'.repeat(40),
+          })
+        writes.push(line)
+        return 'ok'
+      })
+      try {
+        const { store, harness } = setup(model)
+        await harness.send('chief', '执行发布步骤')
+        await reported(store)
+        expect(writes).toEqual(scenario === 'matched' ? [dispatch] : [])
+        expect(store.tasksRequestedBy('chief', 1)[0]?.status).toBe(
+          scenario === 'already-dispatched' ? 'done' : 'failed',
+        )
+      } finally {
+        run.mockRestore()
+      }
+    },
+  )
+
+  it('stops a workflow command targeted at another branch before launching a process', async () => {
+    const start = startTask('发版', '触发 release.yml')
+    const github = { repository: 'org/project', workflow: 'release.yml', branch: 'main' }
+    const call = { ...start, input: { ...start.input, evidence: { github } } }
+    const action = { name: 'run_command', input: { command: 'gh workflow run release.yml -R org/project --ref dev' } }
+    const model = scriptedModel({
+      chat: [now(undefined, [call]), now('开始了。')],
+      task: [now(undefined, [action]), now('已触发。')],
+    })
+    const run = vi.spyOn(command, 'runCommand').mockResolvedValue('fake')
+    try {
+      const { store, harness } = setup(model)
+      await harness.send('chief', start.input.brief)
+      await reported(store)
+      expect(run).not.toHaveBeenCalled()
+      expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', status: 'failed' })
+    } finally {
+      run.mockRestore()
+    }
+  })
+
+  it('accepts a verified file after a corrected tool call and hands its conclusion back once', async () => {
+    const start = startTask('报告', '把报告写入 report.md')
+    const model = scriptedModel({
+      chat: [now(undefined, [start]), now('开好了。')],
+      task: [
+        now(undefined, [{ name: 'edit_file', input: { path: 'report.md', oldText: '原文', newText: '结果' } }]),
+        now(undefined, [{ name: 'write_file', input: { path: './report.md', content: '结果' } }]),
+        now('报告已写好。'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', start.input.brief)
+    await reported(store)
+    expect(store.history('chief').filter((entry) => entry.kind === 'task-result')).toMatchObject([
+      { status: 'done', text: '报告已写好。' },
+    ])
+  })
+
+  it.each([
+    'gh pr merge 1697 --repo org/project --merge',
+    'gh workflow run release.yml --repo org/project --ref main -f version=1.3.4',
+    'gh api repos/org/project/actions/workflows/release.yml/dispatches -X POST -f ref=main',
+  ])('does not replay %s concurrently or after losing its response', async (line) => {
+    const start = startTask('发布', '合并 PR #1697 并触发 release.yml')
+    const action = { name: 'run_command', input: { command: line } }
+    const model = scriptedModel({
+      chat: [now(undefined, [start]), now('开好了。')],
+      task: [now(undefined, [action, action]), now(undefined, [action]), now('已经发布。')],
+    })
+    const run = vi.spyOn(command, 'runCommand').mockRejectedValue(new Error('timeout'))
+    try {
+      const { store, harness } = setup(model)
+      await harness.send('chief', start.input.brief)
+      await reported(store)
+      expect(run).toHaveBeenCalledOnce()
+      expect(store.tasksOf('chief', 1)[0].status).toBe('failed')
+    } finally {
+      run.mockRestore()
+    }
+  })
+
+  it.each(['correct', 'old', 'other-commit'])(
+    'checks the %s workflow run returned from actual tools',
+    async (sample) => {
+      const start = startTask('发版', '合并 PR #1697 并在 main 触发 release.yml')
+      const github = {
+        repository: 'org/project',
+        pullNumber: 1697,
+        branch: 'main',
+        headSha: '809a1ceb',
+        workflow: 'release.yml',
+      }
+      const call = { ...start, input: { ...start.input, evidence: { github } } }
+      const read = (resource: string) => ({
+        name: 'run_command',
+        input: { command: 'gh api repos/org/project/' + resource },
+      })
+      const model = scriptedModel({
+        chat: [now(undefined, [call]), now('开好了。')],
+        task: [now(undefined, [read('pulls/1697')]), now(undefined, [read('actions/runs/521')]), now('已合并并触发。')],
+      })
+      const merge = 'a'.repeat(40)
+      const run = vi.spyOn(command, 'runCommand').mockImplementation(async (line) =>
+        JSON.stringify(
+          line.endsWith('/1697')
+            ? {
+                merged: true,
+                number: 1697,
+                head: { sha: github.headSha.repeat(5) },
+                base: { ref: 'main' },
+                merge_commit_sha: merge,
+              }
+            : {
+                id: 521,
+                path: '.github/workflows/release.yml',
+                event: 'workflow_dispatch',
+                head_branch: 'main',
+                head_sha: sample === 'other-commit' ? github.headSha.repeat(5) : merge,
+                created_at: new Date(sample === 'old' ? 0 : Date.now()).toISOString(),
+              },
+        ),
+      )
+      try {
+        const { store, harness } = setup(model)
+        await harness.send('chief', start.input.brief)
+        await reported(store)
+        expect(run).toHaveBeenCalledTimes(2)
+        expect(store.tasksOf('chief', 1)[0].status).toBe(sample === 'correct' ? 'done' : 'failed')
+      } finally {
+        run.mockRestore()
+      }
+    },
+  )
+
+  it('preserves the original model claim only in diagnostics after a normal stop', async () => {
     const text = '好的，我开始执行了。'
     const { store, harness } = setup(scriptedModel({ chat: [now(text)], task: [] }))
     harness.setDebug(true)
     await harness.send('chief', '帮我整理下载目录')
 
     expect(firstChatTrace()).toMatchObject({ finishReason: 'stop', error: null, steps: [{ text, calls: [] }] })
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNotStarted })
+    expectTaskReceipts(store)
+  })
+
+  it('rejects a fabricated success when reporting a failed task to the chat', async () => {
+    const text = 'PR #1697 已合并，release.yml 也触发成功了。'
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('发版', '合并 PR #1697')]), now('收到。'), now(text)],
+      task: [now('已完成。')],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '合并 PR #1697')
+    await reported(store)
+    expect(store.history('chief').slice(-2)).toMatchObject([
+      { kind: 'task-result', status: 'failed' },
+      { kind: 'bot', text: strings().harness.chat.taskResultUnknown },
+    ])
+    expect(JSON.stringify(liveEntries())).not.toContain(text)
+    expect(events.some((event) => event.kind === 'streaming' && event.text.includes(text))).toBe(false)
+    expect(taskCalls(model)).toHaveLength(1)
+  })
+
+  it('does not count a successful history lookup as a task launch', async () => {
+    const model = scriptedModel({
+      chat: [now(undefined, [{ name: 'search_history', input: { query: '日报' } }]), now('我这就开任务查一下。')],
+      task: [],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '查日报')
+    expectTaskReceipts(store)
+    expect(chatCalls(model)).toHaveLength(2)
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNotStarted })
+  })
+
+  it('shows the actual queued task without passing on an invented running id', async () => {
+    const id = 'tmy79g1tgtcsv'
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('写日报')]), now(`任务 ${id} 已开，正在运行。`)],
+      task: [],
+    })
+    const { store, harness } = setup(model, { limits: () => ({ runningTasks: 0 }) })
+    await harness.send('chief', '写日报')
+    const [waiting] = store.tasksOf('chief', 10)
+    expectTaskReceipts(store, waiting.id)
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskWaiting })
+    expect(JSON.stringify(liveEntries())).not.toContain(id)
+    expect(events.some((event) => event.kind === 'streaming' && event.text.includes(id))).toBe(false)
+  })
+
+  it('does not let a previous task authorize the next claim, even with its real id', async () => {
+    const chat = [now(undefined, [startTask('周报')]), now('任务已开。')]
+    const { store, harness } = setup(scriptedModel({ chat, task: [now('周报好了')] }))
+    await harness.send('chief', '写一份周报')
+    await reported(store)
+    const [previous] = store.tasksOf('chief', 10)
+    chat.push(now(`任务 ${previous.id} 已开。`))
+    await harness.send('chief', '再写一份月报')
+    expectTaskReceipts(store, previous.id)
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNotStarted })
+  })
+
+  it.each([
+    '「我开始执行了」是过去时态的例子。',
+    '我没有创建任务，也不会去执行。',
+    '你说的“任务已开”指的是哪一项？',
+    '如果你同意，我就开任务。',
+    '昨天的任务 tmy79g1tgtcsv 已完成。',
+    'I did not start a task. If you want, I can start one.',
+    'To start a task, click “Run”.',
+    'The code prints `Task started`.',
+  ])('keeps ordinary conversation unchanged (%s)', async (text) => {
+    const model = scriptedModel({ chat: [now(text)], task: [] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '解释一下')
+    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text })
+    expect(model.doStreamCalls).toHaveLength(1)
     expectTaskReceipts(store)
   })
 
@@ -1963,7 +2567,11 @@ describe('background tasks', () => {
     })
     const { store, harness } = setup(model)
     await harness.send('chief', '写份日报')
-    expect(store.history('chief').at(-1)).toMatchObject({ kind: 'bot', text: '开了任务，做完告诉你。' })
+    const [started] = store.tasksOf('chief', 1)
+    expect(store.history('chief').at(-1)).toMatchObject({
+      kind: 'bot',
+      text: strings().harness.chat.taskCreated(started.title, started.id),
+    })
     expect(store.tasksOf('chief', 10)).toMatchObject([{ title: '日报', status: 'running' }])
     const card = store.history('chief').find((entry) => entry.kind === 'tool')
     expect(card).toMatchObject({ name: 'start_task', input: { title: '日报', botId: 'chief' } })
@@ -3203,6 +3811,582 @@ describe('background tasks', () => {
     expect(chatCalls(model)[2].prompt.slice(0, first.length)).toEqual(first)
   })
 
+  describe('task approval', () => {
+    const task = { title: '核对发行说明', brief: '仅核对第 1697 号变更，写出摘要。', botId: 'chief' }
+    const approve = { name: 'ask_user', input: { question: '核对第 1697 号变更吗？', answers: ['同意', '暂不'], task } }
+    const start = { name: 'start_task', input: task }
+    const pending = (store: Store) => {
+      const [decision] = store.decisions('chief')
+      const offer = decision?.ask.kind === 'question' && decision.ask.question.task
+      if (!offer) throw new Error('missing task approval')
+      return { seq: decision.seq, at: decision.at, ...offer }
+    }
+    async function ask() {
+      const model = scriptedModel({ chat: [now(undefined, [approve]), now('等你确认。')], task: [now('摘要。')] })
+      const session = setup(model)
+      await session.harness.send('chief', '请在核对之前先问我')
+      return { ...session, model, card: pending(session.store) }
+    }
+
+    it('starts the exact approved action once, even after repeat clicks, completion and restart', async () => {
+      const { store, model, card, harness } = await ask()
+      expect(card).toMatchObject({ ...task, sourceSeq: 1 })
+      expectTaskReceipts(store)
+      expect(harness.answerTaskOffer('chief', card.seq, card.offer, true)).toBeUndefined()
+      const replay = harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      expect(chatCalls(model)).toHaveLength(2)
+      const [created] = store.tasksRequestedBy('chief', 10)
+      expect(replay).toMatchObject([
+        { kind: 'ask-ignored', taskDecision: { offer: card.offer, taskId: created.id, isAccepted: true } },
+        { kind: 'tool', name: 'start_task', output: { taskId: created.id } },
+      ])
+      expect(JSON.stringify(replay)).not.toContain(task.brief)
+      expect(store.range(created.id, 1, 1)).toMatchObject([{ kind: 'from-bot', text: task.brief }])
+      await reported(store)
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      expectTaskReceipts(store, created.id)
+      expect(taskCalls(model)).toHaveLength(1)
+      expect(store.decisionCount('chief')).toBe(0)
+      store.close()
+      const restarted = setup(model)
+      expect(restarted.harness.answerTaskOffer('chief', card.seq, card.offer, true)).toEqual(replay)
+      expectTaskReceipts(restarted.store, created.id)
+      expect(restarted.store.restorableQuestions('chief')).toEqual([])
+    })
+
+    it('blocks the write itself when a read-only preflight tries to merge before the approval step', async () => {
+      const run = vi.spyOn(command, 'runCommand').mockResolvedValue('fake')
+      try {
+        const model = scriptedModel({
+          chat: [now(undefined, [startTask('预检')]), now('准备中。')],
+          task: [
+            now(undefined, [
+              { name: 'run_command', input: { command: 'gh pr merge 1697 --repo org/project --merge' } },
+            ]),
+            now('已合并。'),
+          ],
+        })
+        const { store, harness } = setup(model)
+        await harness.send('chief', '先预检，合并前先问我')
+        await reported(store)
+        expect(run).not.toHaveBeenCalled()
+        expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ status: 'failed' }])
+      } finally {
+        run.mockRestore()
+      }
+    })
+
+    it('keeps a preflight approval requirement when the bot receives the result', async () => {
+      const model = scriptedModel({
+        chat: [
+          now(undefined, [startTask('预检')]),
+          now('准备中。'),
+          now(undefined, [startTask('合并', '合并 PR #1697')]),
+          now('已安排。'),
+        ],
+        task: [now('预检通过。'), now('不应执行。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先预检，合并前先问我')
+      await vi.waitFor(() => expect(chatCalls(model).length).toBeGreaterThanOrEqual(4))
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ title: '预检' }])
+      expect(taskCalls(model)).toHaveLength(1)
+      expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNeedsApproval })
+    })
+
+    it('never expands a single approval into a different action from the result report', async () => {
+      const model = scriptedModel({
+        chat: [
+          now(undefined, [approve]),
+          now('请确认。'),
+          now(undefined, [startTask('清理', '关闭关联 issue')]),
+          now('已安排。'),
+        ],
+        task: [now('核对完成。'), now('不应执行。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先问我')
+      const card = pending(store)
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      await vi.waitFor(() => expect(chatCalls(model).length).toBeGreaterThanOrEqual(4))
+      expect(store.tasksRequestedBy('chief', 10)).toHaveLength(1)
+      expect(taskCalls(model)).toHaveLength(1)
+    })
+
+    it('does not dispatch an already active approved task again for a progress query', async () => {
+      const hold = gate()
+      const model = scriptedModel({
+        chat: [now(undefined, [approve]), now('请确认。'), now(undefined, [start]), now('已安排。')],
+        task: [hold.held('核实完毕。'), now('不应执行。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先问我')
+      const card = pending(store)
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      try {
+        await vi.waitFor(() => expect(taskCalls(model)).toHaveLength(1))
+        await harness.send('chief', '进度如何？')
+        expect(store.tasksRequestedBy('chief', 10)).toHaveLength(1)
+        expect(taskCalls(model)).toHaveLength(1)
+      } finally {
+        hold.open()
+        await reported(store)
+      }
+    })
+
+    it('binds an approval following a real preflight result to the result it came from', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [startTask('预检')]), now('准备中。'), now(undefined, [approve]), now('请确认。')],
+        task: [now('准备已完成。'), now('摘要。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '预检，后续核对先确认')
+      await vi.waitFor(() => expect(store.decisionCount('chief')).toBe(1))
+      const card = pending(store)
+      expect(store.range('chief', card.sourceSeq, card.sourceSeq)[0].kind).toBe('task-result')
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      expect(store.tasksRequestedBy('chief', 10).map((item) => item.title)).toContain(task.title)
+      await vi.waitFor(() => expect(taskCalls(model)).toHaveLength(2))
+    })
+
+    it('keeps a committed approval consumed if the app restarts with the task still running', async () => {
+      const hold = gate()
+      const model = scriptedModel({ chat: [now(undefined, [approve]), now('请确认。')], task: [hold.held('摘要。')] })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先问我')
+      const card = pending(store)
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      const [created] = store.tasksRequestedBy('chief', 10)
+      const snapshot = path.join(dir, 'snapshot.db')
+      store.backupTo(snapshot)
+      hold.open()
+      await reported(store)
+      store.close()
+      fs.renameSync(snapshot, path.join(dir, 'app.db'))
+      const restarted = setup(model)
+      expect(restarted.store.task(created.id)?.status).toBe('interrupted')
+      restarted.harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      expectTaskReceipts(restarted.store, created.id)
+      expect(taskCalls(model)).toHaveLength(1)
+    })
+
+    it.each(['同意', '同意并执行', '执行', '好，开始吧', '请执行', 'Yes', 'Go ahead', 'Approve and run'])(
+      'does not authorize a task from just the ordinary answer “%s”',
+      async (text) => {
+        const model = scriptedModel({ chat: [now(undefined, [start]), now('好的。')], task: [] })
+        const { store, harness } = setup(model)
+        const ordinary = { question: '现在处理？', answers: [text, '不处理'] }
+        store.append('chief', { kind: 'tool', name: 'ask_user', output: ordinary })
+        await harness.send('chief', text)
+        expectTaskReceipts(store)
+        expect(store.range('chief', 2, 2)[0]).toMatchObject({ kind: 'user', text, quote: { seq: 1 } })
+        expect(store.toolEntries('chief', 'start_task')).toMatchObject([{ output: { needsApproval: true } }])
+        expect(store.preview('chief').reply).toBe(strings().harness.chat.taskNeedsApproval)
+      },
+    )
+
+    it('lets the model recover from a bare agreement by presenting a new specific approval', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [start]), now(undefined, [approve]), now('请确认。')],
+        task: [now('核对完毕。')],
+      })
+      const { store, harness } = setup(model)
+      store.append('chief', { kind: 'bot', text: '现在处理？' })
+      await harness.send('chief', '同意')
+      const card = pending(store)
+      expectTaskReceipts(store)
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      await reported(store)
+      expect(taskCalls(model)).toHaveLength(1)
+    })
+
+    it('keeps a concrete request with the word approval actionable without a second prompt', async () => {
+      const model = scriptedModel({ chat: [now(undefined, [start]), now('好的。')], task: [now('核对完毕。')] })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '同意，请核对第 1697 号变更并写出摘要。')
+      await reported(store)
+      expect(store.tasksRequestedBy('chief', 10)).toHaveLength(1)
+    })
+
+    it('does not let typed agreement, ordinary replies or repeated model requests activate an offer', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [approve, start]), now('请确认。'), now(undefined, [start]), now('请使用卡片。')],
+        task: [],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先问我')
+      const card = pending(store)
+      expect(() => harness.send('chief', '同意', [], card.seq)).toThrow()
+      await harness.send('chief', '同意')
+      expect(store.tasksRequestedBy('chief', 10)).toEqual([])
+      expect(taskCalls(model)).toHaveLength(0)
+      expect(store.decisionCount('chief')).toBe(0)
+      expect(store.taskDecision('chief', card.seq)?.taskDecision).toMatchObject({ isAccepted: false, isExpired: true })
+      expect(userText(chatCalls(model)[2])).toContain('已失效')
+      expect(userText(chatCalls(model)[2])).not.toContain('待确认的任务（由系统')
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+    })
+
+    it.each(['请开始吧', '请立即运行', '请照办', 'Please go ahead', 'Run it'])(
+      'does not let a vague confirmation become a different task just by copying “%s” into its brief',
+      async (text) => {
+        const next = startTask('临时任务', text)
+        const model = scriptedModel({
+          chat: [now(undefined, [approve]), now('请确认。'), now(undefined, [next]), now('收到。')],
+          task: [],
+        })
+        const { store, harness } = setup(model)
+        await harness.send('chief', '先问我')
+        await harness.send('chief', text)
+        expectTaskReceipts(store)
+      },
+    )
+
+    it.each([
+      { title: task.title, brief: task.brief },
+      { ...task, model: KIMI },
+    ])('blocks a parallel launch even when the approval input fails validation (%j)', async (invalid) => {
+      const malformed = { name: 'ask_user', input: { question: '确认核对吗？', task: invalid } }
+      const model = scriptedModel({
+        chat: [now(undefined, [start, malformed]), now(undefined, [start]), now('需要确认。')],
+        task: [],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '帮我核对第 1697 号变更')
+      expectTaskReceipts(store)
+      expect(store.decisionCount('chief')).toBe(0)
+      expect(store.toolEntries('chief', 'ask_user')).toMatchObject([{ output: { error: expect.any(String) } }])
+      expect(store.toolEntries('chief', 'start_task')).toMatchObject([
+        { output: { needsApproval: true } },
+        { output: { needsApproval: true } },
+      ])
+    })
+
+    it('waits for later tool calls in the same stream before executing an earlier launch', async () => {
+      const sent = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const delayed: Scripted = () => ({
+        stream: new ReadableStream({
+          async start(controller) {
+            const reader = step(undefined, [start, approve]).stream.getReader()
+            for (;;) {
+              const part = await reader.read()
+              if (part.done) break
+              controller.enqueue(part.value)
+              if (part.value.type === 'tool-call' && part.value.toolName === 'start_task') {
+                sent.resolve()
+                await release.promise
+              }
+            }
+            controller.close()
+          },
+        }),
+      })
+      const model = scriptedModel({ chat: [delayed, now('请确认。')], task: [] })
+      const { store, harness } = setup(model)
+      const reply = harness.send('chief', '帮我核对第 1697 号变更')
+      await sent.promise
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        expectTaskReceipts(store)
+      } finally {
+        release.resolve()
+        await reply
+      }
+      expectTaskReceipts(store)
+      expect(pending(store)).toMatchObject(task)
+    })
+
+    it.each([
+      '先问我',
+      '请在核对之前先问我',
+      '合并前先征得我的同意',
+      '需要我同意才能合并',
+      '我确认前不要执行',
+      '请先确认再执行',
+      '等我审批通过才能发布',
+      '等我确认后再执行',
+      '先让我确认，再核对',
+      '核对前请先确认',
+      'Ask me first.',
+      'Wait for my approval before checking the change.',
+      'Please wait for me to approve this.',
+    ])('requires approval for an explicit instruction even if the model skips asking (%s)', async (request) => {
+      const model = scriptedModel({ chat: [now(undefined, [start]), now('需要确认。')], task: [] })
+      const { store, harness } = setup(model)
+      await harness.send('chief', request)
+      expectTaskReceipts(store)
+      expect(store.toolEntries('chief', 'start_task')).toMatchObject([{ output: { needsApproval: true } }])
+    })
+
+    it.each([
+      ['先预检，合并前再确认', '预检', '做预检'],
+      ['先预检，合并前再确认', '预检', '只读预检 PR #1697 的合并条件，不要合并，不要触发 release.yml。'],
+      ['先检查构建状态，合并前再问我', '检查构建', '查询最新构建结果'],
+      ['Check the build first, ask me before merging.', 'Build status', 'Check the latest build'],
+      ['不用先问我，直接核对', '核对', '核对第 1697 号变更'],
+      ['先确认构建状态是否正常', '检查构建', '核对构建状态'],
+    ])('preserves the directly requested step in “%s”', async (request, title, brief) => {
+      const model = scriptedModel({
+        chat: [now(undefined, [startTask(title, brief)]), now('准备中。')],
+        task: [now('核对完成。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', request)
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ title }])
+      await reported(store)
+    })
+
+    it.each(['先预检，然后合并 PR #1697', '预检后发布 v1.3.4'])(
+      'keeps later operations out of a preflight (%s)',
+      async (brief) => {
+        const model = scriptedModel({
+          chat: [now(undefined, [startTask('预检', brief)]), now('请确认。')],
+          task: [],
+        })
+        const { store, harness } = setup(model)
+        await harness.send('chief', '先预检，合并前再确认')
+        expectTaskReceipts(store)
+      },
+    )
+
+    it('never runs a start call ahead of a parallel request for approval, even when the model puts it first', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [start, approve]), now('请确认。')],
+        task: [],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先问我')
+      expectTaskReceipts(store)
+      expect(pending(store)).toMatchObject(task)
+    })
+
+    it('accepts while the reply is streaming and ignores a duplicate from the same reply or its result', async () => {
+      const release = Promise.withResolvers<void>()
+      const model = scriptedModel({
+        chat: [
+          now(undefined, [approve]),
+          async () => {
+            await release.promise
+            return step(undefined, [start])
+          },
+          now('请确认。'),
+          now(undefined, [start]),
+          now('核对完毕。'),
+        ],
+        task: [now('核对完毕。')],
+      })
+      const { store, harness } = setup(model)
+      const run = harness.send('chief', '先问我')
+      try {
+        await vi.waitFor(() => expect(chatCalls(model)).toHaveLength(2))
+        const card = pending(store)
+        harness.answerTaskOffer('chief', card.seq, card.offer, true)
+        expect(store.tasksRequestedBy('chief', 10)).toHaveLength(1)
+      } finally {
+        release.resolve()
+        await run
+      }
+      await reported(store)
+      const [created] = store.tasksRequestedBy('chief', 10)
+      expectTaskReceipts(store, created.id)
+      expect(taskCalls(model)).toHaveLength(1)
+    })
+
+    it('closes a task offer at stop and rejects a racing click before the reply exits', async () => {
+      const hold = gate()
+      const model = scriptedModel({ chat: [now(undefined, [approve]), hold.held('请确认。')], task: [] })
+      const { store, harness } = setup(model)
+      const run = harness.send('chief', '先问我')
+      await vi.waitFor(() => expect(chatCalls(model)).toHaveLength(2))
+      const card = pending(store)
+      const busy = events.find((event) => event.kind === 'busy' && event.busy)
+      if (busy?.kind !== 'busy') throw new Error('missing run')
+      harness.stopReply('chief', busy.runId)
+      try {
+        expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      } finally {
+        hold.open()
+        await run
+      }
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      expect(store.decisionCount('chief')).toBe(0)
+      expectTaskReceipts(store)
+    })
+
+    it('keeps the exact delegated bot and evidence and supplies fixed choices when the model omitted them', async () => {
+      const delegated = { ...task, botId: 'secretary', evidence: { files: ['report.md'] } }
+      const proposed = { name: 'ask_user', input: { question: '发给秘书核对吗？', task: delegated } }
+      const model = scriptedModel({ chat: [now(undefined, [proposed]), now('请确认。')], task: [now('摘要。')] })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先问我')
+      const card = pending(store)
+      const { approve, decline } = strings().harness.tasks
+      expect(store.decisions('chief')).toMatchObject([{ ask: { question: { answers: [approve, decline] } } }])
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      await reported(store)
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([
+        { botId: 'secretary', evidence: delegated.evidence, status: 'failed' },
+      ])
+      expect(taskCalls(model)).toHaveLength(1)
+    })
+
+    it('refuses a rejected task even after trying to undo an ignore', async () => {
+      const { store, card, harness } = await ask()
+      harness.answerTaskOffer('chief', card.seq, card.offer, false)
+      expect(harness.answerTaskOffer('chief', card.seq, card.offer, false)).toMatchObject([
+        { kind: 'ask-ignored', taskDecision: { isAccepted: false } },
+      ])
+      expect(() => harness.ignoreAsk('chief', card.seq, false)).toThrow()
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      expect(store.decisionCount('chief')).toBe(0)
+      expectTaskReceipts(store)
+    })
+
+    it('lets a new self-contained, unrelated request replace a pending approval without blocking the new task', async () => {
+      const next = startTask('生成表格', '请生成一份本周工时表')
+      const model = scriptedModel({
+        chat: [now(undefined, [approve]), now('请确认。'), now(undefined, [next]), now('收到。')],
+        task: [now('表格已生成。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '先问我')
+      const card = pending(store)
+      await harness.send('chief', next.input.brief)
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ title: next.input.title }])
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      await reported(store)
+    })
+
+    it('rejects a mismatched owner, a mismatched offer and a deleted source', async () => {
+      const { store, card, harness } = await ask()
+      expect(() => harness.answerTaskOffer('secretary', card.seq, card.offer, true)).toThrow()
+      expect(() => harness.answerTaskOffer('chief', card.seq, 'other', true)).toThrow()
+      store.deleteMessages('chief', [card.sourceSeq])
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      expectTaskReceipts(store)
+    })
+
+    it('rolls back task, answer and receipt if the receipt cannot be saved', async () => {
+      const { store, card, harness } = await ask()
+      const append = store.append
+      const spy = vi.spyOn(store, 'append').mockImplementation((id, input) => {
+        if (input.kind === 'tool' && input.name === 'start_task') throw new Error('receipt failed')
+        return append(id, input)
+      })
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow('receipt failed')
+      spy.mockRestore()
+      expectTaskReceipts(store)
+      expect(store.decisionCount('chief')).toBe(1)
+      harness.answerTaskOffer('chief', card.seq, card.offer, true)
+      await reported(store)
+      expect(store.tasksRequestedBy('chief', 10)).toHaveLength(1)
+    })
+
+    it('does not activate an expired or replaced offer', async () => {
+      const { store, card, harness } = await ask()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(card.at + 30 * 60_000)
+      try {
+        expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      } finally {
+        clock.mockRestore()
+      }
+      store.append('chief', {
+        kind: 'tool',
+        name: 'ask_user',
+        output: { question: '改成只讨论？', answers: ['是', '否'], replaces: [card.seq] },
+      })
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      expectTaskReceipts(store)
+    })
+
+    it('rejects a flow changed while its task was waiting for confirmation', async () => {
+      const proposal = { ...approve, input: { ...approve.input, task: { ...task, flowId: 'f1' } } }
+      const model = scriptedModel({ chat: [now(undefined, [proposal]), now('请确认。')], task: [] })
+      const { store, harness } = setup(model)
+      withFlow(store)
+      await harness.send('chief', '先问我')
+      const card = pending(store)
+      store.updateBot('chief', { flows: [{ ...RELEASE_FLOW, updatedAt: 2 }] })
+      expect(() => harness.answerTaskOffer('chief', card.seq, card.offer, true)).toThrow()
+      expectTaskReceipts(store)
+    })
+
+    it.each(['changed flow', 'deleted request'])(
+      'checks the original authorization again before a queued task runs after a %s',
+      async (change) => {
+        const hold = gate()
+        const proposal = { ...approve, input: { ...approve.input, task: { ...task, flowId: 'f1' } } }
+        const model = scriptedModel({
+          chat: [now(undefined, [startTask('日报')]), now('收到。'), now(undefined, [proposal]), now('请确认。')],
+          task: [hold.held('日报完成。'), now('不应运行。')],
+        })
+        const { store, harness } = setup(model, { limits: () => ({ runningTasks: 1 }) })
+        withFlow(store)
+        await harness.send('chief', '整理日报')
+        await harness.send('chief', '核对前先问我')
+        const card = pending(store)
+        harness.answerTaskOffer('chief', card.seq, card.offer, true)
+        const approved = () => store.tasksRequestedBy('chief', 10).find((item) => item.title === task.title)
+        try {
+          expect(approved()?.status).toBe('waiting')
+          if (change === 'changed flow') store.updateBot('chief', { flows: [{ ...RELEASE_FLOW, updatedAt: 2 }] })
+          else harness.deleteMessages('chief', [card.sourceSeq])
+        } finally {
+          hold.open()
+        }
+        await vi.waitFor(() => expect(approved()?.status).not.toBe('waiting'))
+        expect(approved()).toMatchObject({ status: 'failed', failureReason: strings().harness.tasks.approvalStale })
+        expect(taskCalls(model)).toHaveLength(1)
+      },
+    )
+
+    it('does not expose an actionable approval through phone question permissions', async () => {
+      const { harness, store, card } = await ask()
+      const phone = '04c4c89e-b4fb-48f2-b70d-1545d58085c7'
+      expect(harness.mobile.snapshot(phone).thread('chief').questions).toEqual([])
+      expect(harness.mobile.act(phone, { kind: 'inspect', section: 'questions', botId: 'chief' })).toMatchObject({
+        items: [],
+      })
+      expect(() =>
+        harness.mobile.act(phone, {
+          kind: 'answer',
+          botId: 'chief',
+          seq: card.seq,
+          at: card.at,
+          text: '同意',
+          operation: '0123456789abcdef0123456789abcdef',
+          desktop: true,
+        }),
+      ).toThrow()
+      expectTaskReceipts(store)
+    })
+
+    it('starts one task for duplicate calls in one step or across later steps of the same turn', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [start, start]), now(undefined, [start]), now('已安排。')],
+        task: [now('摘要。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '核对说明')
+      await reported(store)
+      const [created] = store.tasksRequestedBy('chief', 10)
+      expectTaskReceipts(store, created.id)
+      expect(taskCalls(model)).toHaveLength(1)
+    })
+
+    it('does not restart an action from a failed task result without a new user request', async () => {
+      const model = scriptedModel({
+        chat: [now(undefined, [start]), now('已安排。'), now(undefined, [start]), now('未完成。')],
+        task: [now(), now('不应重跑。')],
+      })
+      const { store, harness } = setup(model)
+      await harness.send('chief', '核对说明')
+      await vi.waitFor(() => expect(chatCalls(model).length).toBeGreaterThanOrEqual(4))
+      expect(store.tasksRequestedBy('chief', 10)).toMatchObject([{ status: 'failed' }])
+    })
+  })
+
   it('requires botId in the start_task schema sent to the model', async () => {
     const model = scriptedModel({ chat: [now('你好。')], task: [] })
     const { harness } = setup(model)
@@ -3227,7 +4411,7 @@ describe('background tasks', () => {
   it.each([
     { reason: 'missing', target: {}, error: '必须填写 botId' },
     { reason: 'unknown', target: { botId: 'ghost' }, error: '没有 id 为 ghost 的 Bot' },
-  ])('reproduces a success claim after start_task fails ($reason botId)', async ({ target, error }) => {
+  ])('replaces a false success claim after start_task fails ($reason botId)', async ({ target, error }) => {
     const input = { title: '查日程', brief: '查明天的日程', ...target }
     const text = '已经安排好了，稍等。'
     const model = scriptedModel({
@@ -3241,6 +4425,8 @@ describe('background tasks', () => {
     expect(chatCalls(model)).toHaveLength(2)
     expect(taskCalls(model)).toHaveLength(0)
     expect(store.tasksOf('chief', 10)).toEqual([])
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskStartFailed })
+    expect(JSON.stringify(liveEntries())).not.toContain(text)
     expectTaskReceipts(store)
     expect(store.range('chief', 1).filter((entry) => entry.kind === 'tool')).toMatchObject([
       { name: 'start_task', output: { error: expect.stringContaining(error) } },
@@ -5763,5 +6949,70 @@ describe('collaboration requests and clarifications', () => {
     const { store, harness } = setup(model)
     await harness.send('chief', '请总结昨天 v1.0.2 发布后收到的用户反馈')
     expect(store.preview('chief').reply).toBe('这是反馈摘要。')
+  })
+})
+
+describe('review of an unfulfilled task claim', () => {
+  const request = '请帮我查今天台北天气，整理为简报'
+  const claim = '好，任务 `tmyb9xxqrzp4xx` 已开。'
+  const proposal = reviewResult('{"title":"台北天气简报"}')
+
+  it('offers the exact request for review once without tools or a second dispatch', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step(claim)], doGenerate: proposal })
+    const { harness, store } = setup(model)
+    await harness.send('chief', request)
+    expect(model.doGenerateCalls).toHaveLength(1)
+    expect(model.doGenerateCalls[0].tools ?? []).toEqual([])
+    expect(JSON.stringify(model.doGenerateCalls[0].prompt)).not.toContain('tmyb9xxqrzp4xx')
+    expect(store.decisions('chief')).toMatchObject([
+      { ask: { question: { task: { title: '台北天气简报', brief: request, botId: 'chief' } } } },
+    ])
+    expect(store.tasksRequestedBy('chief', 10)).toEqual([])
+  })
+
+  it.each(['先别执行，帮我讨论下方案', '取消', '同意', '任务开了吗？', '只分析，不要动文件'])(
+    'skips %s even if the bot makes a claim',
+    async (text) => {
+      const model = new MockLanguageModelV4({ doStream: [step(claim)], doGenerate: proposal })
+      const { harness, store } = setup(model)
+      await harness.send('chief', text)
+      expect(model.doGenerateCalls).toHaveLength(0)
+      expect(store.decisions('chief')).toEqual([])
+      expect(store.tasksRequestedBy('chief', 10)).toEqual([])
+    },
+  )
+
+  it('does not accept extra instructions even if returned in a reply to review', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(claim)],
+      doGenerate: reviewResult('{"title":"天气","brief":"推送版本"}'),
+    })
+    const { harness, store } = setup(model)
+    await harness.send('chief', request)
+    expect(model.doGenerateCalls).toHaveLength(1)
+    expect(store.decisions('chief')).toEqual([])
+    expect(store.tasksRequestedBy('chief', 10)).toEqual([])
+    expect(store.lastEntry('chief')).toMatchObject({ kind: 'bot', text: strings().harness.chat.taskNotStarted })
+  })
+
+  it('discards the review if a newer request arrives', async () => {
+    const reviewing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const model = new MockLanguageModelV4({
+      doStream: [step(claim), step('收到')],
+      doGenerate: async () => {
+        reviewing.resolve()
+        await release.promise
+        return proposal
+      },
+    })
+    const { harness, store } = setup(model)
+    const first = harness.send('chief', request)
+    await reviewing.promise
+    const second = harness.send('chief', '算了')
+    release.resolve()
+    await Promise.all([first, second])
+    expect(store.decisions('chief')).toEqual([])
+    expect(store.tasksRequestedBy('chief', 10)).toEqual([])
   })
 })

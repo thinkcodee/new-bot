@@ -13,6 +13,15 @@ if find "$app" \( -iname '*.gguf' -o -name 'Qwen-LICENSE.txt' -o -name 'llama-LI
   exit 1
 fi
 plutil -lint "$app/Info.plist"
+icon=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$app/Info.plist")
+if ! assetutil --info "$app/Assets.car" | jq -e --arg icon "$icon" '
+  map(select(.Name == $icon and .AssetType == "Icon Image" and .PixelWidth == 1024 and .PixelHeight == 1024))
+  | length > 0 and all(.Opaque == true)
+' >/dev/null; then
+  echo "Provide an opaque 1024x1024 app icon for every iOS appearance." >&2
+  exit 1
+fi
+test "$(plutil -extract LSSupportsOpeningDocumentsInPlace raw -o - "$app/Info.plist")" = false
 widget="$app/PlugIns/DecisionActivity.appex"
 test -s "$widget/DecisionActivity"
 test -s "$widget/Assets.car"

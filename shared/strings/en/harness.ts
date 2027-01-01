@@ -20,6 +20,22 @@ export const harness: Strings['harness'] = {
     changed: 'The requesting bot’s flow has changed. Neither flow was updated. Please request again.',
   },
   chat: {
+    taskCreated: (title, id) => `Created task “${title}” (${id}).`,
+    taskAlreadyActive: 'A task is already handling this request. No duplicate was created. Check progress in Activity.',
+    taskAlreadyAttempted:
+      'This action already has a task. No duplicate was created. Check its progress and result in Activity.',
+    taskStatus: (id, phase) => `Task ${id} · ${phase}`,
+    taskStatusUnknown: 'Could not verify that task in this chat. Check the task ID in Activity.',
+    taskNeedsApproval:
+      'No task was created. Ask the bot for a task request and review the scope before approving it on the card.',
+    taskNotStarted: 'No background task was created for this request. The proposed work has not started.',
+    taskStartFailed: 'Could not create the task. Check the request and the bot assigned to it.',
+    taskReceiptMismatch: 'The reply doesn’t match the task record. Check the task card for this request.',
+    taskQueued: (title, id) => `Task “${title}” (${id}) is queued.`,
+    taskResultUnknown: 'Task completion could not be verified. Check for external changes before trying again.',
+    taskWaiting: 'The task was created and is waiting in the queue.',
+    taskPendingApproval: 'Review the confirmation card before this task can be created.',
+    taskReceiptUnknown: 'No task receipt was received. Check Activity before trying again to avoid running it twice.',
     attachment: '(attachment)',
     mobileReceipt:
       'This phone message did not start a task. The ID in the reply cannot confirm a task was created. Check Activity on your computer for existing tasks and send any new request there.',
@@ -99,6 +115,11 @@ export const harness: Strings['harness'] = {
     releaseError: 'Could not check the GitHub release. Will retry automatically.',
   },
   tasks: {
+    reviewRequest: 'Create a task using your exact request?',
+    approvalStale: 'This request expired or the chat changed. Review the latest request before confirming.',
+    approve: 'Approve and run',
+    decline: 'Decline',
+    unverified: (target) => `Could not verify completion of “${target}”. Check the result before running it again.`,
     revisionChanged: 'This task has new instructions. Review them before sending.',
     tooManyChanges: 'This task has too many updates. Check its progress before starting another task.',
     notDelivered: 'The task ended before the new instructions reached it. Check what was done before continuing.',

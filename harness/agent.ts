@@ -25,11 +25,13 @@ import type { CodingAgents } from './codingAgents'
 import type { Mcp } from './mcp'
 import { miniAppFolder, miniAppOf } from './miniApps'
 import { systemSections, turnNote } from './prompt'
+import { reviewTask } from './reviewTask'
 import { createQuestionReviewer } from './reviewQuestions'
 import { type ModelChoices, type ModelObject, modelIdOf, runModel } from './runModel'
 import type { Skills } from './skills'
 import type { Store } from './store'
 import { prepareTaskControl, type TaskControl } from './taskControl'
+import { createTaskOffers } from './taskOffer'
 import { createTaskRunner } from './tasks'
 import { taskConclusionText } from './taskTranscript'
 import { taskView } from './taskViews'
@@ -89,6 +91,9 @@ export function createHarness(options: HarnessOptions) {
   >()
   const track = (id: string, d: number) => inFlight.set(id, (inFlight.get(id) ?? 0) + d)
   const tasks = createTaskRunner({ ...options, emit, deliver })
+  const offers = createTaskOffers(store, tasks, emit, (id) =>
+    Boolean(replies.get(id)?.stop.signal.aborted || batches.get(id)?.inputs.some((entry) => entry.kind === 'user')),
+  )
   const collaborations = createCollaborations(store, emit, tasks.checkFollowUps)
   const questionReviews = createQuestionReviewer(store, emit)
   const { switchModel, ...settings } = createBotSettings({ ...options, emit, onChange: refreshContext })
@@ -118,6 +123,8 @@ export function createHarness(options: HarnessOptions) {
     const reply = replies.get(botId)
     const { model: chatModel, customPrompt } = reply?.brain ?? state.bots[botId]
     const bot = { ...state.bots[botId], model: chatModel, customPrompt }
+    const pending = store.decisions(botId)
+    const open = inputs.length ? offers.expire(botId, pending) : pending
     const { messages: prior, transcript } = readTranscript(botId, images, isDebug)
     const current = limits()
     const active = store.unfinishedTasks()
@@ -143,7 +150,6 @@ export function createHarness(options: HarnessOptions) {
       },
       options.isOkrOn(),
     )
-    const pending = store.decisions(botId)
     const isCurrent = () =>
       reply === replies.get(botId) &&
       !reply?.stop.signal.aborted &&
@@ -159,6 +165,7 @@ export function createHarness(options: HarnessOptions) {
       isCurrent,
       delegated,
       inputs,
+      pending,
       main: reply?.main,
       signal: reply?.stop.signal,
       isOkrOn: options.isOkrOn(),
@@ -169,7 +176,7 @@ export function createHarness(options: HarnessOptions) {
     const sources = inputs.filter((entry) => entry.kind === 'user')
     const note = [
       taskContext,
-      turnNote(tasksOfBot, current.endedTasksShown, new Date(), delegated, pending),
+      turnNote(tasksOfBot, current.endedTasksShown, new Date(), delegated, open),
       collaborationNote(store, botId),
       requiredAsk && 'accepts' in requiredAsk && requiredAsk.reminder,
       sources.length > 1 && '本轮用户消息的序号（按顺序）：' + sources.map((entry) => entry.seq).join('、'),
@@ -217,7 +224,7 @@ export function createHarness(options: HarnessOptions) {
       let counted: ContextView = context
       emit({ kind: 'context', botId, context })
       const maxSteps = limits().chatSteps
-      const { finishReason } = await runTurn({
+      const { finishReason, canReviewTask } = await runTurn({
         store,
         botId,
         transcriptId: botId,
@@ -227,6 +234,7 @@ export function createHarness(options: HarnessOptions) {
         messages,
         tools,
         requiredAsk,
+        inputs: read,
         maxSteps,
         silenceSeconds: limits().modelSilenceSeconds,
         stopSignal: stop.signal,
@@ -258,12 +266,15 @@ export function createHarness(options: HarnessOptions) {
         },
       })
       if (finishReason === 'tool-calls') throw new Error(strings().harness.chat.outOfSteps(maxSteps))
+      if (canReviewTask && !control && !phone && !pending.length && maxSteps > 1)
+        await reviewTask({ store, emit, botId, runId, model: model.current, read, isCurrent, signal: stop.signal })
       if (pending.length && !requiredAsk && isCurrent())
         questionReviews.start({ botId, runId, model: model.current, inputs: read, pending })
     } catch (error) {
       if (!stop.signal.aborted) throw error
     } finally {
       replies.delete(botId)
+      if (stop.signal.aborted) offers.expire(botId, store.decisions(botId), read)
       emit({ kind: 'busy', botId, busy: false, runId })
       refreshContext(botId)
     }
@@ -366,6 +377,7 @@ export function createHarness(options: HarnessOptions) {
       return deliver(botId, { kind: 'user', text, miniApp: miniAppRef(botId, miniAppId, true) })
     },
     startRoutine: tasks.startRoutine,
+    answerTaskOffer: offers.answer,
     checkFollowUps: tasks.checkFollowUps,
     answerCollaboration: collaborations.answerCollaboration,
     /** For debug mode: null for a bot the harness does not know (yet). */
@@ -396,10 +408,6 @@ export function createHarness(options: HarnessOptions) {
     startWaitingTasks: tasks.startWaiting,
     stopAllTasks: tasks.stopAll,
     ...settings,
-    /**
-     * The user answered an install card in this bot's chat. The answer is recorded at once, not with the next turn: the
-     * card shows it from then on, whatever becomes of that turn, in which the bot reads it and says so.
-     */
     answerSkillOffer(botId: string, offer: string, names: string[]) {
       const card = store.chatOffer(botId, offer)
       if (card?.ask.kind !== 'skill' || card.status === 'expired') throw new Error(strings().harness.skills.offerGone)
@@ -426,15 +434,15 @@ export function createHarness(options: HarnessOptions) {
     deleteMessages(botId: string, seqs: number[]) {
       if (!store.get().roster.includes(botId)) throw new Error(strings().harness.unknownBot(botId))
       store.deleteMessages(botId, seqs)
+      offers.expire(botId, store.decisions(botId))
       collaborations.invalidate(botId, seqs)
       questionReviews.cancel(botId)
       emit({ kind: 'deleted', botId, seqs, count: store.decisionCount(botId), preview: store.preview(botId) })
     },
-    /**
-     * The user lets an ask in this bot's chat go without answering it: it stops waiting, and the bot reads that at its
-     * next turn, it is not woken for it. isIgnored false takes that back.
-     */
     ignoreAsk(botId: string, seq: number, isIgnored: boolean) {
+      const [entry] = store.range(botId, seq, seq)
+      const ask = entry && askOf(entry)
+      if (ask?.kind === 'question' && ask.question.task) throw new Error(strings().harness.askNotWaiting)
       questionReviews.cancel(botId)
       if (!isIgnored) {
         store.unignoreAsk(botId, seq)

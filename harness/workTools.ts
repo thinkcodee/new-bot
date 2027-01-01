@@ -1,16 +1,21 @@
 import { tool } from 'ai'
 import { z } from 'zod'
 import type { Limits } from '../shared/limits'
+import type { TaskEvidence } from '../shared/taskEvidence'
 import { codingAgentRunBy } from './codingAgentCommand'
 import type { CodingAgentName } from './codingAgents'
 import { runCommand } from './command'
 import { commandShell } from './commandShell'
+import { githubAction, type GitHubAction } from './githubAction'
 import { Offset } from './textWindow'
 import { fetchUrl } from './web'
 import { type SearchConfig, webSearch } from './webSearch'
 import type { Workspace } from './workspace'
 
 interface WorkContext {
+  isFollowUpApprovalRequired?: true
+  github?: TaskEvidence['github']
+  checkWrite?: (kind: GitHubAction['kind']) => void
   workspace: Workspace
   searchConfig: () => SearchConfig | null
   limits: Limits
@@ -19,8 +24,18 @@ interface WorkContext {
 }
 
 /** Files, the web and progress: the tools that do the work itself. */
-export function workTools({ workspace, searchConfig, limits, onStatus, codingAgents }: WorkContext) {
+export function workTools({
+  workspace,
+  searchConfig,
+  limits,
+  onStatus,
+  codingAgents,
+  github,
+  checkWrite,
+  isFollowUpApprovalRequired,
+}: WorkContext) {
   const shell = commandShell()
+  const attempted = new Set<string>()
   return {
     set_status: tool({
       description:
@@ -83,6 +98,14 @@ export function workTools({ workspace, searchConfig, limits, onStatus, codingAge
           throw new Error(
             `run_command 不让编程 Agent（${agent.binary}）干活：这里看不到它的进度，跑满 ${limits.commandTimeoutMinutes} 分钟就会被中止。把这件活交给 run_coding_agent（agent 填 ${agent.id}），任务说明要求的模型和思考强度填在它的 model、effort 里`,
           )
+        const action = githubAction(command, github)
+        if (action) {
+          if (isFollowUpApprovalRequired) throw new Error('本次只允许预检。请返回检查结果，等待用户批准后续操作。')
+          checkWrite?.(action.kind)
+          const key = github ? action.kind : action.key
+          if (attempted.has(key)) throw new Error('本任务已尝试过这个 GitHub 操作。本次没有重复执行，请只读核实结果。')
+          attempted.add(key)
+        }
         return runCommand(
           command,
           workspace.root,

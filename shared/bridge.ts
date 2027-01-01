@@ -94,6 +94,7 @@ export interface AppBridge {
   // the user's answer to a duty card in botId's chat; isReviewOn: the weekly review, as the card's switch was left. Throws
   // a readable reason once the card is void: answered, replaced by a newer card, or another version agreed meanwhile
   answerDutyOffer: (botId: string, offer: string, isAccepted: boolean, isReviewOn: boolean) => Promise<void>
+  answerTaskOffer: (botId: string, seq: number, offer: string, isAccepted: boolean) => Promise<void | Entry[]>
   // the user ignores the ask at seq in botId's chat: it stops waiting on them, and the bot is not woken. false takes that
   // back; throws a readable reason when the ask no longer waits
   ignoreAsk: (botId: string, seq: number, isIgnored: boolean) => Promise<void>
@@ -253,6 +254,15 @@ export const Entry = z.discriminatedUnion('kind', [
     kind: z.literal('ask-ignored'),
     ask: z.number().int(),
     isAutomatic: z.literal(true).optional(),
+    taskDecision: z
+      .object({
+        offer: z.string(),
+        isAccepted: z.boolean(),
+        isExpired: z.literal(true).optional(),
+        isDuplicate: z.literal(true).optional(),
+        taskId: z.string().optional(),
+      })
+      .optional(),
   }),
   // the user saved a file of the library in the app: its whole text after; the bot is not woken, it reads this next turn
   // content: absent where the chat is read as history; only the version history reads it

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { Entry } from '../shared/bridge'
 import { isSkillOfferFresh } from '../shared/skill'
-import { type Decision, pendingDecisions } from '../shared/decisions'
+import { type Decision, isTaskOfferFresh, pendingDecisions } from '../shared/decisions'
 import { decisionKey } from './decisionKey'
 import type { SendKey } from './preferences'
 import { useAutoDismiss } from './ui/useAutoDismiss'
@@ -51,7 +51,8 @@ export function useDecisions({ botId, entries, answering, answerDraft, onReply, 
     ({ seq, at, ask }) =>
       !answering.includes(seq) &&
       !hidden.includes(decisionKey(botId, seq)) &&
-      (ask.kind !== 'skill' || isSkillOfferFresh(at, now)),
+      (ask.kind !== 'skill' || isSkillOfferFresh(at, now)) &&
+      (ask.kind !== 'question' || !ask.question.task || isTaskOfferFresh(at, now)),
   )
   const shown = opened?.botId === botId ? pending.find(({ seq }) => seq === opened.seq) : undefined
 

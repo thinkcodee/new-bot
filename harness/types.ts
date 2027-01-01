@@ -9,6 +9,7 @@ import { listOf } from '../shared/listOf'
 import { MiniApp } from '../shared/miniApp'
 import { ModelChoice } from '../shared/modelServices'
 import { Skill } from '../shared/skill'
+import { TaskEvidence } from '../shared/taskEvidence'
 import { TaskAgent } from '../shared/taskProcess'
 import type { TokenCounts } from '../shared/usage'
 import { Routine } from './routines'
@@ -65,6 +66,9 @@ export const HarnessState = z.object({
 export type HarnessState = z.infer<typeof HarnessState>
 
 export const Task = z.object({
+  approvalSeq: z.number().int().positive().optional(),
+  isFollowUpApprovalRequired: z.literal(true).optional(),
+  evidence: TaskEvidence.optional(),
   mobileGrant: z.uuid().optional(),
   mobileReport: ReportWork.optional(),
   mobileEvidence: z.string().max(32000).optional(),
@@ -96,6 +100,20 @@ export const Task = z.object({
   model: ModelChoice.optional().catch(undefined), // its own, else its flow's, else its bot's task model, when it started; undefined: the main model
 })
 export type Task = z.infer<typeof Task>
+export type NewTask = Pick<
+  Task,
+  | 'botId'
+  | 'requestedBy'
+  | 'source'
+  | 'title'
+  | 'flowId'
+  | 'miniAppId'
+  | 'model'
+  | 'evidence'
+  | 'isFollowUpApprovalRequired'
+> & {
+  brief: string
+}
 
 type WithoutStamp<T> = T extends unknown ? Omit<T, 'seq' | 'at'> : never // distributes over the union
 export type EntryInput = WithoutStamp<Entry>

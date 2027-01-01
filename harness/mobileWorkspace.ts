@@ -199,7 +199,7 @@ export function mobileWorkspace(
         const active = store.decisions(botId)
         const ignored = store.restorableQuestions(botId)
         const rows = [...active, ...ignored].flatMap(({ ask, seq, at }, index) =>
-          ask.kind === 'question'
+          ask.kind === 'question' && !ask.question.task
             ? [
                 item(
                   index < active.length ? 'question' : 'ignored',

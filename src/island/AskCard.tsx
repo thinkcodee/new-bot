@@ -30,6 +30,7 @@ export function AskCard(props: Props) {
   const { decision, draft, pending, bots, chatBotId, onShow, onAnswer, onLook, onIgnore, onUndo } = props
   const words = strings().island.asks
   const { ask } = decision
+  const isTask = ask.kind === 'question' && Boolean(ask.question.task)
   const titleId = useId()
   const isPresent = useIsPresent()
   return (
@@ -62,7 +63,7 @@ export function AskCard(props: Props) {
       </p>
       <Detail decision={decision} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {ask.kind === 'question' ? (
+        {ask.kind === 'question' && !isTask ? (
           ask.question.answers.map((answer, index) => (
             <Choice key={answer} isPrimary={index === 0} onClick={() => onAnswer(answer)}>
               {answer}
@@ -70,20 +71,24 @@ export function AskCard(props: Props) {
           ))
         ) : (
           <Choice isPrimary onClick={onLook}>
-            {strings().chat.asks.look}
+            {isTask ? strings().chat.asks.reviewTask : strings().chat.asks.look}
             <Icon name="chevron" size={14} />
           </Choice>
         )}
-        <button
-          type="button"
-          title={words.ignoreHint}
-          onClick={onIgnore}
-          className="ml-auto h-[30px] shrink-0 rounded-full px-2.5 text-sm text-white/50"
-        >
-          {words.ignore}
-        </button>
+        {!isTask && (
+          <button
+            type="button"
+            title={words.ignoreHint}
+            onClick={onIgnore}
+            className="ml-auto h-[30px] shrink-0 rounded-full px-2.5 text-sm text-white/50"
+          >
+            {words.ignore}
+          </button>
+        )}
       </div>
-      {ask.kind === 'question' && <AnswerInput key={chatBotId} draft={draft} titleId={titleId} onAnswer={onAnswer} />}
+      {ask.kind === 'question' && !isTask && (
+        <AnswerInput key={chatBotId} draft={draft} titleId={titleId} onAnswer={onAnswer} />
+      )}
     </div>
   )
 }

@@ -290,6 +290,25 @@ it('refuses a file that is not a NewBot database', () => {
   expect(() => checkDatabase(file)).toThrow('不是 NewBot 的数据')
 })
 
+it('indexes only finished GitHub actions within the approval window and repository even after an upgrade', () => {
+  const store = createStore(file)
+  const github = { repository: 'Org/Project', pullNumber: 1697 }
+  const evidence = { github }
+  store.saveTask(task({ id: 'matching', evidence, status: 'failed', endedAt: 101 }))
+  store.saveTask(task({ id: 'expired', evidence, status: 'done', endedAt: 100 }))
+  store.saveTask(task({ id: 'running', evidence }))
+  store.saveTask(
+    task({ id: 'other', evidence: { github: { ...github, repository: 'org/other' } }, status: 'done', endedAt: 105 }),
+  )
+  store.close()
+  raw('drop index if exists github_task_results')
+  raw('pragma user_version = 17')
+  raw('insert into tasks (id, bot_id, data) values (?, ?, ?)', 'broken', 'chief', 'not json')
+  const upgraded = createStore(file)
+  expect(upgraded.githubTaskResults('org/project', 101)).toEqual([github])
+  upgraded.close()
+})
+
 it('refuses a database written by a newer version', () => {
   createStore(file).close()
   raw('pragma user_version = 999')

@@ -10,9 +10,10 @@ import { useSkills } from '../skills/SkillsContext'
 import { timeLabel } from '../timeLabel'
 import { Dialog } from '../ui/Dialog'
 import { Icon } from '../ui/Icon'
+import { TaskOfferCard } from './TaskOfferCard'
 
 interface Props {
-  decision: Decision // a duty card or an install card
+  decision: Decision
   bot: Bot // whose chat it is in
   bots: Bot[] // whose duty or skills it is about
   accent?: string // the colour of the user's bubbles
@@ -56,6 +57,15 @@ export function AskDialog({ decision, bot, bots, accent, onAnswerDuty, onClose }
         />
       )}
       {ask.kind === 'skill' && <SkillCard offer={ask.offer} bot={bot} bots={bots} />}
+      {ask.kind === 'question' && ask.question.task && (
+        <TaskOfferCard
+          key={ask.question.task.offer}
+          task={ask.question.task}
+          botId={bot.id}
+          bots={bots}
+          seq={decision.seq}
+        />
+      )}
     </Dialog>
   )
 }
