@@ -78,6 +78,7 @@
   | --- | --- |
   | model | 大模型。侧边栏的编排数据叫 `SidebarState` |
   | service | 服务商：账号能接的模型服务（`shared/modelServices.ts` 的 `SERVICES`）：DeepSeek、OpenAI、通义千问……，本机的 Ollama、LM Studio、Bionic、oMLX，以及用户自己填地址的自定义接口。自动获取模型列表走 `/models`，自定义接口未提供列表时可以手填一个模型 ID（`manualModel`）。「测试连接」经确认后只向指定模型发一次示例消息，不带历史和工具，不重试、不回退 |
+  | Kimi platform | Kimi 服务类型（`KIMI_PLATFORMS`）。一个 Kimi 账号按接口地址区分 Kimi Code（会员订阅，新建默认）和开放平台（按量付费）。两者的 Key 不通用。切换后若新平台没有原主模型，保存前需确认重新选择 |
   | model protocol | 接口协议（`shared/modelServices.ts` 的 `ModelProtocol`）。自定义接口按账号选择 Chat Completions、Responses 或 Messages，聊天和任务共用。无协议字段的旧账号沿用 Chat Completions。新建的 OpenAI 和 Anthropic 官方地址账号分别用 Responses 和 Messages。由 `electron/accountModel.ts` 创建模型，Responses 关闭服务端存储 |
   | account | 账号：用户接上的一个 service：地址加 Key（Key 只进系统钥匙串，界面只拿到末 4 位）。每个 service 一个账号，自定义接口可以有多个。设置「模型服务」页下半部分列出账号；上半部分「用什么」选 main model 和 search provider，选了就生效 |
   | search provider | 网络搜索服务（`SearchProvider`）。设置「模型服务 → 网络搜索」可以选 DeepSeek 内置搜索、Tavily 或关闭。DeepSeek 复用官方地址的模型账号。Tavily 独立保存完整搜索地址和 Key，不列入模型账号。官方地址用 `/usage` 验证，兼容地址用一次基础搜索验证，改地址须重填 Key。搜索选择和凭据加密保存在 `model.bin`。后台任务调用 `web_search` 时读取当前选择，失败不切换服务。关闭保留连接，断开当前服务会关闭搜索 |
