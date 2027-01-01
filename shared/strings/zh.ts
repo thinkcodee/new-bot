@@ -10,6 +10,8 @@ import { demo } from './zh/demo'
 import { demoApps } from './zh/demoApps'
 import { desk } from './zh/desk'
 import { guide } from './zh/guide'
+import { mobileDownload } from './zh/mobileDownload'
+import { deviceManager } from './zh/deviceManager'
 import { devices } from './zh/devices'
 import { harness } from './zh/harness'
 import { identities } from './zh/identities'
@@ -20,7 +22,6 @@ import { miniApp } from './zh/miniApp'
 import { models } from './zh/models'
 import { onboarding } from './zh/onboarding'
 import { releases } from './zh/releases'
-import { remote } from './zh/remote'
 import { settings } from './zh/settings'
 import { sidebar } from './zh/sidebar'
 import { skills } from './zh/skills'
@@ -44,6 +45,8 @@ export const zh = {
   desk,
   guide,
   devices,
+  deviceManager,
+  mobileDownload,
   harness,
   identities,
   island,
@@ -53,7 +56,6 @@ export const zh = {
   models,
   onboarding,
   releases,
-  remote,
   settings,
   sidebar,
   skills,

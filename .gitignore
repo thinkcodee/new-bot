@@ -5,9 +5,46 @@ dist-electron
 release
 *.tsbuildinfo
 coverage
+performance-results/
 
-# secrets
+# Credentials and app data, including SQLite sidecars and upgrade copies
 .env*
+.new-bot*/
+.nengyongbot*/
+*.db
+*.db-*
+*.db.v*
+*.sqlite*
+mcp.json*
+mcp-logins.bin*
+model.bin*
+mobile.bin*
+backup.bin*
+devices.json
+backup.json
+backups/
+key.json
+credentials.json
+
+# Mobile builds, provisioning profiles and signing material
+*.[iI][pP][aA]
+*.ipa
+*.apk
+*.aab
+*.xcarchive
+*.dSYM
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.jks
+*.keystore
+key.properties
+google-services.json
+GoogleService-Info.plist
 
 # state of the tools and the OS on one machine
 .ccgui

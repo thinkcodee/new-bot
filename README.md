@@ -56,7 +56,11 @@ On a fresh install, the app walks you through setup. You can name the main bot, 
 
 If you might need to return to `1.0.3`, use **Settings → Data → Export…** before updating and keep the exported folder separate. NewBot upgrades the database on first launch. Version `1.0.3` can't open the upgraded database or restore backups made after the upgrade.
 
-If your installed app has a space in its name, update as usual. NewBot uses the same app folder, chats, accounts and backups. Leave any existing data folders in place, even if their names still contain the space. For a manual Mac install, quit the old app with ⌘Q and open `NewBot.app` from Applications. Check the path before agreeing to move the old copy to the Trash.
+We recommend updating from inside the app. NewBot uses the same app folder, chats, accounts and backups. Leave any existing data folders in place, even if their names still contain the space.
+
+On Mac, the app has shipped as `NewBot.app` since `1.0.4`. In-app updates require no manual renaming.
+
+To update manually, quit the old app with ⌘Q. If your only copy in Applications is `New Bot.app` with a space, rename it to `NewBot.app` first to avoid a second copy. Drag `NewBot.app` from the DMG into the same folder and choose Replace. If you have both copies, open the newly installed `NewBot.app`. If prompted, check both paths before deciding whether to move the old copy to the Trash.
 
 #### Upgrading from Nengyong Bot
 
@@ -179,7 +183,8 @@ A badge hangs at the top of each bot's panel. It shows days on the job, number o
 - **Usage**: every model call records its tokens. The usage page sums the last 30 days by day, bot, source and model, and estimates the cost in CNY or USD.
 - **MCP**: connect local (stdio) and remote (HTTP) MCP servers under Settings · Tools, in the same `mcpServers` format as Claude Desktop. MCP tools are available to background tasks.
 - **Library**: files the bots write and attachments you send live in `library/` in the data directory; the panel's Library tab lists the files each bot wrote.
-- **Phones and tablets**: turn on LAN access under Settings · Devices, scan the code with a phone on the same Wi-Fi and pair it. You can then chat with the bots on your computer, see their panels, switch routines on and off and open mini apps.
+- **Standalone mobile app**. Connect your phone and Mac to the same Wi-Fi network. In the Mac sidebar, click **Devices** (the computer and phone icon above Settings). For the first phone, choose **Already installed? Pair now** and enable access to create an invitation. For another phone, turn on **Allow phones** and choose **Pair phone**. Scan the QR code in the app or enter the invitation manually.
+- **Connect away from home**. After pairing locally, stay on the same Wi-Fi, install [Tailscale](https://tailscale.com/download) on both devices and join the same private network. In Devices on your Mac, select the phone and choose **Set up** beside Tailscale, then **Create invitation**. On the phone, open Connect a computer, scan the code and check the address and full fingerprint. Enter the six-digit code on your Mac and approve remote access separately. Keep your Mac awake with NewBot running and phone access enabled. See the [setup and cellular test guide](docs/mobile.md#tailscale-远程访问) in Chinese.
 - **Moving data**: the data directory can be moved, and Settings · Data exports a full backup and imports it back.
 
 <div align="right"><a href="#readme-top">Back to top ↑</a></div>
@@ -187,18 +192,27 @@ A badge hangs at the top of each bot's panel. It shows days on the job, number o
 ## Security and privacy
 
 - The local data directory defaults to `~/.new-bot/data`. It holds the SQLite database `app.db` for chats, bots and flows, plus `library/` for files and `skills/` for installed skills.
-- API keys go only into the system keychain; the interface shows the last 4 characters.
-- The app has no server of its own and collects no usage data. Its only network requests go to the model services you connect, your chosen web search provider, web pages the bots open, MCP servers you connect, and LiteLLM's GitHub repository, once, when the bundled model catalog does not know a model.
+- Desktop uses system secure storage for model keys and MCP configurations containing `headers` or `env`. Chat databases have no separate database encryption.
+- Models, search, web pages, MCP, updates, backups, skills and pairing may contact external services or other devices. Review the recipient and selected materials before sending.
+- Read the [privacy notice](PRIVACY.md) for network activity, retention, erasing phone data and MCP compatibility. [Report privacy and security issues privately](SECURITY.md).
 
 > [!WARNING]
 > **Background tasks can run commands on your computer.** A task's `run_command` runs shell commands (in the library directory), and the file tools and MCP servers can read and write files outside the library, with the same permissions as you. Connect only model services you trust, and watch what web pages the bots read: a page can hide instructions aimed at the model.
 
-LAN access is off by default. When on, it uses unencrypted HTTP, so anyone on the same network can see the traffic; turn it on only on networks you trust. A new device connects only after you type the 4-digit code from its screen on your computer, and Settings · Devices removes a device at any time.
+Phone access starts off each time the Mac app launches. Once enabled, it uses HTTPS on port 4318. On the Mac, enter the six-digit code shown on your phone and select the bots and permissions to share. Only bot names are shared by default. Choose Manage next to a phone to review shared bots or withdraw permissions. You can also revoke access for the entire phone.
+
+Tailscale access is off by default and requires no public port forwarding. Remote access needs separate approval and shares only the selected Bot names by default. Choose from the phone’s existing local permissions, up to 14 in total. History access also syncs pinned Bots, groups and basic Bot avatar styles.
+
+For a phone with remote access, choose Manage remote access → Use all local permissions on the Mac. Confirming applies the current standard permissions once to the Bots already shared remotely. It adds no Bots. New local permissions do not carry over automatically. Revoking a local permission also removes it remotely. You can pause or revoke remote access separately and keep local pairing.
+
+**Run tasks on your Mac from your phone.** Update both apps. In Devices on your Mac, select a phone with permission to send messages. Open **Local permissions** and enable Mac execution. For Tailscale, enable remote Mac execution separately under **Remote permissions**. On your phone, select the Mac and look for the execution notice by the message field. Send a message as usual and check the task card for progress and results.
+
+Mac execution requires separate approval even if you selected all permissions. Shared Bots can use their desktop capabilities, including files, commands, external services and delegation to other Bots. Enable this only for trusted phones. See the [authorization and compatibility guide](docs/mobile.md#协议-7-与电脑执行) in Chinese.
 
 ## Known limitations
 
 - The time zone is fixed to Beijing time (`Asia/Shanghai`) regardless of your computer's setting. The bots' sense of "now", the default time zone of routines and the times shown in the interface all use it.
-- On a phone, a page added to the home screen and Safari keep separate cookies, so each needs pairing. Unread marks on a phone last for that visit only and do not sync with the computer.
+- LAN browser access has been removed. If you previously connected in a browser, pair again using the standalone app. Existing app authorizations remain valid.
 
 <div align="right"><a href="#readme-top">Back to top ↑</a></div>
 
@@ -221,13 +235,13 @@ To release, set `version` in `package.json` and push it, then open Release in th
 | `electron/` | Main process and preload |
 | `src/` | The interface (React); `src/demo/` is the fake data behind the browser demo |
 
-Dependencies point one way: `shared/` depends on nothing, `harness/` and `src/` depend only on `shared/`, and `electron/` depends on `harness/` and `shared/`. Code conventions, the glossary and the definition of done are in [AGENTS.md](AGENTS.md) (in Chinese).
+Dependencies point one way: `shared/` depends on nothing, `harness/` and `src/` depend only on `shared/`, and `electron/` depends on `harness/` and `shared/`. See [AGENTS.md](AGENTS.md) for coding and delivery requirements and the [glossary](docs/glossary.md) for domain terms (both in Chinese).
 
-The standalone mobile app is in planning. The [mobile implementation and handover guide](docs/mobile.md) (in Chinese) covers the existing browser client, data isolation across computers, and independent releases.
+The standalone mobile app lives in `mobile/`. The [mobile implementation and handover guide](docs/mobile.md) (in Chinese) covers Mac pairing, permissions, data isolation across computers and independent releases.
 
 ## Feedback
 
-- For problems and suggestions, open an [issue](https://github.com/zhukunpenglinyutong/new-bot/issues). For a bug, include the version (bottom left of Settings), your OS and the steps to reproduce it; hide keys and personal details before attaching screenshots.
+- [Report security or privacy issues privately](SECURITY.md). For other problems and suggestions, open an [issue](https://github.com/zhukunpenglinyutong/new-bot/issues). For a bug, include the version (bottom left of Settings), your OS and the steps to reproduce it; hide keys and personal details before attaching screenshots.
 - Only repository collaborators can open pull requests. Everyone is welcome to discuss proposed changes in an issue.
 
 <details>
